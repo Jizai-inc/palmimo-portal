@@ -38,6 +38,7 @@ import { tabClassName } from "@/lib/tabClassName";
 export type AddAppTab = "catalog" | "github" | "zip";
 
 const ALL_TABS: AddAppTab[] = ["catalog", "github", "zip"];
+const CATALOG_PAGE_SIZE = 20;
 
 interface FlowProps {
   onInstalled: (jobId: string, displayName: string) => void;
@@ -344,6 +345,8 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
   const { data, error, isLoading } = useGetPublicCatalogApiV1CatalogPublicGet();
   const [kind, setKind] = useState("official");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(CATALOG_PAGE_SIZE);
+  const [tagsExpanded, setTagsExpanded] = useState(false);
   const [selected, setSelected] = useState<PublicCatalogAppInfo | null>(null);
   const [installError, setInstallError] = useState<unknown>(null);
   const install = useInstallPublicApiV1AppsInstallPublicPost({ mutation: {
@@ -378,26 +381,41 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
       else tagCounts.set(key, { key, label: appText(app.translations, i18n.language, `tags.${key}`, tag), count: 1 });
     }
   }
-  const tags = [...tagCounts.values()].sort((a, b) => b.count - a.count).slice(0, 12);
-  const activeTag = tags.some((tag) => tag.key === selectedTag) ? selectedTag : null;
+  const tags = [...tagCounts.values()].sort((a, b) => b.count - a.count);
+  const activeTag = selectedTag !== null && tagCounts.has(selectedTag) ? selectedTag : null;
+  const visibleTags = tags.filter((tag, index) => tagsExpanded || index < 12 || tag.key === activeTag);
   const apps = categoryApps.filter((app) => activeTag === null || (app.tags ?? []).some((tag) => tagKey(tag) === activeTag));
+  const remainingCount = Math.max(0, apps.length - visibleCount);
+
+  function selectTag(tag: string | null) {
+    if (tag !== selectedTag) setVisibleCount(CATALOG_PAGE_SIZE);
+    setSelectedTag(tag);
+  }
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <Label htmlFor="catalog-kind">{t("appAdd.catalogFilterLabel")}</Label>
-        <select id="catalog-kind" value={kind} onChange={(event) => { setKind(event.target.value); setSelectedTag(null); }} className="h-9 w-fit rounded-md border border-input bg-background px-3 text-sm">
-          <option value="official">{t("appAdd.catalogOfficialBadge")}</option>
-          <option value="public">{t("appAdd.catalogPublicOption")}</option>
-        </select>
+        <Select value={kind} onValueChange={(next) => { setKind(next); setSelectedTag(null); setVisibleCount(CATALOG_PAGE_SIZE); }}>
+          <SelectTrigger id="catalog-kind" className="w-fit">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="official">{t("appAdd.catalogOfficialBadge")}</SelectItem>
+            <SelectItem value="public">{t("appAdd.catalogPublicOption")}</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
       {tags.length > 0 ? <div role="group" aria-label={t("appAdd.catalogTagsLabel")} className="flex flex-wrap gap-2">
-        <button type="button" aria-pressed={activeTag === null} onClick={() => setSelectedTag(null)} className="rounded-md focus-visible:outline-2 focus-visible:outline-ring">
+        <button type="button" aria-pressed={activeTag === null} onClick={() => selectTag(null)} className="rounded-md focus-visible:outline-2 focus-visible:outline-ring">
           <Badge variant={activeTag === null ? "default" : "outline"}>{t("appAdd.catalogAllTags")}</Badge>
         </button>
-        {tags.map((tag) => <button key={tag.key} type="button" aria-pressed={activeTag === tag.key} onClick={() => setSelectedTag(tag.key)} className="max-w-full rounded-md focus-visible:outline-2 focus-visible:outline-ring">
+        {visibleTags.map((tag) => <button key={tag.key} type="button" aria-pressed={activeTag === tag.key} onClick={() => selectTag(tag.key)} className="max-w-full rounded-md focus-visible:outline-2 focus-visible:outline-ring">
           <Badge className="max-w-full whitespace-normal break-words" variant={activeTag === tag.key ? "default" : "outline"}>{tag.label} ({tag.count})</Badge>
         </button>)}
+        {tags.length > 12 ? <Button variant="outline" size="sm" aria-expanded={tagsExpanded} onClick={() => setTagsExpanded((expanded) => !expanded)}>
+          {tagsExpanded ? t("appAdd.catalogCollapseTags") : t("appAdd.catalogExpandTags", { count: tags.length })}
+        </Button> : null}
       </div> : null}
       <ApiErrorAlert error={error} />
       <ApiErrorAlert error={installError} />
@@ -417,7 +435,7 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
         <p className="text-sm text-muted-foreground">{t("appAdd.catalogEmptyState")}</p>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {apps.map((app) => {
+          {apps.slice(0, visibleCount).map((app) => {
             const installed = installedApps.find((record) => record.source.public_app_id === app.public.app_id);
             return (
               <article key={app.public.app_id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-4">
@@ -445,6 +463,9 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
           })}
         </div>
       )}
+      {remainingCount > 0 ? <Button variant="outline" className="self-center" onClick={() => setVisibleCount((count) => count + CATALOG_PAGE_SIZE)}>
+        {t("appAdd.catalogShowMore", { count: remainingCount })}
+      </Button> : null}
       <AlertDialog open={selected !== null && !error} onOpenChange={(open) => { if (!open && !install.isPending) setSelected(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle>{selected ? catalogAppTitle(selected) : t("appAdd.confirmInstallTitle")}</AlertDialogTitle></AlertDialogHeader>

@@ -28,7 +28,8 @@ function handlers(catalog = CATALOG) {
 }
 async function choosePublic(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("heading", { name: OFFICIAL.name });
-  await user.selectOptions(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }), "public");
+  await user.click(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }));
+  await user.click(await screen.findByRole("option", { name: i18n.t("appAdd.catalogPublicOption") }));
 }
 
 describe("DiscoverPanel", () => {
@@ -96,14 +97,63 @@ describe("DiscoverPanel", () => {
     renderWithProviders(<DiscoverPanel />);
     await screen.findByRole("heading", { name: OFFICIAL.name });
     const filters = within(screen.getByRole("group", { name: i18n.t("appAdd.catalogTagsLabel") }));
-    expect(filters.getAllByRole("button")).toHaveLength(13);
-    expect(filters.getAllByRole("button")[1]).toHaveTextContent("Tag12 (2)");
-    expect(filters.queryByRole("button", { name: "Tag11 (1)" })).not.toBeInTheDocument();
-    await user.click(filters.getByRole("button", { name: "Tag12 (2)" }));
+    expect(filters.getAllByRole("button", { pressed: false })).toHaveLength(12);
+    expect(filters.getAllByRole("button", { pressed: false })[0]).toHaveAccessibleName(/^Tag12 /);
+    expect(filters.queryByRole("button", { name: /^Tag11 / })).not.toBeInTheDocument();
+    await user.click(filters.getByRole("button", { name: /^Tag12 / }));
     await choosePublic(user);
     expect(screen.getByRole("heading", { name: "alice/dance" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Tag12 (2)" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Community (1)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Tag12 / })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Community / })).toBeInTheDocument();
+  });
+
+  it("reveals catalog cards in batches of twenty until exhausted", async () => {
+    handlers({ ...CATALOG, apps: Array.from({ length: 45 }, (_, index) => ({ ...OFFICIAL, name: `app-${index}`, public: { ...OFFICIAL.public, app_id: `app-${index}` } })) });
+    const user = userEvent.setup();
+    renderWithProviders(<DiscoverPanel />);
+    await screen.findByRole("heading", { name: "app-0" });
+    const more = () => screen.getByRole("button", { name: /Show more|もっと見る/ });
+    expect(screen.getAllByRole("article")).toHaveLength(20);
+    await user.click(more());
+    expect(screen.getAllByRole("article")).toHaveLength(40);
+    await user.click(more());
+    expect(screen.getAllByRole("article")).toHaveLength(45);
+    expect(screen.queryByRole("button", { name: /Show more|もっと見る/ })).not.toBeInTheDocument();
+  });
+
+  it.each(["kind", "tag", "all tags"])("resets expanded cards when changing %s", async (change) => {
+    const apps = Array.from({ length: 45 }, (_, index) => ({ ...OFFICIAL, name: `app-${index}`, tags: ["Dance", "Music"], public: { ...OFFICIAL.public, app_id: `app-${index}` } }));
+    handlers({ ...CATALOG, apps: [...apps, ...apps.map((app) => ({ ...app, public: { ...app.public, app_id: `public-${app.public.app_id}`, official: false } }))] });
+    const user = userEvent.setup();
+    renderWithProviders(<DiscoverPanel />);
+    await screen.findByRole("heading", { name: "app-0" });
+    if (change === "all tags") await user.click(screen.getByRole("button", { name: /^Dance / }));
+    await user.click(screen.getByRole("button", { name: /Show more|もっと見る/ }));
+    expect(screen.getAllByRole("article")).toHaveLength(40);
+    if (change === "kind") {
+      await user.click(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }));
+      await user.click(await screen.findByRole("option", { name: i18n.t("appAdd.catalogPublicOption") }));
+    }
+    else await user.click(screen.getByRole("button", { name: change === "tag" ? /^Music / : i18n.t("appAdd.catalogAllTags") }));
+    expect(screen.getAllByRole("article")).toHaveLength(20);
+  });
+
+  it("expands all tag filters and keeps a selected lower-ranked tag when collapsed", async () => {
+    const tags = Array.from({ length: 15 }, (_, index) => `Tag${index + 1}`);
+    handlers({ ...CATALOG, apps: [{ ...OFFICIAL, tags }] });
+    const user = userEvent.setup();
+    renderWithProviders(<DiscoverPanel />);
+    await screen.findByRole("heading", { name: OFFICIAL.name });
+    const filters = within(screen.getByRole("group", { name: i18n.t("appAdd.catalogTagsLabel") }));
+    expect(filters.getAllByRole("button", { pressed: false })).toHaveLength(12);
+    await user.click(screen.getByRole("button", { name: /All tags|すべてのタグ/ }));
+    expect(filters.getAllByRole("button", { pressed: false })).toHaveLength(15);
+    await user.click(filters.getByRole("button", { name: /^Tag14 / }));
+    await user.click(screen.getByRole("button", { name: i18n.t("appAdd.catalogCollapseTags") }));
+    expect(filters.getAllByRole("button", { pressed: false })).toHaveLength(13);
+    expect(filters.getByRole("button", { name: /^Tag14 /, pressed: true })).toBeInTheDocument();
+    expect(filters.queryByRole("button", { name: /^Tag15 / })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 
   it("filters official and public apps using catalog identity", async () => {

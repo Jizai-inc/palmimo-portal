@@ -76,6 +76,8 @@ def _parse_thumbnail(
         set(raw) == {"emoji"}
         and isinstance(emoji, str)
         and 1 <= len(emoji) <= 16
+        and unicodedata.category(emoji[0]) not in ("Mn", "Mc", "Me")
+        and emoji[0] != "\u200d"
         and all(
             ord(char) >= 128
             and unicodedata.category(char) not in ("Cc", "Cs", "Zs", "Zl", "Zp")

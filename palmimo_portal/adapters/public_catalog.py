@@ -77,10 +77,12 @@ def _parse_thumbnail(
         set(raw) == {"emoji"}
         and isinstance(emoji, str)
         and 1 <= len(emoji) <= 16
-        and unicodedata.category(emoji[0]) == "So"
-        and all(
-            ord(char) >= 128 and (unicodedata.category(char) in _EMOJI_CATEGORIES or char == "\u200d") for char in emoji
+        and (
+            unicodedata.category(emoji[0]) == "So"
+            or (unicodedata.category(emoji[0]) in ("Sm", "Pd", "Po") and emoji[1:2] == "\ufe0f")
         )
+        and all(ord(char) >= 128 for char in emoji)
+        and all(unicodedata.category(char) in _EMOJI_CATEGORIES or char == "\u200d" for char in emoji[1:])
     ):
         return PublicCatalogEmojiThumbnail(emoji)
     image_url = raw.get("image_url")

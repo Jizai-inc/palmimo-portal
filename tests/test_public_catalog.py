@@ -65,6 +65,9 @@ def test_public_catalog_tags_drop_only_invalid_elements(tags: Any, expected: tup
                 "〰\ufe0f",
                 "‼\ufe0f",
                 "🙂\u200d↔\ufe0f",
+                "ℹ\ufe0f",
+                "💃ℹ\ufe0f",
+                "é\ufe0f",
             )
         ],
         *[
@@ -90,7 +93,7 @@ def test_public_catalog_tags_drop_only_invalid_elements(tags: Any, expected: tup
                 "\ue000",
                 "💃é",
                 "↔",
-                "é\ufe0f",
+                "\ue000\ufe0f",
                 "💃↔",
             )
         ],

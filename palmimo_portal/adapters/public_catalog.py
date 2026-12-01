@@ -38,6 +38,9 @@ _REF = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}"
 _TIMESTAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
 MAX_TAGS = 8
 _EMOJI_CATEGORIES = frozenset({"So", "Sk", "Mn", "Me"})
+_PRESENTABLE_CATEGORIES = frozenset(
+    {"Lu", "Ll", "Lt", "Lm", "Lo", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Sm", "Sc"}
+)
 _FORBIDDEN_TAG_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 _IMAGE_URL = re.compile(
@@ -73,8 +76,8 @@ def _is_emoji_code_point(value: str, index: int) -> bool:
         return False
     if unicodedata.category(char) in _EMOJI_CATEGORIES or char == "\u200d":
         return True
-    # Arrows and punctuation such as ↔ and ‼ are text unless U+FE0F asks for emoji presentation.
-    return unicodedata.category(char) in ("Sm", "Pd", "Po") and value[index + 1 : index + 2] == "\ufe0f"
+    # Any other visible character counts only when U+FE0F asks for emoji presentation (ℹ️, ↔️, ‼️).
+    return unicodedata.category(char) in _PRESENTABLE_CATEGORIES and value[index + 1 : index + 2] == "\ufe0f"
 
 
 def _parse_thumbnail(

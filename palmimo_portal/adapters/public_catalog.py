@@ -37,6 +37,7 @@ _URL = r"https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}"
 _REF = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}"
 _TIMESTAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
 MAX_TAGS = 8
+_EMOJI_CATEGORIES = frozenset({"So", "Sk", "Mn", "Me"})
 _FORBIDDEN_TAG_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 _IMAGE_URL = re.compile(
@@ -76,13 +77,9 @@ def _parse_thumbnail(
         set(raw) == {"emoji"}
         and isinstance(emoji, str)
         and 1 <= len(emoji) <= 16
-        and unicodedata.category(emoji[0]) not in ("Mn", "Mc", "Me")
-        and emoji[0] != "\u200d"
+        and unicodedata.category(emoji[0]) == "So"
         and all(
-            ord(char) >= 128
-            and unicodedata.category(char) not in ("Cc", "Cs", "Zs", "Zl", "Zp")
-            and (unicodedata.category(char) != "Cf" or char == "\u200d")
-            for char in emoji
+            ord(char) >= 128 and (unicodedata.category(char) in _EMOJI_CATEGORIES or char == "\u200d") for char in emoji
         )
     ):
         return PublicCatalogEmojiThumbnail(emoji)

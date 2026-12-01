@@ -67,6 +67,16 @@ def _help_url(value: Any) -> bool:
         return False
 
 
+def _is_emoji_code_point(value: str, index: int) -> bool:
+    char = value[index]
+    if ord(char) < 128:
+        return False
+    if unicodedata.category(char) in _EMOJI_CATEGORIES or char == "\u200d":
+        return True
+    # Arrows and punctuation such as ↔ and ‼ are text unless U+FE0F asks for emoji presentation.
+    return unicodedata.category(char) in ("Sm", "Pd", "Po") and value[index + 1 : index + 2] == "\ufe0f"
+
+
 def _parse_thumbnail(
     raw: Any, source: dict[str, Any]
 ) -> PublicCatalogEmojiThumbnail | PublicCatalogImageThumbnail | None:
@@ -77,12 +87,9 @@ def _parse_thumbnail(
         set(raw) == {"emoji"}
         and isinstance(emoji, str)
         and 1 <= len(emoji) <= 16
-        and (
-            unicodedata.category(emoji[0]) == "So"
-            or (unicodedata.category(emoji[0]) in ("Sm", "Pd", "Po") and emoji[1:2] == "\ufe0f")
-        )
-        and all(ord(char) >= 128 for char in emoji)
-        and all(unicodedata.category(char) in _EMOJI_CATEGORIES or char == "\u200d" for char in emoji[1:])
+        and unicodedata.category(emoji[0]) not in ("Sk", "Mn", "Me")
+        and emoji[0] != "\u200d"
+        and all(_is_emoji_code_point(emoji, index) for index in range(len(emoji)))
     ):
         return PublicCatalogEmojiThumbnail(emoji)
     image_url = raw.get("image_url")

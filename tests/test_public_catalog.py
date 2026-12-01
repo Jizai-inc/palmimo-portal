@@ -51,7 +51,25 @@ def test_public_catalog_tags_drop_only_invalid_elements(tags: Any, expected: tup
         (None, None),
         ({}, None),
         ("💃", None),
-        *[({"emoji": value}, {"emoji": value}) for value in ("💃", "👩‍💻", "❤️", "😀" * 16, "🕹\ufe0f")],
+        *[
+            ({"emoji": value}, {"emoji": value})
+            for value in (
+                "💃",
+                "👩‍💻",
+                "❤️",
+                "😀" * 16,
+                "🕹\ufe0f",
+                "👍🏽",
+                "🇯🇵",
+                "↔\ufe0f",
+                "〰\ufe0f",
+                "‼\ufe0f",
+                "🙂\u200d↔\ufe0f",
+                "ℹ\ufe0f",
+                "💃ℹ\ufe0f",
+                "é\ufe0f",
+            )
+        ],
         *[
             ({"emoji": value}, None)
             for value in (
@@ -69,6 +87,14 @@ def test_public_catalog_tags_drop_only_invalid_elements(tags: Any, expected: tup
                 "\ufe0f",
                 "\u20e3",
                 "\u200d💃",
+                "日本語",
+                "é",
+                "ＡＢ",
+                "\ue000",
+                "💃é",
+                "↔",
+                "\ue000\ufe0f",
+                "💃↔",
             )
         ],
         (

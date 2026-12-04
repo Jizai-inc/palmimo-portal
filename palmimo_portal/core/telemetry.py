@@ -240,7 +240,7 @@ def _parse(
                 _fail(f"{path}.file.path_prefix", "invalid_prefix")
             file = FileDestination(
                 prefix,
-                _integer(spec["max_megabytes"], f"{path}.file.max_megabytes", 1, 256),
+                _integer(spec["max_megabytes"], f"{path}.file.max_megabytes", 4, 256),
                 _integer(spec["max_backups"], f"{path}.file.max_backups", 1, 32),
                 _integer(spec["max_days"], f"{path}.file.max_days", 0, 365),
             )
@@ -350,7 +350,8 @@ def render_collector_config(settings: TelemetrySettings) -> bytes:
     processors = {
         "memory_limiter": {"check_interval": "1s", "limit_mib": 96, "spike_limit_mib": 24},
         "resource_detection": {"detectors": ["system"], "system": {"hostname_sources": ["os"]}, "override": False},
-        "batch": {"timeout": "5s"},
+        # The file exporter refuses a write larger than its file size, so a batch is capped in items too.
+        "batch": {"timeout": "5s", "send_batch_size": 512, "send_batch_max_size": 1024},
     }
     extensions: dict[str, Any] = {"health_check": {"endpoint": "127.0.0.1:13133"}}
     exporters: dict[str, Any] = {}

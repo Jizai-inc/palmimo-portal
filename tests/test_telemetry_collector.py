@@ -47,7 +47,7 @@ def _request(*, full: bool) -> dict[str, Any]:
                 "kind": "file",
                 "label": "Expo",
                 "signals": ["logs"],
-                "file": {"path_prefix": "expo/day1-", "max_megabytes": 1, "max_backups": 1, "max_days": 0},
+                "file": {"path_prefix": "expo/day1-", "max_megabytes": 4, "max_backups": 1, "max_days": 0},
             },
         ]
     return raw

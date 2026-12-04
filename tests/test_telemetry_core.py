@@ -45,7 +45,7 @@ def resolved(raw: object) -> TelemetrySettings:
 
 _FIELD_CASES: list[tuple[bool, str, list[Any], list[Any]]] = [
     (False, "destinations.0.label", ["a", "x" * 64], ["", "x" * 65, "a\n", "a\x7f"]),
-    (False, "destinations.0.file.max_megabytes", [1, 256], [0, 257, True, 1.5]),
+    (False, "destinations.0.file.max_megabytes", [4, 256], [3, 257, True, 1.5]),
     (False, "destinations.0.file.max_backups", [1, 32], [0, 33]),
     (False, "destinations.0.file.max_days", [0, 365], [-1, 366]),
     (False, "host_metrics.interval_seconds", [10, 3600], [9, 3601]),
@@ -118,7 +118,7 @@ def test_destination_count_is_bounded(count: int, valid: bool) -> None:
     raw = request()
     base = raw["destinations"][0]
     raw["destinations"] = [
-        dict(base, id=None, file=dict(base["file"], path_prefix=f"p{i}/", max_megabytes=1)) for i in range(count)
+        dict(base, id=None, file=dict(base["file"], path_prefix=f"p{i}/", max_megabytes=4)) for i in range(count)
     ]
     for destination in raw["destinations"]:
         destination.pop("id")
@@ -326,7 +326,7 @@ def test_default_render_matches_image_processing_and_local_outputs() -> None:
     assert config["processors"] == {
         "memory_limiter": {"check_interval": "1s", "limit_mib": 96, "spike_limit_mib": 24},
         "resource_detection": {"detectors": ["system"], "system": {"hostname_sources": ["os"]}, "override": False},
-        "batch": {"timeout": "5s"},
+        "batch": {"timeout": "5s", "send_batch_size": 512, "send_batch_max_size": 1024},
     }
     assert config["exporters"]["file/local_traces"] == {
         "path": "/var/log/palmimo/telemetry/traces.jsonl",

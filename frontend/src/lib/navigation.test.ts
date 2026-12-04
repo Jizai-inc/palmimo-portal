@@ -24,12 +24,13 @@ describe("NAV_ITEMS", () => {
 });
 
 describe("SETTINGS_ITEMS", () => {
-  it("lists Network, Secrets, Software update, Device and Developer, in that order", () => {
+  it("lists Network, Secrets, Software update, Device, Telemetry and Developer, in that order", () => {
     expect(SETTINGS_ITEMS.map((item) => item.to)).toEqual([
       "/settings/network",
       "/settings/secrets",
       "/settings/update",
       "/settings/device",
+      "/settings/telemetry",
       "/settings/developer",
     ]);
   });

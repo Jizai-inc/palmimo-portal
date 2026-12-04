@@ -475,7 +475,12 @@
     "wifi_saved_active": "Palmimo はいまそのネットワークに接続しています。削除するには「このネットワークを忘れる」を使ってください。",
     "wifi_saved_order_mismatch": "保存済みのネットワークが変わりました。再読み込みしてやり直してください。",
     "display_firmware_unavailable": "このプラットフォームでは顔のファームを書き直せません。",
-    "display_recovery_pending": "顔ファームの復旧が終わっていません。Palmimo を再起動してから、もう一度アプリを起動してください。"
+    "display_recovery_pending": "顔ファームの復旧が終わっていません。Palmimo を再起動してから、もう一度アプリを起動してください。",
+    "telemetry_unavailable": "テレメトリを設定するには、実機の基盤を更新してください。",
+    "telemetry_config_rejected": "Collector がテレメトリの設定を受け付けませんでした。",
+    "telemetry_config_failed_to_start": "新しい設定で Collector を起動できなかったため、前の設定に戻しました。",
+    "telemetry_apply_timeout": "設定の反映が時間切れになったため、前の設定に戻しました。",
+    "telemetry_header_reentry_required": "送り先の URL を変更したため、ヘッダの値を入力し直してください。"
   },
   "apps": {
     "tabsLabel": "アプリのセクション",

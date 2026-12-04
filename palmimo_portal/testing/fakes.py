@@ -9,6 +9,7 @@ without touching real hardware or OS state.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import secrets
 import shutil
@@ -18,7 +19,7 @@ import uuid as uuid_module
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
 from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
@@ -92,6 +93,9 @@ from palmimo_portal.ports import (
     StateStore,
     SyncUnitPort,
     SystemPort,
+    TelemetryConfigRejectedError,
+    TelemetryLauncherStatus,
+    TelemetryUnitStatus,
     UnitStatus,
     UnknownSecretNameError,
     Updater,
@@ -996,6 +1000,9 @@ class FakeClockPort(ClockPort):
     def monotonic(self) -> float:
         return self.monotonic_value
 
+    def sleep(self, seconds: float) -> None:
+        self.monotonic_value += seconds
+
     def ntp_synchronized(self) -> bool:
         return self.synchronized
 
@@ -1197,6 +1204,10 @@ class FakeAdapterBundle:
     platform_releases: FakeReleaseSource
     clock: FakeClockPort
     public_catalog: FakePublicCatalogSource
+    telemetry_config: FakeTelemetryConfigPort
+    telemetry_store: FakeTelemetryStore
+    telemetry_unit: FakeTelemetryUnitPort
+    telemetry_runtime: FakeTelemetryRuntimePort
 
 
 @dataclass
@@ -1375,3 +1386,112 @@ class FakeWifiQrClientFactory:
         client = FakeWifiQrClient(message, disconnected)
         self.clients.append(client)
         return client
+
+
+@dataclass
+class FakeTelemetryConfigPort:
+    content: bytes | None = None
+    reject: bool = False
+    candidates: dict[str, bytes] = field(default_factory=dict)
+
+    def stage(self, content: bytes) -> str:
+        if self.reject:
+            raise TelemetryConfigRejectedError()
+        token = secrets.token_hex(8)
+        self.candidates[token] = content
+        return token
+
+    def commit(self, token: str) -> None:
+        self.content = self.candidates.pop(token)
+
+    def discard(self, token: str) -> None:
+        self.candidates.pop(token, None)
+
+    def read(self) -> bytes | None:
+        return self.content
+
+    def restore(self, content: bytes | None) -> None:
+        self.content = content
+
+    def cleanup(self) -> None:
+        self.candidates.clear()
+
+
+@dataclass
+class FakeTelemetryStore:
+    content: bytes | None = None
+    _lock: Any = field(default_factory=threading.RLock)
+
+    def read(self) -> bytes | None:
+        return self.content
+
+    def write(self, content: bytes | None) -> None:
+        self.content = content
+
+    @contextlib.contextmanager
+    def lock(self) -> Iterator[None]:
+        with self._lock:
+            yield
+
+
+@dataclass
+class FakeTelemetryUnitPort:
+    current: TelemetryUnitStatus = field(
+        default_factory=lambda: TelemetryUnitStatus("loaded", "active", "running", "0" * 32)
+    )
+    statuses: list[TelemetryUnitStatus] = field(default_factory=list)
+    restart_result: str = "done"
+    restart_error: Exception | None = None
+    restart_calls: list[bool] = field(default_factory=list)
+    on_restart: Callable[[], None] = lambda: None
+
+    def restart(self, *, timeout_s: float = 30) -> Literal["done", "failed"]:
+        self._restart(True)
+        return "done" if self.restart_result == "done" else "failed"
+
+    def request_restart(self, *, timeout_s: float = 5) -> None:
+        self._restart(False)
+
+    def _restart(self, wait: bool) -> None:
+        self.restart_calls.append(wait)
+        if self.restart_error is not None:
+            raise self.restart_error
+        self.current = replace(self.current, invocation_id=f"{len(self.restart_calls):032x}")
+        self.on_restart()
+
+    def status(self, *, timeout_s: float = 5) -> TelemetryUnitStatus:
+        if self.statuses:
+            self.current = self.statuses.pop(0)
+        return self.current
+
+
+@dataclass
+class FakeTelemetryRuntimePort:
+    config: FakeTelemetryConfigPort
+    unit: FakeTelemetryUnitPort
+    binary_present: bool = True
+    healthy_value: bool = True
+    source: str = "portal"
+    launcher: TelemetryLauncherStatus | None = field(
+        default_factory=lambda: TelemetryLauncherStatus("default", "missing", "0" * 64, "0" * 32)
+    )
+
+    def installed(self) -> bool:
+        return self.binary_present
+
+    def launcher_status(self) -> TelemetryLauncherStatus | None:
+        return self.launcher
+
+    def healthy(self, *, timeout_s: float = 2) -> bool:
+        return self.healthy_value
+
+    def restarted(self) -> None:
+        if self.source == "unknown":
+            self.launcher = None
+        else:
+            self.launcher = TelemetryLauncherStatus(
+                "default" if self.source == "default" else "portal",
+                "invalid" if self.source == "default" else None,
+                hashlib.sha256(self.config.content or b"").hexdigest(),
+                self.unit.current.invocation_id,
+            )

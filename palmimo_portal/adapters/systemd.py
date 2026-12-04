@@ -15,7 +15,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine
-from typing import Any
+from typing import Any, Literal
 
 from dbus_fast import BusType, Variant
 from dbus_fast.aio import MessageBus
@@ -30,6 +30,7 @@ from palmimo_portal.ports import (
     PolkitDeniedError,
     SyncUnitPort,
     SystemPort,
+    TelemetryUnitStatus,
     UnitStatus,
     WifiQrUnitMissingError,
     WifiQrUnitStatus,
@@ -689,3 +690,98 @@ class SystemdWifiQrUnitPort:
         )
         while (await self._status()).active_state not in {"inactive", "failed"}:
             await asyncio.sleep(0.1)
+
+
+class SystemdTelemetryUnitPort:
+    def __init__(
+        self, *, unit: str = "palmimo-otelcol.service", loop_thread: SharedEventLoopThread | None = None
+    ) -> None:
+        self.unit = unit
+        self._unit_port = SystemdAppUnitPort(loop_thread=loop_thread)
+        self._job_lock = asyncio.Lock()
+
+    async def _call(self, member: str, args: tuple[Any, ...], *, verb: str) -> Any:
+        if member != "properties":
+            return await self._unit_port._call(
+                member, args, unit=self.unit, verb=verb, reraise_dbus_errors=_UNIT_NOT_LOADED_DBUS_ERRORS
+            )
+        _, bus = await self._unit_port._connect()
+        path = args[0]
+        introspection = await bus.introspect(SYSTEMD_BUS_NAME, path)
+        proxy = bus.get_proxy_object(SYSTEMD_BUS_NAME, path, introspection)
+        properties = proxy.get_interface("org.freedesktop.DBus.Properties")
+        values = await properties.call_get_all(_APP_UNIT_PROPERTIES_INTERFACE)  # type: ignore[attr-defined]
+        return {key: value.value for key, value in values.items()}
+
+    def _run(self, operation: Coroutine[Any, Any, Any], *, timeout_s: float, verb: str) -> Any:
+        async def bounded() -> Any:
+            return await asyncio.wait_for(operation, timeout_s)
+
+        try:
+            return self._unit_port._loop_thread.run(bounded(), timeout=timeout_s)
+        except DBusError as error:
+            if error.type in _POLKIT_DENIED_DBUS_ERRORS:
+                raise PolkitDeniedError(self.unit, verb) from None
+            raise AdapterUnavailableError(_ADAPTER_ERROR_CODE, "Collector unit operation failed") from None
+        except (TimeoutError, PolkitDeniedError, AdapterUnavailableError):
+            raise
+        except Exception:
+            raise AdapterUnavailableError(_ADAPTER_ERROR_CODE, "Collector unit operation failed") from None
+
+    def restart(self, *, timeout_s: float = 30) -> Literal["done", "failed"]:
+        result = self._run(self._restart(True), timeout_s=timeout_s, verb="restart")
+        return "done" if result == "done" else "failed"
+
+    def request_restart(self, *, timeout_s: float = 5) -> None:
+        self._run(self._restart(False), timeout_s=timeout_s, verb="restart")
+
+    async def _restart(self, wait: bool) -> str:
+        async with self._job_lock:
+            if not wait:
+                await self._call("restart_unit", (self.unit, "replace"), verb="restart")
+                return "queued"
+            interface, _ = await self._unit_port._connect()
+            completed: dict[str, str] = {}
+            changed = asyncio.Event()
+
+            def removed(job_id: int, path: str, unit: str, result: str) -> None:
+                if unit == self.unit:
+                    completed[path] = result
+                    changed.set()
+
+            interface.on_job_removed(removed)  # type: ignore[attr-defined]
+            subscribed = False
+            try:
+                await interface.call_subscribe()  # type: ignore[attr-defined]
+                subscribed = True
+                job = await self._call("restart_unit", (self.unit, "replace"), verb="restart")
+                while job not in completed:
+                    changed.clear()
+                    await changed.wait()
+                return completed[job]
+            finally:
+                interface.off_job_removed(removed)  # type: ignore[attr-defined]
+                if subscribed:
+                    try:
+                        await asyncio.wait_for(interface.call_unsubscribe(), CALL_TIMEOUT_SECONDS)  # type: ignore[attr-defined]
+                    except Exception:
+                        logger.debug("Collector job unsubscribe failed")
+
+    def status(self, *, timeout_s: float = 5) -> TelemetryUnitStatus:
+        return self._run(self._status(), timeout_s=timeout_s, verb="status")
+
+    async def _status(self) -> TelemetryUnitStatus:
+        try:
+            path = await self._call("load_unit", (self.unit,), verb="status")
+            props = await self._call("properties", (path,), verb="status")
+        except DBusError as error:
+            if error.type in _UNIT_NOT_LOADED_DBUS_ERRORS:
+                return TelemetryUnitStatus()
+            raise
+        invocation = props.get("InvocationID", b"")
+        return TelemetryUnitStatus(
+            load_state=str(props.get("LoadState", "unknown")),
+            active_state=str(props.get("ActiveState", "unknown")),
+            sub_state=str(props.get("SubState", "unknown")),
+            invocation_id=invocation if isinstance(invocation, str) else bytes(invocation).hex(),
+        )

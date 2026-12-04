@@ -475,7 +475,12 @@
     "wifi_saved_active": "Palmimo is connected to that network. Use “Forget this network” to remove it.",
     "wifi_saved_order_mismatch": "The saved networks changed. Reload and try again.",
     "display_firmware_unavailable": "Face firmware repair is unavailable on this platform.",
-    "display_recovery_pending": "Face firmware recovery is not complete. Restart Palmimo, then try starting the app again."
+    "display_recovery_pending": "Face firmware recovery is not complete. Restart Palmimo, then try starting the app again.",
+    "telemetry_unavailable": "Update the device platform to configure telemetry.",
+    "telemetry_config_rejected": "The Collector rejected these telemetry settings.",
+    "telemetry_config_failed_to_start": "The Collector could not start with these settings. The previous settings were restored.",
+    "telemetry_apply_timeout": "Applying telemetry settings timed out. The previous settings were restored.",
+    "telemetry_header_reentry_required": "Enter the header values again after changing the endpoint."
   },
   "apps": {
     "tabsLabel": "App sections",

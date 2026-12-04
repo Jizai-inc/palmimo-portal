@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import json
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from palmimo_portal.api.deps import require_auth, require_full_session, require_provisioned
+from palmimo_portal.api.errors import PortalError
+from palmimo_portal.core.telemetry import (
+    TelemetryHeaderReentryRequiredError,
+    TelemetrySettings,
+    TelemetryValidationError,
+    default_settings,
+    settings_to_json,
+)
+from palmimo_portal.core.telemetry_apply import TelemetryApplyError, TelemetryService, TelemetrySnapshot
+from palmimo_portal.ports import PolkitDeniedError, TelemetryConfigRejectedError
+
+
+router = APIRouter(
+    prefix="/api/v1/telemetry",
+    tags=["telemetry"],
+    dependencies=[Depends(require_provisioned), Depends(require_auth), Depends(require_full_session)],
+)
+
+
+class TelemetryModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class HostMetricsSettings(TelemetryModel):
+    enabled: bool
+    interval_seconds: int
+    scrapers: list[str]
+
+
+class FileDestinationSettings(TelemetryModel):
+    path_prefix: str
+    max_megabytes: int
+    max_backups: int
+    max_days: int
+
+
+class TelemetryHeaderInput(TelemetryModel):
+    name: str
+    value: str | None = None
+    keep: bool | None = None
+
+
+class OtlpHttpSettingsInput(TelemetryModel):
+    endpoint: str
+    headers: list[TelemetryHeaderInput]
+    compression: str
+    queue_megabytes: int
+
+
+class TelemetryDestinationInput(TelemetryModel):
+    id: str | None = None
+    kind: Literal["file", "otlp_http"]
+    label: str
+    signals: list[str]
+    file: FileDestinationSettings | None = None
+    otlp_http: OtlpHttpSettingsInput | None = None
+
+
+class TelemetrySettingsInput(TelemetryModel):
+    host_metrics: HostMetricsSettings
+    destinations: list[TelemetryDestinationInput]
+
+
+class TelemetryHeaderView(TelemetryModel):
+    name: str
+    has_value: bool
+
+
+class OtlpHttpSettingsView(TelemetryModel):
+    endpoint: str
+    headers: list[TelemetryHeaderView]
+    compression: str
+    queue_megabytes: int
+
+
+class TelemetryDestinationView(TelemetryModel):
+    id: str
+    kind: Literal["file", "otlp_http"]
+    label: str
+    signals: list[str]
+    file: FileDestinationSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    otlp_http: OtlpHttpSettingsView | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class TelemetrySettingsView(TelemetryModel):
+    host_metrics: HostMetricsSettings
+    destinations: list[TelemetryDestinationView]
+
+
+class TelemetryUnitView(TelemetryModel):
+    active_state: str
+    sub_state: str
+
+
+class TelemetryStatusView(TelemetryModel):
+    unit: TelemetryUnitView
+    source: Literal["portal", "default", "unknown"]
+    reason: Literal["missing", "unreadable", "invalid"] | None
+    applied: bool
+    healthy: bool
+
+
+class TelemetryView(TelemetryModel):
+    available: bool
+    settings: TelemetrySettingsView
+    defaults: TelemetrySettingsView
+    status: TelemetryStatusView
+
+
+def get_telemetry_service(request: Request) -> TelemetryService:
+    return request.app.state.telemetry_service
+
+
+def _public_settings(settings: TelemetrySettings) -> TelemetrySettingsView:
+    raw = json.loads(settings_to_json(settings))
+    raw.pop("schema")
+    for destination in raw["destinations"]:
+        if destination["kind"] == "otlp_http":
+            destination["otlp_http"]["headers"] = [
+                {"name": header["name"], "has_value": True} for header in destination["otlp_http"]["headers"]
+            ]
+    return TelemetrySettingsView.model_validate(raw)
+
+
+def _view(snapshot: TelemetrySnapshot) -> TelemetryView:
+    return TelemetryView(
+        available=snapshot.available,
+        settings=_public_settings(snapshot.settings),
+        defaults=_public_settings(default_settings()),
+        status=TelemetryStatusView(
+            unit=TelemetryUnitView(active_state=snapshot.unit.active_state, sub_state=snapshot.unit.sub_state),
+            source=snapshot.launcher.source if snapshot.launcher else "unknown",
+            reason=snapshot.launcher.reason if snapshot.launcher else None,
+            applied=snapshot.applied,
+            healthy=snapshot.healthy,
+        ),
+    )
+
+
+@router.get("", response_model=TelemetryView)
+def get_telemetry(service: TelemetryService = Depends(get_telemetry_service)) -> TelemetryView:
+    """Return saved telemetry settings with header values concealed."""
+    return _view(service.view())
+
+
+@router.put("", response_model=TelemetryView)
+def put_telemetry(
+    settings: TelemetrySettingsInput, service: TelemetryService = Depends(get_telemetry_service)
+) -> TelemetryView:
+    """Apply settings; failed starts restore the previous configuration."""
+    try:
+        return _view(service.apply(settings.model_dump(exclude_unset=True)))
+    except TelemetryHeaderReentryRequiredError as error:
+        raise PortalError(422, "telemetry_header_reentry_required", **error.params) from None
+    except TelemetryValidationError as error:
+        raise PortalError(422, "validation_error", **error.params) from None
+    except TelemetryConfigRejectedError:
+        raise PortalError(422, "telemetry_config_rejected") from None
+    except PolkitDeniedError:
+        raise PortalError(503, "polkit_denied") from None
+    except TelemetryApplyError as error:
+        if error.code == "telemetry_unavailable":
+            raise PortalError(503, "telemetry_unavailable") from None
+        if error.code == "telemetry_apply_timeout":
+            raise PortalError(503, "telemetry_apply_timeout") from None
+        raise PortalError(422, "telemetry_config_failed_to_start") from None

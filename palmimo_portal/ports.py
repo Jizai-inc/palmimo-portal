@@ -242,6 +242,8 @@ class ClockPort(Protocol):
     jump years on first NTP sync (design doc 3.3).
     """
 
+    def sleep(self, seconds: float) -> None: ...
+
     def monotonic(self) -> float:
         """Return a monotonic clock reading, in seconds, comparable only to other readings from this port."""
         ...
@@ -1828,3 +1830,63 @@ class WifiQrClientPort(Protocol):
 
 
 WifiQrClientFactory = Callable[[Callable[[dict[str, Any]], None], Callable[[], None]], WifiQrClientPort]
+
+
+@dataclass(frozen=True)
+class TelemetryUnitStatus:
+    load_state: str = "not-found"
+    active_state: str = "inactive"
+    sub_state: str = "dead"
+    invocation_id: str = ""
+
+
+@dataclass(frozen=True)
+class TelemetryLauncherStatus:
+    source: Literal["portal", "default"]
+    reason: Literal["missing", "unreadable", "invalid"] | None
+    sha256: str
+    invocation_id: str
+
+
+class TelemetryConfigRejectedError(Exception):
+    pass
+
+
+class TelemetryUnitPort(Protocol):
+    def restart(self, *, timeout_s: float = 30) -> Literal["done", "failed"]: ...
+
+    def request_restart(self, *, timeout_s: float = 5) -> None: ...
+
+    def status(self, *, timeout_s: float = 5) -> TelemetryUnitStatus: ...
+
+
+class TelemetryConfigPort(Protocol):
+    def stage(self, content: bytes) -> str:
+        """Validate a durable 0640 candidate; return its opaque token or raise TelemetryConfigRejectedError."""
+        ...
+
+    def commit(self, token: str) -> None: ...
+
+    def discard(self, token: str) -> None: ...
+
+    def read(self) -> bytes | None: ...
+
+    def restore(self, content: bytes | None) -> None: ...
+
+    def cleanup(self) -> None: ...
+
+
+class TelemetryStore(Protocol):
+    def read(self) -> bytes | None: ...
+
+    def write(self, content: bytes | None) -> None: ...
+
+    def lock(self) -> AbstractContextManager[None]: ...
+
+
+class TelemetryRuntimePort(Protocol):
+    def installed(self) -> bool: ...
+
+    def launcher_status(self) -> TelemetryLauncherStatus | None: ...
+
+    def healthy(self, *, timeout_s: float = 2) -> bool: ...

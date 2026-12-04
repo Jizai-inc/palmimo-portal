@@ -149,7 +149,9 @@ export function formToInput(draft: TelemetryDraft): TelemetrySettingsInput {
   };
 }
 
-export function diskBudget(draft: TelemetryDraft): number {
+export function diskBudget(
+  draft: Pick<TelemetryDraft, "destinations">,
+): number {
   return draft.destinations.reduce(
     (total, destination) =>
       total +

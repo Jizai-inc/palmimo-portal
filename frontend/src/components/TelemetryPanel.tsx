@@ -1,9 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
+import { Activity, Plus } from "lucide-react";
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useId,
@@ -26,7 +25,6 @@ import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { PageHeader, SectionHeader } from "@/components/PageHeader";
 import { TelemetryRecords } from "@/components/TelemetryRecords";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -50,8 +48,35 @@ import {
   type TelemetryDraft,
 } from "@/lib/telemetryForm";
 
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+
+type EditSession = {
+  mode: "metrics" | "destination" | "delete" | "reset";
+  base: TelemetrySettingsView;
+  draft: TelemetryDraft;
+  key?: number;
+};
+
+const DESTINATION_GRID = "md:grid-cols-[1fr_1fr_1fr_1.6fr_130px] md:gap-3";
+
 export function TelemetryPanel() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const query = useGetTelemetryApiV1TelemetryGet({
     query: {
       refetchOnMount: "always",
@@ -61,69 +86,117 @@ export function TelemetryPanel() {
         query.state.data?.status.applying ? 1000 : false,
     },
   });
-  const [session, setSession] = useState<{
-    base: TelemetrySettingsView;
-    draft: TelemetryDraft;
-  } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (query.isFetchedAfterMount && query.isSuccess) setLoaded(true);
+  }, [query.isFetchedAfterMount, query.isSuccess]);
+  const [session, setSession] = useState<EditSession | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [refreshError, setRefreshError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
   const put = usePutTelemetryApiV1TelemetryPut();
   const wasApplying = useRef(false);
-  const accept = useCallback(
-    (fresh: TelemetryView, succeeded = false) => {
-      if (!session || succeeded) {
-        setSession({
-          base: fresh.settings,
-          draft: formFromView(fresh.settings),
-        });
-      } else if (
-        JSON.stringify(session.base) !== JSON.stringify(fresh.settings)
-      ) {
-        setNotice(t("telemetry.changedElsewhere"));
-        setSession({
-          base: fresh.settings,
-          draft: formFromView(fresh.settings),
-        });
-      }
-    },
-    [session, t],
-  );
+  const view = loaded ? query.data : undefined;
   useEffect(() => {
-    if (!query.isFetchedAfterMount || !query.data || query.error || saving)
-      return;
-    if (query.data.status.applying) {
+    if (!view || query.error || saving) return;
+    if (view.status.applying) {
       wasApplying.current = true;
-      if (!session) accept(query.data);
       return;
     }
-    const rolledBack = wasApplying.current && !query.data.status.applied;
+    if (
+      session &&
+      JSON.stringify(session.base) !== JSON.stringify(view.settings)
+    ) {
+      const draft =
+        session.mode === "reset"
+          ? formFromView(view.defaults, view.settings)
+          : formFromView(view.settings);
+      const previous = session.draft.destinations.find(
+        (item) => item.key === session.key,
+      );
+      const current = draft.destinations.find(
+        (item) => item.id === previous?.id,
+      );
+      setSession(
+        session.mode === "destination" || session.mode === "delete"
+          ? current
+            ? { ...session, base: view.settings, draft, key: current.key }
+            : null
+          : { ...session, base: view.settings, draft },
+      );
+      setNotice(t("telemetry.changedElsewhere"));
+    }
+    if (wasApplying.current && !view.status.applied)
+      setNotice(t("telemetry.rolledBack"));
     wasApplying.current = false;
-    accept(query.data);
-    if (rolledBack) setNotice(t("telemetry.rolledBack"));
-    setRefreshError(null);
-  }, [
-    query.data,
-    query.error,
-    query.isFetchedAfterMount,
-    saving,
-    accept,
-    session,
-    t,
-  ]);
-  const reload = async () => {
-    const result = await query.refetch({ throwOnError: true });
-    if (!result.data) throw new Error("Missing telemetry response");
-    return result.data;
+  }, [view, query.error, saving, session, t]);
+  const busy = saving || !!view?.status.applying;
+  const open = (
+    mode: EditSession["mode"],
+    key?: number,
+    kind?: "file" | "otlp_http",
+  ) => {
+    if (!view) return;
+    put.reset();
+    const draft =
+      mode === "reset"
+        ? formFromView(view.defaults, view.settings)
+        : formFromView(view.settings);
+    if (kind) {
+      key = Math.max(-1, ...draft.destinations.map((item) => item.key)) + 1;
+      const common = {
+        key,
+        label:
+          kind === "file" ? t("telemetry.kindFile") : t("telemetry.kindHttp"),
+        signals: [...SIGNALS],
+      };
+      draft.destinations.push(
+        kind === "file"
+          ? {
+              ...common,
+              kind,
+              file: {
+                path_prefix: "",
+                max_megabytes: 32,
+                max_backups: 8,
+                max_days: 14,
+              },
+            }
+          : {
+              ...common,
+              kind,
+              http: {
+                endpoint: "",
+                headers: [],
+                compression: "gzip",
+                queue_megabytes: 256,
+              },
+            },
+      );
+    }
+    setSession({ mode, base: view.settings, draft, key });
+  };
+  const save = async (draft: TelemetryDraft) => {
+    setSaving(true);
+    const succeeded = await put.mutateAsync({ data: formToInput(draft) }).then(
+      () => true,
+      () => false,
+    );
+    if (succeeded) {
+      setSession(null);
+      setNotice(null);
+    }
+    await query.refetch();
+    setSaving(false);
+    void queryClient.invalidateQueries({
+      queryKey: getGetTelemetryFilesApiV1TelemetryFilesGetQueryKey(),
+    });
   };
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
         title={t("nav.telemetry")}
         description={
-          query.data?.available === false
-            ? undefined
-            : t("telemetry.description")
+          view?.available === false ? undefined : t("telemetry.description")
         }
       />
       <ApiErrorAlert error={query.error} />
@@ -132,9 +205,11 @@ export function TelemetryPanel() {
           {t("common.retry")}
         </Button>
       ) : null}
-      {!query.isFetchedAfterMount || (!session && !query.data) ? (
-        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-      ) : query.data?.available === false ? (
+      {!view ? (
+        query.error ? null : (
+          <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+        )
+      ) : !view.available ? (
         <Alert>
           <AlertDescription>{t("telemetry.unavailable")}</AlertDescription>
           <Link
@@ -144,32 +219,270 @@ export function TelemetryPanel() {
             {t("telemetry.updatePlatform")}
           </Link>
         </Alert>
-      ) : query.data && session ? (
+      ) : (
         <>
-          {notice ? (
-            <Alert role="status">
-              <AlertDescription>{notice}</AlertDescription>
-            </Alert>
-          ) : null}
-          <TelemetryStatus view={query.data} />
-          <TelemetryEditor
-            view={query.data}
-            onRefresh={reload}
-            draft={session.draft}
-            base={session.base}
-            setDraft={(draft) => setSession({ ...session, draft })}
-            put={put}
-            saving={saving}
-            setSaving={setSaving}
-            refreshError={query.error ? null : refreshError}
-            setRefreshError={setRefreshError}
-            onAccept={(fresh, succeeded) => {
-              accept(fresh, succeeded);
-              if (succeeded) setNotice(null);
-            }}
+          <TelemetryStatus
+            view={view}
+            busy={busy}
+            onReapply={() => void save(formFromView(view.settings))}
           />
+          {notice ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {notice}
+            </p>
+          ) : null}
+          {view.status.saved_unreadable ? (
+            <p role="status" className="text-sm text-warning-foreground">
+              {t("telemetry.savedUnreadable")}
+            </p>
+          ) : null}
+          {!session ? <ApiErrorAlert error={put.error} /> : null}
+          <section className="flex flex-col gap-3.5">
+            <SectionHeader
+              title={t("telemetry.hostMetrics")}
+              description={t("telemetry.metricsDescription")}
+            />
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-3.5 text-sm">
+              <span>
+                {view.settings.host_metrics.enabled
+                  ? t("telemetry.metricsSummary", {
+                      seconds: view.settings.host_metrics.interval_seconds,
+                      items: view.settings.host_metrics.scrapers
+                        .map((item) =>
+                          scraperLabel(t, item as (typeof SCRAPERS)[number]),
+                        )
+                        .join(" · "),
+                    })
+                  : t("telemetry.off")}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => open("metrics")}
+              >
+                {t("common.edit")}
+              </Button>
+            </div>
+          </section>
+          <section className="flex min-w-0 flex-col gap-3.5">
+            <SectionHeader
+              title={t("telemetry.destinations")}
+              description={t("telemetry.destinationsDescription", {
+                used: diskBudget(formFromView(view.settings)),
+              })}
+            />
+            <div className="overflow-hidden rounded-xl border border-border text-[13px]">
+              <div
+                aria-hidden
+                className={cn(
+                  DESTINATION_GRID,
+                  "hidden border-b border-border bg-subtle px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid",
+                )}
+              >
+                <span>{t("telemetry.destinationLabel")}</span>
+                <span>{t("telemetry.destinationKind")}</span>
+                <span>{t("telemetry.signals")}</span>
+                <span>{t("telemetry.destinationTarget")}</span>
+                <span />
+              </div>
+              <ul className="flex flex-col">
+                {view.settings.destinations.map((destination, index) => (
+                  <li
+                    key={destination.id}
+                    aria-label={destination.label}
+                    className={cn(
+                      DESTINATION_GRID,
+                      "flex min-w-0 flex-col gap-2 px-5 py-3.5 md:grid md:items-center",
+                      index > 0 && "border-t border-border",
+                    )}
+                  >
+                    <span
+                      className="min-w-0 truncate font-semibold"
+                      title={destination.label}
+                    >
+                      {destination.label}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1 md:contents">
+                      <span>
+                        {destination.kind === "file"
+                          ? t("telemetry.kindFile")
+                          : t("telemetry.kindHttp")}
+                      </span>
+                      <span aria-hidden className="md:hidden">
+                        ·
+                      </span>
+                      <span>
+                        {SIGNALS.every((signal) =>
+                          destination.signals.includes(signal),
+                        )
+                          ? t("telemetry.allSignals")
+                          : destination.signals
+                              .map((signal) =>
+                                signalLabel(
+                                  t,
+                                  signal as (typeof SIGNALS)[number],
+                                ),
+                              )
+                              .join(" · ")}
+                      </span>
+                    </div>
+                    <code className="min-w-0 break-all font-mono text-xs">
+                      {destination.kind === "file"
+                        ? `${TELEMETRY_LOG_ROOT}${destination.file?.path_prefix}*.jsonl`
+                        : destination.otlp_http?.endpoint}
+                    </code>
+                    <div className="flex gap-1 md:justify-end">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => open("destination", index)}
+                      >
+                        {t("common.edit")}
+                      </Button>
+                      <Button
+                        variant="dangerGhost"
+                        size="sm"
+                        disabled={
+                          busy || view.settings.destinations.length <= 1
+                        }
+                        title={
+                          view.settings.destinations.length <= 1
+                            ? t("telemetry.lastDestination")
+                            : undefined
+                        }
+                        onClick={() => open("delete", index)}
+                      >
+                        {t("common.delete")}
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    disabled={busy || view.settings.destinations.length >= 8}
+                  >
+                    <Plus className="size-4" aria-hidden />
+                    {t("telemetry.addDestination")}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem
+                    onSelect={() => open("destination", undefined, "otlp_http")}
+                  >
+                    {t("telemetry.kindHttp")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => open("destination", undefined, "file")}
+                  >
+                    {t("telemetry.kindFile")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled>
+                    {t("telemetry.kindCloud")} · {t("telemetry.comingSoon")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => open("reset")}
+              >
+                {t("telemetry.restoreDefaults")}
+              </Button>
+            </div>
+          </section>
           <TelemetryRecords />
+          {session ? (
+            <TelemetryEditDialog
+              session={session}
+              busy={busy}
+              error={put.error}
+              refreshError={query.error}
+              notice={notice}
+              onChange={(draft) => {
+                put.reset();
+                setSession({ ...session, draft });
+              }}
+              onClose={() => !busy && setSession(null)}
+              onSave={(draft) => void save(draft)}
+            />
+          ) : null}
         </>
+      )}
+    </div>
+  );
+}
+
+function TelemetryStatus({
+  view,
+  busy,
+  onReapply,
+}: {
+  view: TelemetryView;
+  busy: boolean;
+  onReapply: () => void;
+}) {
+  const { t } = useTranslation();
+  const { status } = view;
+  const reason = launcherReason(t, status.reason);
+  const ready = status.applied && status.healthy;
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-5"
+    >
+      <div className="flex min-w-0 items-center gap-3.5">
+        <div
+          className={cn(
+            "flex size-10 shrink-0 items-center justify-center rounded-lg",
+            ready
+              ? "bg-success-soft text-success"
+              : "bg-warning-soft text-warning-foreground",
+          )}
+        >
+          <Activity className="size-5" aria-hidden />
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold">
+            {status.source === "portal"
+              ? t("telemetry.sourcePortal")
+              : status.source === "default"
+                ? t("telemetry.sourceDefault")
+                : t("telemetry.sourceUnknown")}
+          </p>
+          <p
+            className={cn("mt-1 text-xs", !ready && "text-warning-foreground")}
+            style={
+              ready
+                ? {
+                    color:
+                      "color-mix(in srgb, var(--success), var(--foreground) 35%)",
+                  }
+                : undefined
+            }
+          >
+            {status.applying
+              ? t("telemetry.applying")
+              : status.applied
+                ? `${t("telemetry.applied")} · ${status.healthy ? t("telemetry.healthy") : t("telemetry.unhealthy")}`
+                : t("telemetry.notApplied")}
+          </p>
+          {status.source === "default" && reason ? (
+            <p className="mt-1 text-xs text-muted-foreground">{reason}</p>
+          ) : null}
+        </div>
+      </div>
+      {!status.applied && !status.applying ? (
+        <Button variant="outline" size="sm" disabled={busy} onClick={onReapply}>
+          {t("telemetry.reapply")}
+        </Button>
       ) : null}
     </div>
   );
@@ -193,49 +506,6 @@ function launcherReason(
     default:
       return null;
   }
-}
-
-function TelemetryStatus({ view }: { view: TelemetryView }) {
-  const { t } = useTranslation();
-  const { status } = view;
-  const source =
-    status.source === "portal"
-      ? t("telemetry.sourcePortal")
-      : status.source === "default"
-        ? t("telemetry.sourceDefault")
-        : t("telemetry.sourceUnknown");
-  const reason = launcherReason(t, status.reason);
-  return (
-    <section className="flex flex-col gap-3.5">
-      <SectionHeader title={t("telemetry.status")} />
-      {status.applying ? (
-        <Alert role="status">
-          <AlertDescription>{t("telemetry.applying")}</AlertDescription>
-        </Alert>
-      ) : null}
-      {status.saved_unreadable ? (
-        <Alert role="status" variant="destructive">
-          <AlertDescription>{t("telemetry.savedUnreadable")}</AlertDescription>
-        </Alert>
-      ) : null}
-      <Alert role="status" variant={status.applied ? "default" : "destructive"}>
-        <AlertDescription>
-          {source}
-          {status.source === "default" && reason ? ` · ${reason}` : ""}
-        </AlertDescription>
-        <div className="flex flex-wrap gap-2">
-          <Badge variant={status.applied ? "outline" : "destructive"}>
-            {status.applied
-              ? t("telemetry.applied")
-              : t("telemetry.notApplied")}
-          </Badge>
-          <Badge variant={status.healthy ? "outline" : "destructive"}>
-            {status.healthy ? t("telemetry.healthy") : t("telemetry.unhealthy")}
-          </Badge>
-        </div>
-      </Alert>
-    </section>
-  );
 }
 
 type FieldAccessibility = {
@@ -268,369 +538,269 @@ function validationReason(
   }
 }
 
-function TelemetryEditor({
-  view,
-  onRefresh,
-  draft,
-  base,
-  setDraft,
-  put,
-  saving,
-  setSaving,
+function TelemetryEditDialog({
+  session,
+  busy,
+  error,
   refreshError,
-  setRefreshError,
-  onAccept,
+  notice,
+  onChange,
+  onClose,
+  onSave,
 }: {
-  view: TelemetryView;
-  onRefresh: () => Promise<TelemetryView>;
-  draft: TelemetryDraft;
-  base: TelemetrySettingsView;
-  setDraft: (draft: TelemetryDraft) => void;
-  put: ReturnType<typeof usePutTelemetryApiV1TelemetryPut>;
-  saving: boolean;
-  setSaving: (saving: boolean) => void;
+  session: EditSession;
+  busy: boolean;
+  error: unknown;
   refreshError: unknown;
-  setRefreshError: (error: unknown) => void;
-  onAccept: (fresh: TelemetryView, succeeded: boolean) => void;
+  notice: string | null;
+  onChange: (draft: TelemetryDraft) => void;
+  onClose: () => void;
+  onSave: (draft: TelemetryDraft) => void;
 }) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const [adding, setAdding] = useState(false);
-  const messageId = useId();
   const invalidId = useId();
-  const retained = base.destinations.some(
-    (previous) =>
-      previous.kind === "file" &&
-      !draft.destinations.some(
-        (next) =>
-          next.kind === "file" &&
-          next.id === previous.id &&
-          next.file.path_prefix === previous.file?.path_prefix,
+  const blockedId = useId();
+  const { draft, mode } = session;
+  const destination = draft.destinations.find(
+    (item) => item.key === session.key,
+  );
+  const index = draft.destinations.findIndex(
+    (item) => item.key === session.key,
+  );
+  const previous = session.base.destinations.find(
+    (item) => item.id === destination?.id,
+  );
+  const retained =
+    mode === "delete"
+      ? destination?.kind === "file"
+      : destination?.kind === "file" &&
+        previous?.file &&
+        previous.file.path_prefix !== destination.file.path_prefix;
+  const submitted =
+    mode === "delete"
+      ? {
+          ...draft,
+          destinations: draft.destinations.filter(
+            (item) => item.key !== session.key,
+          ),
+        }
+      : draft;
+  const dirty =
+    JSON.stringify(formToInput(submitted)) !==
+    JSON.stringify(formToInput(formFromView(session.base)));
+  const missingHeaders = submitted.destinations.some(
+    (item) =>
+      item.kind === "otlp_http" &&
+      item.http.headers.some(
+        (header) => !headerKept(item.http, header) && !header.value,
       ),
   );
-  const initial = JSON.stringify(formToInput(formFromView(base)));
-  const dirty = JSON.stringify(formToInput(draft)) !== initial;
-  const budget = diskBudget(draft);
-  const missingHeaders = draft.destinations.some(
-    (destination) =>
-      destination.kind === "otlp_http" &&
-      destination.http.headers.some(
-        (header) => !headerKept(destination.http, header) && !header.value,
-      ),
-  );
-  const noSignals = !draft.destinations.some(
-    (destination) => destination.signals.length > 0,
-  );
-  const missingMetrics =
-    draft.host_metrics.enabled &&
-    !draft.destinations.some((destination) =>
-      destination.signals.includes("metrics"),
-    );
-  const blockedReason =
-    budget > 2048
+  const blocked =
+    diskBudget(submitted) > 2048
       ? t("telemetry.validation.disk_budget_exceeded")
-      : !draft.destinations.length
+      : !submitted.destinations.length
         ? t("telemetry.noDestinations")
         : missingHeaders
           ? t("telemetry.missingHeaderValue")
-          : noSignals
+          : !submitted.destinations.some((item) => item.signals.length)
             ? t("telemetry.validation.signal_required")
-            : missingMetrics
+            : submitted.host_metrics.enabled &&
+                !submitted.destinations.some((item) =>
+                  item.signals.includes("metrics"),
+                )
               ? t("telemetry.validation.metrics_destination_required")
               : null;
-  const canSave =
-    (dirty || view.status.saved_unreadable || !view.status.applied) &&
-    !view.status.applying &&
-    !saving &&
-    !blockedReason &&
-    !missingHeaders &&
-    budget <= 2048 &&
-    draft.destinations.length > 0 &&
-    draft.destinations.some((destination) => destination.signals.length > 0);
-  const update = (next: TelemetryDraft) => {
-    put.reset();
-    setDraft(next);
-  };
-  const updateDestination = (key: number, next: DestinationDraft) =>
-    update({
-      ...draft,
-      destinations: draft.destinations.map((destination) =>
-        destination.key === key ? next : destination,
-      ),
-    });
-  const add = (kind: "file" | "otlp_http") => {
-    const common = {
-      key:
-        Math.max(
-          -1,
-          ...draft.destinations.map((destination) => destination.key),
-        ) + 1,
-      label:
-        kind === "file" ? t("telemetry.kindFile") : t("telemetry.kindHttp"),
-      signals: [...SIGNALS],
-    };
-    const destination: DestinationDraft =
-      kind === "file"
-        ? {
-            ...common,
-            kind,
-            file: {
-              path_prefix: "",
-              max_megabytes: 32,
-              max_backups: 8,
-              max_days: 14,
-            },
-          }
-        : {
-            ...common,
-            kind,
-            http: {
-              endpoint: "",
-              headers: [],
-              compression: "gzip",
-              queue_megabytes: 256,
-            },
-          };
-    update({ ...draft, destinations: [...draft.destinations, destination] });
-    setAdding(false);
-  };
-  const save = async () => {
-    setSaving(true);
-    setRefreshError(null);
-    const succeeded = await put.mutateAsync({ data: formToInput(draft) }).then(
-      () => true,
-      () => false,
-    );
-    try {
-      const fresh = await onRefresh();
-      if (!fresh.status.applying) onAccept(fresh, succeeded);
-    } catch (error) {
-      setRefreshError(error);
-    } finally {
-      setSaving(false);
-    }
-    void queryClient.invalidateQueries({
-      queryKey: getGetTelemetryFilesApiV1TelemetryFilesGetQueryKey(),
-    });
-  };
-  const failureReason =
-    put.error instanceof PortalApiError &&
-    put.error.code === "telemetry_config_failed_to_start"
-      ? launcherReason(t, put.error.params.reason)
-      : null;
   const location =
-    put.error instanceof PortalApiError &&
-    put.error.code === "validation_error" &&
-    typeof put.error.params.location === "string"
-      ? put.error.params.location
+    error instanceof PortalApiError &&
+    error.code === "validation_error" &&
+    typeof error.params.location === "string"
+      ? error.params.location.replace(/\[(\d+)\]/g, ".$1")
       : null;
-  const fieldAccessibility = (path: string): FieldAccessibility =>
+  const invalid = (path: string): FieldAccessibility =>
     location &&
     (location === path ||
       location.startsWith(`${path}.`) ||
-      path.startsWith(`${location}.`) ||
-      path.startsWith(`${location}[`))
+      path.startsWith(`${location}.`))
       ? { "aria-invalid": true, "aria-describedby": invalidId }
       : {};
+  const title =
+    mode === "metrics"
+      ? t("telemetry.hostMetrics")
+      : mode === "delete"
+        ? t("telemetry.deleteDestination", { name: destination?.label })
+        : mode === "reset"
+          ? t("telemetry.restoreDefaults")
+          : destination?.id
+            ? t("telemetry.editDestination", { name: destination.label })
+            : t("telemetry.addDestination");
   return (
-    <TelemetryValidation.Provider value={fieldAccessibility}>
-      <form
-        className="flex flex-col gap-8"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canSave) void save();
-        }}
-      >
-        <fieldset
-          disabled={saving || view.status.applying}
-          className="flex min-w-0 flex-col gap-8"
-        >
-          <section className="flex flex-col gap-3.5">
-            <SectionHeader title={t("telemetry.hostMetrics")} />
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                {...fieldAccessibility("host_metrics.enabled")}
-                checked={draft.host_metrics.enabled}
-                onChange={(event) =>
-                  update({
-                    ...draft,
-                    host_metrics: {
-                      ...draft.host_metrics,
-                      enabled: event.target.checked,
-                    },
-                  })
-                }
-              />
-              {t("telemetry.collectHost")}
-            </label>
-            <NumberField
-              path="host_metrics.interval_seconds"
-              label={t("telemetry.interval")}
-              value={draft.host_metrics.interval_seconds}
-              min={10}
-              max={3600}
-              onChange={(interval_seconds) =>
-                update({
-                  ...draft,
-                  host_metrics: { ...draft.host_metrics, interval_seconds },
-                })
-              }
-            />
-            <fieldset className="flex flex-wrap gap-x-5 gap-y-2">
-              <legend className="mb-2 text-sm font-medium">
-                {t("telemetry.scrapers")}
-              </legend>
-              {SCRAPERS.map((scraper) => (
-                <label
-                  key={scraper}
-                  className="flex items-center gap-2 text-sm"
-                >
-                  <input
-                    type="checkbox"
-                    className="size-4 accent-primary"
-                    {...fieldAccessibility("host_metrics.scrapers")}
-                    checked={draft.host_metrics.scrapers.includes(scraper)}
-                    onChange={(event) =>
-                      update({
-                        ...draft,
-                        host_metrics: {
-                          ...draft.host_metrics,
-                          scrapers: toggleItem(
-                            draft.host_metrics.scrapers,
-                            scraper,
-                            event.target.checked,
-                          ),
-                        },
-                      })
-                    }
-                  />
-                  {scraperLabel(t, scraper)}
-                </label>
-              ))}
+    <AlertDialog open onOpenChange={(open) => !open && onClose()}>
+      <AlertDialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100vw_-_2rem)] max-w-2xl overflow-y-auto">
+        <AlertDialogHeader className="min-w-0">
+          <AlertDialogTitle className="break-words">{title}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {mode === "reset"
+              ? t("telemetry.resetDescription")
+              : mode === "delete"
+                ? t("telemetry.deleteDescription")
+                : mode === "metrics"
+                  ? t("telemetry.metricsDescription")
+                  : destination?.kind === "file"
+                    ? t("telemetry.kindFile")
+                    : t("telemetry.kindHttp")}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <TelemetryValidation.Provider value={invalid}>
+          <form
+            className="flex min-w-0 flex-col gap-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy && !blocked && (dirty || mode === "reset"))
+                onSave(submitted);
+            }}
+          >
+            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+              {mode === "metrics" ? (
+                <>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      {...invalid("host_metrics.enabled")}
+                      checked={draft.host_metrics.enabled}
+                      onChange={(event) =>
+                        onChange({
+                          ...draft,
+                          host_metrics: {
+                            ...draft.host_metrics,
+                            enabled: event.target.checked,
+                          },
+                        })
+                      }
+                    />
+                    {t("telemetry.collectHost")}
+                  </label>
+                  {draft.host_metrics.enabled ? (
+                    <>
+                      <NumberField
+                        path="host_metrics.interval_seconds"
+                        label={t("telemetry.interval")}
+                        value={draft.host_metrics.interval_seconds}
+                        min={10}
+                        max={3600}
+                        onChange={(interval_seconds) =>
+                          onChange({
+                            ...draft,
+                            host_metrics: {
+                              ...draft.host_metrics,
+                              interval_seconds,
+                            },
+                          })
+                        }
+                      />
+                      <fieldset className="flex flex-wrap gap-x-5 gap-y-2">
+                        <legend className="mb-2 text-sm font-medium">
+                          {t("telemetry.scrapers")}
+                        </legend>
+                        {SCRAPERS.map((scraper) => (
+                          <label
+                            key={scraper}
+                            className="flex items-center gap-2 text-sm"
+                          >
+                            <input
+                              type="checkbox"
+                              className="size-4 accent-primary"
+                              {...invalid("host_metrics.scrapers")}
+                              checked={draft.host_metrics.scrapers.includes(
+                                scraper,
+                              )}
+                              onChange={(event) =>
+                                onChange({
+                                  ...draft,
+                                  host_metrics: {
+                                    ...draft.host_metrics,
+                                    scrapers: toggleItem(
+                                      draft.host_metrics.scrapers,
+                                      scraper,
+                                      event.target.checked,
+                                    ),
+                                  },
+                                })
+                              }
+                            />
+                            {scraperLabel(t, scraper)}
+                          </label>
+                        ))}
+                      </fieldset>
+                    </>
+                  ) : null}
+                </>
+              ) : mode === "destination" && destination ? (
+                <DestinationEditor
+                  path={`destinations.${index}`}
+                  destination={destination}
+                  onChange={(next) =>
+                    onChange({
+                      ...draft,
+                      destinations: draft.destinations.map((item) =>
+                        item.key === next.key ? next : item,
+                      ),
+                    })
+                  }
+                />
+              ) : null}
             </fieldset>
-          </section>
-          <section className="flex flex-col gap-3.5">
-            <SectionHeader
-              title={t("telemetry.destinations")}
-              actions={
-                <Button
-                  type="button"
-                  variant="outline"
-                  aria-expanded={adding}
-                  disabled={draft.destinations.length >= 8}
-                  onClick={() => setAdding(!adding)}
-                >
-                  <Plus className="size-4" aria-hidden />
-                  {t("telemetry.addDestination")}
-                </Button>
-              }
-            />
-            {adding ? (
-              <div
-                className="flex flex-wrap gap-2 rounded-xl border border-border p-5"
-                role="group"
-                aria-label={t("telemetry.chooseKind")}
-              >
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => add("otlp_http")}
-                >
-                  {t("telemetry.kindHttp")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => add("file")}
-                >
-                  {t("telemetry.kindFile")}
-                </Button>
-                <Button type="button" variant="outline" disabled>
-                  {t("telemetry.kindCloud")} · {t("telemetry.comingSoon")}
-                </Button>
-              </div>
-            ) : null}
-            {draft.destinations.map((destination, index) => (
-              <DestinationEditor
-                path={`destinations.${index}`}
-                key={destination.key}
-                destination={destination}
-                onChange={(next) => updateDestination(destination.key, next)}
-                onDelete={() => {
-                  update({
-                    ...draft,
-                    destinations: draft.destinations.filter(
-                      (value) => value.key !== destination.key,
-                    ),
-                  });
-                }}
-              />
-            ))}
             {retained ? (
               <p className="text-sm text-muted-foreground">
                 {t("telemetry.recordsRetained")}
               </p>
             ) : null}
-          </section>
-          <div className="flex flex-col gap-3">
-            <p
-              className={
-                budget > 2048
-                  ? "text-sm text-destructive"
-                  : "text-sm text-muted-foreground"
-              }
-            >
-              {t("telemetry.diskBudget", {
-                used: Number.isFinite(budget) ? budget : "—",
-              })}
-            </p>
-            <ApiErrorAlert error={put.error} />
+            {notice ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {notice}
+              </p>
+            ) : null}
+            <ApiErrorAlert error={error} />
             <ApiErrorAlert error={refreshError} />
-            {failureReason ? (
-              <p className="text-sm text-destructive">{failureReason}</p>
+            {error instanceof PortalApiError &&
+            error.code === "telemetry_config_failed_to_start" ? (
+              <p className="text-sm text-destructive">
+                {launcherReason(t, error.params.reason)}
+              </p>
             ) : null}
             {location ? (
               <p id={invalidId} className="text-sm text-destructive">
                 {t("telemetry.invalidField", { location })}{" "}
                 {validationReason(
                   t,
-                  put.error instanceof PortalApiError
-                    ? put.error.params.reason
-                    : null,
+                  error instanceof PortalApiError ? error.params.reason : null,
                 )}
               </p>
             ) : null}
-            <p id={messageId} className="text-sm text-destructive">
-              {blockedReason}
+            <p id={blockedId} className="text-sm text-destructive">
+              {blocked}
             </p>
-            <div className="flex flex-wrap gap-2">
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={busy}>
+                {t("common.cancel")}
+              </AlertDialogCancel>
               <Button
                 type="submit"
-                disabled={!canSave}
-                aria-describedby={messageId}
+                variant={mode === "delete" ? "destructive" : "default"}
+                disabled={busy || !!blocked || (!dirty && mode !== "reset")}
+                aria-describedby={blockedId}
               >
-                {saving
+                {busy
                   ? t("telemetry.saving")
-                  : !view.status.applied && !view.status.applying && !dirty
-                    ? t("telemetry.reapply")
+                  : mode === "delete"
+                    ? t("common.delete")
                     : t("common.save")}
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  update(formFromView(view.defaults, view.settings));
-                }}
-              >
-                {t("telemetry.restoreDefaults")}
-              </Button>
-            </div>
-          </div>
-        </fieldset>
-      </form>
-    </TelemetryValidation.Provider>
+            </AlertDialogFooter>
+          </form>
+        </TelemetryValidation.Provider>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -670,9 +840,11 @@ function NumberField({
   min,
   max,
   onChange,
+  hint,
 }: {
   path: string;
   label: string;
+  hint?: string;
   value: number;
   min: number;
   max: number;
@@ -685,6 +857,11 @@ function NumberField({
       <Label htmlFor={id}>{label}</Label>
       <Input
         {...invalid(path)}
+        aria-describedby={
+          [invalid(path)["aria-describedby"], hint ? `${id}-hint` : undefined]
+            .filter(Boolean)
+            .join(" ") || undefined
+        }
         id={id}
         type="number"
         required
@@ -694,6 +871,11 @@ function NumberField({
         value={Number.isNaN(value) ? "" : value}
         onChange={(event) => onChange(event.target.valueAsNumber)}
       />
+      {hint ? (
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -702,39 +884,32 @@ function DestinationEditor({
   path,
   destination,
   onChange,
-  onDelete,
 }: {
   path: string;
   destination: DestinationDraft;
   onChange: (value: DestinationDraft) => void;
-  onDelete: () => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
   const invalid = useContext(TelemetryValidation);
+  const budget = diskBudget({ destinations: [destination] });
+  const summaryValues =
+    destination.kind === "file"
+      ? {
+          size: Number.isFinite(destination.file.max_megabytes)
+            ? destination.file.max_megabytes
+            : "—",
+          backups: Number.isFinite(destination.file.max_backups)
+            ? destination.file.max_backups
+            : "—",
+          days: Number.isFinite(destination.file.max_days)
+            ? destination.file.max_days
+            : "—",
+          budget: Number.isFinite(budget) ? budget : "—",
+        }
+      : {};
   return (
-    <fieldset className="flex min-w-0 flex-col gap-4 rounded-xl border border-border p-5">
-      <legend className="px-1 text-sm font-semibold">
-        {destination.label ||
-          (destination.kind === "file"
-            ? t("telemetry.kindFile")
-            : t("telemetry.kindHttp"))}
-      </legend>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Badge variant="outline">
-          {destination.kind === "file"
-            ? t("telemetry.kindFile")
-            : t("telemetry.kindHttp")}
-        </Badge>
-        <Button
-          type="button"
-          variant="dangerGhost"
-          size="sm"
-          onClick={onDelete}
-        >
-          {t("common.delete")}
-        </Button>
-      </div>
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-col gap-1">
         <Label htmlFor={`${id}-label`}>{t("telemetry.destinationLabel")}</Label>
         <Input
@@ -778,24 +953,39 @@ function DestinationEditor({
         <>
           <div className="flex flex-col gap-1">
             <Label htmlFor={`${id}-prefix`}>{t("telemetry.pathPrefix")}</Label>
-            <span className="break-all font-mono text-xs text-muted-foreground">
-              {TELEMETRY_LOG_ROOT}
-            </span>
-            <Input
-              {...invalid(`${path}.file.path_prefix`)}
-              id={`${id}-prefix`}
-              placeholder="expo/day1-"
-              value={destination.file.path_prefix}
-              onChange={(event) => {
-                onChange({
-                  ...destination,
-                  file: {
-                    ...destination.file,
-                    path_prefix: event.target.value,
-                  },
-                });
-              }}
-            />
+            <div className="flex min-w-0 items-center overflow-x-auto rounded-md border border-input px-2 text-xs">
+              <span className="shrink-0 font-mono text-muted-foreground">
+                {TELEMETRY_LOG_ROOT}
+              </span>
+              <Input
+                {...invalid(`${path}.file.path_prefix`)}
+                aria-describedby={[
+                  invalid(`${path}.file.path_prefix`)["aria-describedby"],
+                  `${id}-path-hint`,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                id={`${id}-prefix`}
+                className="min-w-20 flex-1 rounded-none border-0 px-1 shadow-none"
+                placeholder="expo/day1-"
+                value={destination.file.path_prefix}
+                onChange={(event) =>
+                  onChange({
+                    ...destination,
+                    file: {
+                      ...destination.file,
+                      path_prefix: event.target.value,
+                    },
+                  })
+                }
+              />
+              <span className="shrink-0 font-mono text-muted-foreground">
+                {destination.signals[0] ?? SIGNALS[0]}.jsonl
+              </span>
+            </div>
+            <p id={`${id}-path-hint`} className="text-xs text-muted-foreground">
+              {t("telemetry.pathHint", { root: TELEMETRY_LOG_ROOT })}
+            </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <NumberField
@@ -825,6 +1015,7 @@ function DestinationEditor({
               }
             />
             <NumberField
+              hint={t("telemetry.retentionHint")}
               path={`${path}.file.max_days`}
               label={t("telemetry.retention")}
               value={destination.file.max_days}
@@ -838,8 +1029,10 @@ function DestinationEditor({
               }
             />
           </div>
-          <p className="text-xs text-muted-foreground">
-            {t("telemetry.retentionHint")}
+          <p role="status" className="text-sm text-muted-foreground">
+            {destination.file.max_days === 0
+              ? t("telemetry.rotationSummaryNoAge", summaryValues)
+              : t("telemetry.rotationSummary", summaryValues)}
           </p>
         </>
       ) : (
@@ -849,7 +1042,7 @@ function DestinationEditor({
           onChange={onChange}
         />
       )}
-    </fieldset>
+    </div>
   );
 }
 
@@ -908,6 +1101,11 @@ function HttpEditor({
           <Alert>
             <AlertDescription>{t("telemetry.reenterHeaders")}</AlertDescription>
           </Alert>
+        ) : null}
+        {!http.headers.length ? (
+          <p className="text-sm text-muted-foreground">
+            {t("telemetry.headersHint")}
+          </p>
         ) : null}
         {http.headers.map((header, index) => (
           <div
@@ -1025,6 +1223,8 @@ function HttpEditor({
         <Button
           type="button"
           variant="outline"
+          className="self-start"
+          size="sm"
           disabled={http.headers.length >= 16}
           onClick={() =>
             changeHeaders([
@@ -1039,6 +1239,7 @@ function HttpEditor({
             ])
           }
         >
+          <Plus className="size-4" aria-hidden />
           {t("telemetry.addHeader")}
         </Button>
       </fieldset>

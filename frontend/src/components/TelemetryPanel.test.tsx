@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
 import type {
   TelemetrySettingsInput,
@@ -84,485 +84,554 @@ function stub(view = fixture()) {
       HttpResponse.json({ available: true, files: [] }),
     ),
     http.put("*/api/v1/telemetry", async ({ request }) => {
-      requests.push((await request.json()) as TelemetrySettingsInput);
+      const input = (await request.json()) as TelemetrySettingsInput;
+      requests.push(input);
+      view.settings = {
+        host_metrics: input.host_metrics,
+        destinations: input.destinations.map((destination, index) => ({
+          ...destination,
+          id: destination.id ?? `new${index}`,
+          otlp_http: destination.otlp_http
+            ? {
+                ...destination.otlp_http,
+                headers: destination.otlp_http.headers.map((header) => ({
+                  name: header.name,
+                  has_value: !!header.value || !!header.keep,
+                })),
+              }
+            : undefined,
+        })),
+      };
       return HttpResponse.json(view);
     }),
   );
   return { view, requests };
 }
 
-describe("TelemetryPanel", () => {
-  it("offers only the platform update action when the Collector is absent", async () => {
-    stub({ ...fixture(), available: false });
-    renderWithRouter(<TelemetryPanel />);
-    expect(
-      await screen.findByRole("link", { name: "Open software update" }),
-    ).toHaveAttribute("href", "/settings/update");
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Save" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Refresh recordings" }),
-    ).not.toBeInTheDocument();
+async function editDestination(
+  user: ReturnType<typeof userEvent.setup>,
+  name = "Local",
+) {
+  const row = await screen.findByRole("listitem", { name });
+  await user.click(within(row).getByRole("button", { name: "Edit" }));
+  return screen.findByRole("alertdialog");
+}
+
+it("offers only platform update when the Collector is absent", async () => {
+  stub({ ...fixture(), available: false });
+  renderWithRouter(<TelemetryPanel />);
+  expect(
+    await screen.findByRole("link", { name: "Open software update" }),
+  ).toHaveAttribute("href", "/settings/update");
+  expect(
+    screen.queryByRole("button", { name: "Add destination" }),
+  ).not.toBeInTheDocument();
+});
+
+it("reveals metrics controls only when enabled and applies just that change", async () => {
+  const { requests } = stub();
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  await user.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Device metrics",
   });
-
-  it.each([false, true])(
-    "submits kept or replaced headers without retrieving stored secrets (replace=%s)",
-    async (replace) => {
-      const { requests } = stub();
-      const user = userEvent.setup();
-      renderWithRouter(<TelemetryPanel />);
-      expect(
-        await screen.findByRole("button", { name: "Save" }),
-      ).toBeDisabled();
-      const backend = screen.getByRole("group", { name: "Backend" });
-      await user.clear(within(backend).getByLabelText("Name"));
-      await user.type(within(backend).getByLabelText("Name"), "Updated");
-      if (replace) {
-        await user.click(
-          within(backend).getByRole("button", {
-            name: "Change value for Authorization",
-          }),
-        );
-        await user.type(
-          within(backend).getByLabelText("Header value"),
-          "new-secret",
-        );
-      } else {
-        expect(
-          within(backend).queryByLabelText("Header value"),
-        ).not.toBeInTheDocument();
-      }
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(requests).toHaveLength(1));
-      expect(requests[0].destinations[1].otlp_http?.headers).toEqual([
-        replace
-          ? { name: "Authorization", value: "new-secret" }
-          : { name: "Authorization", keep: true },
-      ]);
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled(),
-      );
-      expect(screen.queryByLabelText("Header value")).not.toBeInTheDocument();
-    },
+  expect(
+    within(dialog).queryByLabelText("Collection interval (seconds)"),
+  ).not.toBeInTheDocument();
+  expect(within(dialog).queryByLabelText("CPU")).not.toBeInTheDocument();
+  await user.click(within(dialog).getByLabelText("Collect metrics"));
+  const interval = within(dialog).getByLabelText(
+    "Collection interval (seconds)",
   );
+  await user.clear(interval);
+  await user.type(interval, "20");
+  await user.click(within(dialog).getByLabelText("Paging"));
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+  );
+  expect(screen.getByText(/Every 20 seconds:/)).toBeVisible();
+  expect(requests[0].host_metrics).toMatchObject({
+    enabled: true,
+    interval_seconds: 20,
+    scrapers: expect.arrayContaining(["paging"]),
+  });
+  expect(requests[0].destinations[1].otlp_http?.headers).toEqual([
+    { name: "Authorization", keep: true },
+  ]);
+});
 
-  it("requires reentry and sends no keep after changing a saved endpoint", async () => {
+it("applies file details and selected signals without changing other items", async () => {
+  const { requests } = stub();
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const dialog = await editDestination(user);
+  await user.type(within(dialog).getByLabelText("File location"), "expo/");
+  expect(within(dialog).getByText("traces.jsonl")).toBeVisible();
+  await user.click(within(dialog).getByLabelText("Traces"));
+  expect(within(dialog).getByText("logs.jsonl")).toBeVisible();
+  await user.click(within(dialog).getByLabelText("Logs"));
+  const size = within(dialog).getByLabelText("Max file size (MB)");
+  await user.clear(size);
+  await user.type(size, "64");
+  expect(
+    within(dialog).getByText(i18n.t("telemetry.recordsRetained")),
+  ).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+  );
+  expect(
+    within(screen.getByRole("listitem", { name: "Local" })).getByText(
+      "/var/log/palmimo/telemetry/expo/*.jsonl",
+    ),
+  ).toBeVisible();
+  expect(requests[0].destinations[0]).toMatchObject({
+    signals: ["metrics"],
+    file: { path_prefix: "expo/", max_megabytes: 64 },
+  });
+  expect(requests[0].host_metrics.enabled).toBe(false);
+});
+
+it.each([false, true])(
+  "keeps or replaces a configured secret without reading it (replace=%s)",
+  async (replace) => {
     const { requests } = stub();
     const user = userEvent.setup();
     renderWithRouter(<TelemetryPanel />);
-    const endpoint = await screen.findByLabelText("Endpoint URL");
+    const dialog = await editDestination(user, "Backend");
+    expect(
+      within(dialog).getByLabelText("Header name"),
+    ).toHaveAccessibleDescription(i18n.t("telemetry.headerConfigured"));
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Remove header Authorization",
+      }),
+    ).toBeVisible();
+    await user.type(within(dialog).getByLabelText("Name"), " updated");
+    if (replace) {
+      await user.click(
+        within(dialog).getByRole("button", {
+          name: "Change value for Authorization",
+        }),
+      );
+      await user.type(
+        within(dialog).getByLabelText("Header value"),
+        "new-secret",
+      );
+    } else
+      expect(
+        within(dialog).queryByLabelText("Header value"),
+      ).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
+    expect(requests[0].destinations[1].otlp_http?.headers).toEqual([
+      replace
+        ? { name: "Authorization", value: "new-secret" }
+        : { name: "Authorization", keep: true },
+    ]);
+  },
+);
+
+it.each([false, true])(
+  "requires reentry after endpoint edits and preserves entered values across typo fixes (entered=%s)",
+  async (entered) => {
+    const { requests } = stub();
+    const user = userEvent.setup();
+    renderWithRouter(<TelemetryPanel />);
+    const dialog = await editDestination(user, "Backend");
+    const endpoint = within(dialog).getByLabelText("Endpoint URL");
     await user.clear(endpoint);
-    await user.type(endpoint, "https://other.example.com");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(requests).toHaveLength(0);
-    await user.type(screen.getByLabelText("Header value"), "reentered-secret");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.type(endpoint, "https://typo.example.com");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      within(dialog).getByText(i18n.t("telemetry.reenterHeaders")),
+    ).toBeVisible();
+    if (entered)
+      await user.type(
+        within(dialog).getByLabelText("Header value"),
+        "new-secret",
+      );
+    await user.clear(endpoint);
+    await user.type(
+      endpoint,
+      entered ? "https://fixed.example.com" : "https://example.com",
+    );
+    if (entered)
+      expect(within(dialog).getByLabelText("Header value")).toHaveValue(
+        "new-secret",
+      );
+    else {
+      expect(
+        within(dialog).queryByText(i18n.t("telemetry.reenterHeaders")),
+      ).not.toBeInTheDocument();
+      await user.type(within(dialog).getByLabelText("Name"), " updated");
+    }
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0].destinations[1].otlp_http?.headers).toEqual([
-      { name: "Authorization", value: "reentered-secret" },
+      entered
+        ? { name: "Authorization", value: "new-secret" }
+        : { name: "Authorization", keep: true },
     ]);
-    expect(requests[0].destinations[1].otlp_http?.endpoint).toBe(
-      "https://other.example.com",
+  },
+);
+
+it.each(["Local files", "HTTP (OTLP/HTTP)"])(
+  "adds destinations below their list through a type menu (%s)",
+  async (kind) => {
+    const { requests } = stub();
+    const user = userEvent.setup();
+    renderWithRouter(<TelemetryPanel />);
+    const add = await screen.findByRole("button", { name: "Add destination" });
+    const row = screen.getByRole("listitem", { name: "Backend" });
+    expect(
+      row.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await user.click(add);
+    expect(add).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menuitem", { name: /Cloud/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
     );
-  });
-
-  it.each(["Local files", "HTTP (OTLP/HTTP)"])(
-    "shows the selected destination details and disables Cloud (%s)",
-    async (kind) => {
-      stub();
-      const user = userEvent.setup();
-      renderWithRouter(<TelemetryPanel />);
-      await user.click(
-        await screen.findByRole("button", { name: "Add destination" }),
-      );
-      expect(screen.getByRole("button", { name: /Cloud/ })).toBeDisabled();
-      await user.click(screen.getByRole("button", { name: kind }));
-      const destination = screen.getByRole("group", {
-        name: kind,
-      });
-      expect(
-        within(destination).getByLabelText(
-          kind === "Local files" ? "Path prefix" : "Endpoint URL",
-        ),
-      ).toBeVisible();
-    },
-  );
-
-  it.each([
-    "telemetry_config_failed_to_start",
-    "telemetry_config_rejected",
-    "telemetry_apply_timeout",
-    "polkit_denied",
-  ])(
-    "displays a failed save and retains the edited form (%s)",
-    async (code) => {
-      stub();
-      server.use(
-        http.put("*/api/v1/telemetry", () =>
-          HttpResponse.json(
-            { error: { code, params: {} } },
-            {
-              status:
-                code === "polkit_denied" || code === "telemetry_apply_timeout"
-                  ? 503
-                  : 422,
-            },
-          ),
-        ),
-      );
-      const user = userEvent.setup();
-      renderWithRouter(<TelemetryPanel />);
-      const interval = await screen.findByLabelText(
-        "Collection interval (seconds)",
-      );
-      await user.clear(interval);
-      await user.type(interval, "20");
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      expect(await screen.findByText(i18n.t(`errors.${code}`))).toBeVisible();
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
-      );
-      expect(interval).toHaveValue(20);
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    },
-  );
-
-  it("previews the selected recording and links its download", async () => {
-    stub();
-    const path = "expo/day 1-metrics.jsonl";
-    server.use(
-      http.get("*/api/v1/telemetry/files", () =>
-        HttpResponse.json({
-          available: true,
-          files: [
-            {
-              path,
-              size: 1024,
-              modified_at: 100,
-              signal: "metrics",
-              active: false,
-            },
-          ],
-        }),
+    await user.click(screen.getByRole("menuitem", { name: kind }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Add destination",
+    });
+    expect(
+      within(dialog).getByLabelText(
+        kind === "Local files" ? "File location" : "Endpoint URL",
       ),
-      http.get("*/api/v1/telemetry/files/content", ({ request }) => {
-        const url = new URL(request.url);
-        expect(url.searchParams.get("path")).toBe(path);
-        expect(url.searchParams.get("lines")).toBe("100");
+    ).toBeVisible();
+    await user.type(
+      within(dialog).getByLabelText(
+        kind === "Local files" ? "File location" : "Endpoint URL",
+      ),
+      kind === "Local files" ? "expo/" : "https://new.example.com",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("listitem", { name: kind })).toBeVisible();
+    expect(requests[0].destinations[2]).not.toHaveProperty("id");
+  },
+);
+
+it.each([
+  "telemetry_config_failed_to_start",
+  "telemetry_config_rejected",
+  "telemetry_apply_timeout",
+  "polkit_denied",
+])("keeps the dialog and its secret on a failed save (%s)", async (code) => {
+  stub();
+  server.use(
+    http.put("*/api/v1/telemetry", () =>
+      HttpResponse.json(
+        { error: { code, params: { reason: "validate_timeout" } } },
+        {
+          status:
+            code === "polkit_denied" || code === "telemetry_apply_timeout"
+              ? 503
+              : 422,
+        },
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const dialog = await editDestination(user, "Backend");
+  await user.click(
+    within(dialog).getByRole("button", {
+      name: "Change value for Authorization",
+    }),
+  );
+  await user.type(within(dialog).getByLabelText("Header value"), "new-secret");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(
+    await within(dialog).findByText(i18n.t(`errors.${code}`)),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled(),
+  );
+  expect(within(dialog).getByLabelText("Header value")).toHaveValue(
+    "new-secret",
+  );
+  if (code === "telemetry_config_failed_to_start")
+    expect(
+      within(dialog).getByText(i18n.t("telemetry.reasons.validate_timeout")),
+    ).toBeVisible();
+});
+
+it.each(["error", "applying"])(
+  "retains the draft and failure after a disconnected save and refresh (%s)",
+  async (refresh) => {
+    const { view } = stub();
+    let failed = false;
+    let finished = false;
+    server.use(
+      http.put("*/api/v1/telemetry", () => {
+        failed = true;
+        return HttpResponse.error();
+      }),
+      http.get("*/api/v1/telemetry", () => {
+        if (!failed) return HttpResponse.json(view);
+        if (refresh === "error" && !finished)
+          return HttpResponse.json(
+            { error: { code: "system_backend_unavailable", params: {} } },
+            { status: 503 },
+          );
         return HttpResponse.json({
-          path,
-          limited: true,
-          lines: [
-            {
-              json: { nested: { hello: "world" } },
-              text: null,
-              truncated: false,
-            },
-            { json: null, text: "partial-record", truncated: true },
-          ],
+          ...view,
+          status: { ...view.status, applying: !finished, applied: false },
         });
       }),
     );
     const user = userEvent.setup();
-    renderWithRouter(<TelemetryPanel />);
-    await user.click(
-      await screen.findByRole("button", { name: new RegExp(path) }),
+    const { queryClient } = renderWithRouter(<TelemetryPanel />);
+    const dialog = await editDestination(user, "Backend");
+    const endpoint = within(dialog).getByLabelText("Endpoint URL");
+    await user.clear(endpoint);
+    await user.type(endpoint, "https://other.example.com");
+    await user.type(
+      within(dialog).getByLabelText("Header value"),
+      "new-secret",
     );
-    expect(await screen.findByText(/"hello": "world"/)).toBeVisible();
-    expect(screen.getByText("partial-record")).toBeVisible();
-    expect(screen.getByText(i18n.t("telemetry.recordsLimited"))).toBeVisible();
-    expect(screen.getByText(i18n.t("telemetry.truncated"))).toBeVisible();
-    const link = screen.getByRole("link", { name: "Download" });
-    const url = new URL(link.getAttribute("href")!, "http://localhost");
-    expect(url.pathname).toBe("/api/v1/telemetry/files/download");
-    expect(url.searchParams.get("path")).toBe(path);
-  });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByText(i18n.t("common.networkError")),
+    ).toBeVisible();
+    if (refresh === "error")
+      expect(
+        await within(dialog).findByText(
+          i18n.t("errors.system_backend_unavailable"),
+        ),
+      ).toBeVisible();
+    else await waitFor(() => expect(endpoint).toBeDisabled());
+    expect(within(dialog).getByLabelText("Header value")).toHaveValue(
+      "new-secret",
+    );
+    finished = true;
+    await act(() =>
+      queryClient.refetchQueries({
+        queryKey: getGetTelemetryApiV1TelemetryGetQueryKey(),
+      }),
+    );
+    await waitFor(() => expect(endpoint).toBeEnabled());
+    expect(within(dialog).getByLabelText("Header value")).toHaveValue(
+      "new-secret",
+    );
+    expect(
+      within(dialog).getByText(i18n.t("common.networkError")),
+    ).toBeVisible();
+    if (refresh === "applying")
+      expect(
+        within(dialog).getByText(i18n.t("telemetry.rolledBack")),
+      ).toBeVisible();
+  },
+);
 
-  it("stages defaults without saving and omits an unknown default destination ID", async () => {
-    const { view, requests } = stub();
-    view.settings.destinations = [view.settings.destinations[1]];
+it.each([false, true])(
+  "waits for a fresh response before exposing cached settings (first fetch fails=%s)",
+  async (failFirst) => {
+    stub();
+    const user = userEvent.setup();
+    let failed = false;
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("*/api/v1/telemetry", async () => {
+        await wait;
+        if (failFirst && !failed) {
+          failed = true;
+          return HttpResponse.json(
+            { error: { code: "system_backend_unavailable", params: {} } },
+            { status: 503 },
+          );
+        }
+        const fresh = fixture();
+        fresh.settings.destinations[0].label = "Fresh local";
+        return HttpResponse.json(fresh);
+      }),
+    );
+    const { queryClient } = renderWithRouter(<TelemetryPanel />);
+    queryClient.setQueryDefaults(getGetTelemetryApiV1TelemetryGetQueryKey(), {
+      staleTime: Infinity,
+    });
+    queryClient.setQueryData(
+      getGetTelemetryApiV1TelemetryGetQueryKey(),
+      fixture(),
+    );
+    await screen.findByText(i18n.t("common.loading"));
+    expect(
+      screen.queryByRole("button", { name: "Edit" }),
+    ).not.toBeInTheDocument();
+    release();
+    if (failFirst) {
+      await screen.findByRole("button", { name: "Retry" });
+      expect(
+        screen.queryByRole("button", { name: "Edit" }),
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+    }
+    expect(
+      await screen.findByRole("listitem", { name: "Fresh local" }),
+    ).toBeVisible();
+  },
+);
+
+it("notifies and reloads an open editor when saved settings change elsewhere", async () => {
+  const { view } = stub();
+  const user = userEvent.setup();
+  const { queryClient } = renderWithRouter(<TelemetryPanel />);
+  const dialog = await editDestination(user);
+  await user.type(within(dialog).getByLabelText("Name"), " draft");
+  view.settings.destinations[0].label = "Changed elsewhere";
+  await act(() =>
+    queryClient.refetchQueries({
+      queryKey: getGetTelemetryApiV1TelemetryGetQueryKey(),
+    }),
+  );
+  await waitFor(() =>
+    expect(within(dialog).getByLabelText("Name")).toHaveValue(
+      "Changed elsewhere",
+    ),
+  );
+  expect(
+    within(dialog).getByText(i18n.t("telemetry.changedElsewhere")),
+  ).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+it("keeps all actions disabled until a successful save has refreshed the list", async () => {
+  const { view } = stub();
+  let release!: () => void;
+  let updating = false;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.put("*/api/v1/telemetry", () => {
+      updating = true;
+      view.settings.destinations[0].label = "Updated local";
+      return HttpResponse.json(view);
+    }),
+    http.get("*/api/v1/telemetry", async () => {
+      if (updating) await wait;
+      return HttpResponse.json(view);
+    }),
+  );
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const dialog = await editDestination(user);
+  await user.type(within(dialog).getByLabelText("Name"), " updated");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+  );
+  expect(
+    screen.getByRole("button", { name: "Add destination" }),
+  ).toBeDisabled();
+  release();
+  expect(
+    await screen.findByRole("listitem", { name: "Updated local" }),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Add destination" }),
+    ).toBeEnabled(),
+  );
+});
+
+it.each([false, true])(
+  "restores defaults only after confirmation and resolves destination IDs (identical=%s)",
+  async (identical) => {
+    const view = fixture();
+    view.settings.destinations = identical
+      ? structuredClone(view.defaults.destinations)
+      : [view.settings.destinations[1]];
+    if (identical) view.settings.destinations[0].id = "saved001";
+    const { requests } = stub(view);
     const user = userEvent.setup();
     renderWithRouter(<TelemetryPanel />);
     await user.click(
       await screen.findByRole("button", { name: "Restore defaults" }),
     );
-    expect(screen.getByLabelText("Path prefix")).toHaveValue("");
-    expect(screen.queryByLabelText("Endpoint URL")).not.toBeInTheDocument();
     expect(requests).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0].destinations[0]).not.toHaveProperty("id");
-    expect(requests[0].destinations[0].kind).toBe("file");
-  });
-
-  it("reloads the saved settings with GET before enabling editing again", async () => {
-    const { view } = stub();
-    let saved = false;
-    let release: () => void = () => {};
-    server.use(
-      http.get("*/api/v1/telemetry", () => {
-        return HttpResponse.json(
-          saved
-            ? {
-                ...view,
-                settings: {
-                  ...view.settings,
-                  host_metrics: {
-                    ...view.settings.host_metrics,
-                    interval_seconds: 40,
-                  },
-                },
-              }
-            : view,
-        );
-      }),
-      http.put("*/api/v1/telemetry", async () => {
-        await new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        saved = true;
-        return HttpResponse.json(view);
-      }),
-    );
-    const user = userEvent.setup();
-    renderWithRouter(<TelemetryPanel />);
-    const interval = await screen.findByLabelText(
-      "Collection interval (seconds)",
-    );
-    await user.clear(interval);
-    await user.type(interval, "20");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled(),
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
-    expect(interval).toBeDisabled();
-    release();
-    await waitFor(() =>
-      expect(
-        screen.getByLabelText("Collection interval (seconds)"),
-      ).toHaveValue(40),
+    expect(requests[0].destinations[0].id).toBe(
+      identical ? "saved001" : undefined,
     );
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  });
+    expect(screen.getByRole("listitem", { name: "Local" })).toBeVisible();
+  },
+);
 
-  it.each(["error", "applying"])(
-    "retains the draft and failure after a disconnected save and refresh (%s)",
-    async (refresh) => {
-      stub();
-      let saved = false;
-      let retried = false;
-      const view = fixture();
-      server.use(
-        http.get("*/api/v1/telemetry", () => {
-          if (!saved) return HttpResponse.json(view);
-          if (!retried && refresh === "error")
-            return HttpResponse.json(
-              { error: { code: "system_backend_unavailable", params: {} } },
-              { status: 503 },
-            );
-          return HttpResponse.json({
-            ...view,
-            status: { ...view.status, applying: !retried, applied: false },
-          });
-        }),
-        http.put("*/api/v1/telemetry", () => {
-          saved = true;
-          return HttpResponse.error();
-        }),
-      );
-      const user = userEvent.setup();
-      const { queryClient } = renderWithRouter(<TelemetryPanel />);
-      const endpoint = await screen.findByLabelText("Endpoint URL");
-      await user.clear(endpoint);
-      await user.type(endpoint, "https://other.example.com");
-      await user.type(screen.getByLabelText("Header value"), "new-secret");
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      expect(
-        await screen.findByText(i18n.t("common.networkError")),
-      ).toBeVisible();
-      if (refresh === "error") {
-        await screen.findByRole("button", { name: "Retry" });
-        expect(
-          screen.getAllByText(i18n.t("errors.system_backend_unavailable"))
-            .length,
-        ).toBeGreaterThan(0);
-      } else {
-        expect(
-          await screen.findByText(i18n.t("telemetry.applying")),
-        ).toBeVisible();
-        expect(endpoint).toBeDisabled();
-      }
-      expect(endpoint).toHaveValue("https://other.example.com");
-      expect(screen.getByLabelText("Header value")).toHaveValue("new-secret");
-      retried = true;
-      await act(() =>
-        queryClient.refetchQueries({
-          queryKey: getGetTelemetryApiV1TelemetryGetQueryKey(),
-        }),
-      );
-      await waitFor(() => expect(endpoint).toBeEnabled());
-      expect(endpoint).toHaveValue("https://other.example.com");
-      expect(screen.getByLabelText("Header value")).toHaveValue("new-secret");
-      expect(screen.getByText(i18n.t("common.networkError"))).toBeVisible();
-      if (refresh === "applying")
-        expect(screen.getByText(i18n.t("telemetry.rolledBack"))).toBeVisible();
-    },
-  );
-});
-
-it("saves host metrics, selected signals and the displayed disk budget together", async () => {
+it("confirms deletion and prevents deleting the last destination", async () => {
   const { requests } = stub();
   const user = userEvent.setup();
   renderWithRouter(<TelemetryPanel />);
-  await user.click(await screen.findByLabelText("Collect host metrics"));
-  const interval = screen.getByLabelText("Collection interval (seconds)");
-  await user.clear(interval);
-  await user.type(interval, "10");
-  await user.click(screen.getByLabelText("Paging"));
-  const local = screen.getByRole("group", { name: "Local" });
-  await user.click(within(local).getByLabelText("Traces"));
-  await user.click(within(local).getByLabelText("Logs"));
-  expect(
-    screen.getByText(i18n.t("telemetry.diskBudget", { used: 320 })),
-  ).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(requests).toHaveLength(1));
-  expect(requests[0].host_metrics).toEqual({
-    enabled: true,
-    interval_seconds: 10,
-    scrapers: expect.arrayContaining([
-      "cpu",
-      "memory",
-      "load",
-      "filesystem",
-      "network",
-      "temperature",
-      "paging",
-    ]),
-  });
-  expect(requests[0].host_metrics.scrapers).toHaveLength(7);
-  expect(requests[0].destinations[0].signals).toEqual(["metrics"]);
-});
-
-it.each(["prefix", "delete"])(
-  "explains that previous recordings remain after editing a file destination (%s)",
-  async (change) => {
-    const { requests } = stub();
-    const user = userEvent.setup();
-    renderWithRouter(<TelemetryPanel />);
-    const local = await screen.findByRole("group", {
-      name: "Local",
-    });
-    if (change === "prefix")
-      await user.type(within(local).getByLabelText("Path prefix"), "expo/");
-    else
-      await user.click(within(local).getByRole("button", { name: "Delete" }));
-    expect(screen.getByText(i18n.t("telemetry.recordsRetained"))).toBeVisible();
-    expect(requests).toHaveLength(0);
-  },
-);
-
-it("hides old recording rows when refreshing the file list fails", async () => {
-  stub();
-  server.use(
-    http.get(
-      "*/api/v1/telemetry/files",
-      () =>
-        HttpResponse.json({
-          available: true,
-          files: [
-            {
-              path: "old.jsonl",
-              size: 10,
-              modified_at: 100,
-              signal: null,
-              active: false,
-            },
-          ],
-        }),
-      { once: true },
-    ),
-    http.get("*/api/v1/telemetry/files", () =>
-      HttpResponse.json(
-        { error: { code: "system_backend_unavailable", params: {} } },
-        { status: 503 },
-      ),
+  await user.click(
+    within(await screen.findByRole("listitem", { name: "Local" })).getByRole(
+      "button",
+      { name: "Delete" },
     ),
   );
-  const user = userEvent.setup();
-  renderWithRouter(<TelemetryPanel />);
-  await screen.findByRole("button", { name: /old.jsonl/ });
-  await user.click(screen.getByRole("button", { name: "Refresh recordings" }));
-  await screen.findByText(i18n.t("errors.system_backend_unavailable"));
+  const dialog = screen.getByRole("alertdialog");
   expect(
-    screen.queryByRole("button", { name: /old.jsonl/ }),
+    within(dialog).getByText(i18n.t("telemetry.recordsRetained")),
+  ).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+  );
+  expect(
+    screen.queryByRole("listitem", { name: "Local" }),
   ).not.toBeInTheDocument();
+  const last = within(
+    screen.getByRole("listitem", { name: "Backend" }),
+  ).getByRole("button", { name: "Delete" });
+  expect(last).toBeDisabled();
+  expect(last).toHaveAttribute("title", i18n.t("telemetry.lastDestination"));
 });
 
 it.each(["signal", "scraper"])(
-  "disables saving when a selection is changed back to its saved set (%s)",
+  "does not submit when a selection is changed back to its saved set (%s)",
   async (field) => {
-    const { requests } = stub();
+    const view = fixture();
+    view.settings.host_metrics.enabled = true;
+    const { requests } = stub(view);
     const user = userEvent.setup();
     renderWithRouter(<TelemetryPanel />);
-    await screen.findByRole("button", { name: "Save" });
-    const checkbox =
-      field === "signal"
-        ? within(screen.getByRole("group", { name: "Local" })).getByLabelText(
-            "Traces",
-          )
-        : screen.getByLabelText("CPU");
+    if (field === "signal") await editDestination(user);
+    else
+      await user.click(
+        (await screen.findAllByRole("button", { name: "Edit" }))[0],
+      );
+    const dialog = screen.getByRole("alertdialog");
+    const checkbox = within(dialog).getByLabelText(
+      field === "signal" ? "Traces" : "CPU",
+    );
     await user.click(checkbox);
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
     await user.click(checkbox);
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
     expect(requests).toHaveLength(0);
   },
 );
 
-it("keeps saving disabled when restoring identical defaults with a different file ID", async () => {
+it("can repair unreadable settings or reapply unchanged settings from the status card", async () => {
   const view = fixture();
-  view.settings = structuredClone(view.defaults);
-  view.settings.destinations[0].id = "saved001";
-  const { requests } = stub(view);
-  const user = userEvent.setup();
-  renderWithRouter(<TelemetryPanel />);
-  await user.click(
-    await screen.findByRole("button", { name: "Restore defaults" }),
-  );
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  expect(
-    screen.queryByText(i18n.t("telemetry.recordsRetained")),
-  ).not.toBeInTheDocument();
-  expect(requests).toHaveLength(0);
-});
-
-it("disables editing during application and polls until it finishes", async () => {
-  const view = fixture();
-  view.status.applying = true;
   view.status.applied = false;
-  stub(view);
-  renderWithRouter(<TelemetryPanel />);
-  expect(await screen.findByText(i18n.t("telemetry.applying"))).toBeVisible();
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  expect(screen.getByLabelText("Collection interval (seconds)")).toBeDisabled();
-  view.status.applying = false;
-  await waitFor(
-    () =>
-      expect(
-        screen.getByLabelText("Collection interval (seconds)"),
-      ).toBeEnabled(),
-    { timeout: 2500 },
-  );
-  expect(
-    screen.queryByText(i18n.t("telemetry.applying")),
-  ).not.toBeInTheDocument();
-});
-
-it("allows unreadable settings to be repaired by saving defaults without edits", async () => {
-  const view = fixture();
   view.status.saved_unreadable = true;
   view.settings = structuredClone(view.defaults);
   const { requests } = stub(view);
@@ -571,108 +640,41 @@ it("allows unreadable settings to be repaired by saving defaults without edits",
   expect(
     await screen.findByText(i18n.t("telemetry.savedUnreadable")),
   ).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Apply again" }));
   await waitFor(() => expect(requests).toHaveLength(1));
-  expect(requests[0].destinations[0].kind).toBe("file");
 });
 
-it("explains the launcher reason after a failed application is rolled back", async () => {
-  stub();
-  server.use(
-    http.put("*/api/v1/telemetry", () =>
-      HttpResponse.json(
-        {
-          error: {
-            code: "telemetry_config_failed_to_start",
-            params: { reason: "validate_timeout" },
-          },
-        },
-        { status: 422 },
-      ),
-    ),
-  );
-  const user = userEvent.setup();
-  renderWithRouter(<TelemetryPanel />);
-  const interval = await screen.findByLabelText(
-    "Collection interval (seconds)",
-  );
-  await user.clear(interval);
-  await user.type(interval, "20");
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(
-    await screen.findByText(i18n.t("telemetry.reasons.validate_timeout")),
-  ).toBeVisible();
-});
-
-it("waits for a fresh response before exposing a cached form", async () => {
-  stub();
-  let release!: () => void;
-  const wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  server.use(
-    http.get("*/api/v1/telemetry", async () => {
-      await wait;
-      const fresh = fixture();
-      fresh.settings.host_metrics.interval_seconds = 40;
-      return HttpResponse.json(fresh);
-    }),
-  );
-  const { queryClient } = renderWithRouter(<TelemetryPanel />);
-  queryClient.setQueryDefaults(getGetTelemetryApiV1TelemetryGetQueryKey(), {
-    staleTime: Infinity,
-  });
-  queryClient.setQueryData(
-    getGetTelemetryApiV1TelemetryGetQueryKey(),
-    fixture(),
-  );
-  await screen.findByText(i18n.t("common.loading"));
-  expect(
-    screen.queryByLabelText("Collection interval (seconds)"),
-  ).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: "Save" }),
-  ).not.toBeInTheDocument();
-  release();
-  expect(
-    await screen.findByLabelText("Collection interval (seconds)"),
-  ).toHaveValue(40);
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-});
-
-it("warns and reloads when saved settings change elsewhere", async () => {
-  const { view } = stub();
-  const { queryClient } = renderWithRouter(<TelemetryPanel />);
-  const user = userEvent.setup();
-  const interval = await screen.findByLabelText(
-    "Collection interval (seconds)",
-  );
-  await user.clear(interval);
-  await user.type(interval, "20");
-  view.settings.host_metrics.interval_seconds = 40;
-  await act(() =>
-    queryClient.refetchQueries({
-      queryKey: getGetTelemetryApiV1TelemetryGetQueryKey(),
-    }),
-  );
-  expect(
-    await screen.findByText(i18n.t("telemetry.changedElsewhere")),
-  ).toBeVisible();
-  expect(interval).toHaveValue(40);
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-});
-
-it("can reapply unchanged settings when they are not applied", async () => {
+it("disables edits during application and polls until it finishes", async () => {
   const view = fixture();
+  view.status.applying = true;
   view.status.applied = false;
-  const { requests } = stub(view);
-  const user = userEvent.setup();
+  stub(view);
   renderWithRouter(<TelemetryPanel />);
-  await user.click(await screen.findByRole("button", { name: "Apply again" }));
-  await waitFor(() => expect(requests).toHaveLength(1));
+  await screen.findByText(i18n.t("telemetry.applying"));
+  expect(
+    screen.getByRole("button", { name: "Add destination" }),
+  ).toBeDisabled();
+  expect(
+    screen
+      .getAllByRole("button", { name: "Edit" })
+      .every((button) => button.hasAttribute("disabled")),
+  ).toBe(true);
+  expect(
+    screen
+      .getAllByRole("button", { name: "Delete" })
+      .every((button) => button.hasAttribute("disabled")),
+  ).toBe(true);
+  view.status.applying = false;
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole("button", { name: "Add destination" }),
+      ).toBeEnabled(),
+    { timeout: 2500 },
+  );
 });
 
-it("connects an overlapping prefix error to its input", async () => {
+it("connects a server validation reason to the affected prefix", async () => {
   stub();
   server.use(
     http.put("*/api/v1/telemetry", () =>
@@ -692,74 +694,18 @@ it("connects an overlapping prefix error to its input", async () => {
   );
   const user = userEvent.setup();
   renderWithRouter(<TelemetryPanel />);
-  const prefix = await screen.findByLabelText("Path prefix");
+  const dialog = await editDestination(user);
+  const prefix = within(dialog).getByLabelText("File location");
   await user.type(prefix, "expo/");
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText(
-    new RegExp(i18n.t("telemetry.validation.overlapping_path")),
-  );
-  expect(prefix).toHaveAttribute("aria-invalid", "true");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(prefix).toHaveAttribute("aria-invalid", "true"));
   expect(prefix).toHaveAccessibleDescription(
     expect.stringContaining(i18n.t("telemetry.validation.overlapping_path")),
   );
 });
 
-it.each([false, true])(
-  "preserves entered secrets across endpoint edits and restores eligible keeps (entered=%s)",
-  async (entered) => {
-    const { requests } = stub();
-    const user = userEvent.setup();
-    renderWithRouter(<TelemetryPanel />);
-    const endpoint = await screen.findByLabelText("Endpoint URL");
-    await user.clear(endpoint);
-    await user.type(endpoint, "https://typo.example.com");
-    if (entered)
-      await user.type(screen.getByLabelText("Header value"), "new-secret");
-    await user.clear(endpoint);
-    await user.type(
-      endpoint,
-      entered ? "https://fixed.example.com" : "https://example.com",
-    );
-    if (entered)
-      expect(screen.getByLabelText("Header value")).toHaveValue("new-secret");
-    else {
-      expect(
-        screen.queryByText(i18n.t("telemetry.reenterHeaders")),
-      ).not.toBeInTheDocument();
-      await user.type(screen.getByLabelText("Path prefix"), "changed/");
-    }
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0].destinations[1].otlp_http?.headers).toEqual([
-      entered
-        ? { name: "Authorization", value: "new-secret" }
-        : { name: "Authorization", keep: true },
-    ]);
-  },
-);
-
-it("identifies configured headers and exposes the add destination state", async () => {
-  stub();
-  const user = userEvent.setup();
-  renderWithRouter(<TelemetryPanel />);
-  const name = await screen.findByLabelText("Header name");
-  expect(name).toHaveAccessibleDescription(
-    i18n.t("telemetry.headerConfigured"),
-  );
-  expect(
-    screen.getByRole("button", { name: "Change value for Authorization" }),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("button", { name: "Remove header Authorization" }),
-  ).toBeVisible();
-  const add = screen.getByRole("button", { name: "Add destination" });
-  expect(add).toHaveAttribute("aria-expanded", "false");
-  await user.click(add);
-  expect(add).toHaveAttribute("aria-expanded", "true");
-});
-
-it.each(["budget", "destinations", "header", "signals", "metrics"])(
-  "explains why saving is blocked (%s)",
+it.each(["budget", "header", "signals", "metrics"])(
+  "explains why a dialog cannot save (%s)",
   async (cause) => {
     const view = fixture();
     const local = view.settings.destinations[0];
@@ -767,32 +713,194 @@ it.each(["budget", "destinations", "header", "signals", "metrics"])(
       local.file!.max_megabytes = 256;
       local.file!.max_backups = 32;
     }
-    if (cause === "destinations") view.settings.destinations = [];
     if (cause === "header")
       view.settings.destinations[1].otlp_http!.headers[0].has_value = false;
     if (cause === "signals")
-      view.settings.destinations.forEach((destination) => {
-        destination.signals = [];
+      view.settings.destinations.forEach((item) => {
+        item.signals = [];
       });
     if (cause === "metrics") {
       view.settings.host_metrics.enabled = true;
-      view.settings.destinations.forEach((destination) => {
-        destination.signals = ["traces"];
+      view.settings.destinations.forEach((item) => {
+        item.signals = ["traces"];
       });
     }
     stub(view);
+    const user = userEvent.setup();
     renderWithRouter(<TelemetryPanel />);
-    const save = await screen.findByRole("button", { name: "Save" });
+    const dialog = await editDestination(
+      user,
+      cause === "header" ? "Backend" : "Local",
+    );
     const messages = {
       budget: "telemetry.validation.disk_budget_exceeded",
-      destinations: "telemetry.noDestinations",
       header: "telemetry.missingHeaderValue",
       signals: "telemetry.validation.signal_required",
       metrics: "telemetry.validation.metrics_destination_required",
     } as const;
-    expect(save).toBeDisabled();
-    expect(save).toHaveAccessibleDescription(
+    expect(
+      within(dialog).getByRole("button", { name: "Save" }),
+    ).toHaveAccessibleDescription(
       i18n.t(messages[cause as keyof typeof messages]),
     );
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
   },
 );
+
+it.each([false, true])(
+  "refreshes readable recording rows and hides stale rows after failure (failure=%s)",
+  async (failure) => {
+    stub();
+    let refreshed = false;
+    server.use(
+      http.get("*/api/v1/telemetry/files", () =>
+        refreshed
+          ? failure
+            ? HttpResponse.json(
+                { error: { code: "system_backend_unavailable", params: {} } },
+                { status: 503 },
+              )
+            : HttpResponse.json({ available: true, files: [] })
+          : HttpResponse.json({
+              available: true,
+              files: [
+                {
+                  path: "metrics.jsonl",
+                  size: 634469,
+                  modified_at: 100,
+                  signal: "metrics",
+                  active: true,
+                },
+                {
+                  path: "logs.jsonl",
+                  size: 3431764,
+                  modified_at: 100,
+                  signal: "logs",
+                  active: false,
+                },
+              ],
+            }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithRouter(<TelemetryPanel />);
+    expect(await screen.findByText("634 KB")).toBeVisible();
+    expect(screen.getByText("3.4 MB")).toBeVisible();
+    refreshed = true;
+    await user.click(screen.getByRole("button", { name: "Refresh list" }));
+    if (failure)
+      await screen.findByText(i18n.t("errors.system_backend_unavailable"));
+    else await screen.findByText(i18n.t("telemetry.recordsEmpty"));
+    expect(
+      screen.queryByRole("listitem", { name: "metrics.jsonl" }),
+    ).not.toBeInTheDocument();
+  },
+);
+
+it("previews the last hundred lines with size warnings and links an encoded download", async () => {
+  stub();
+  const path = "expo/day 1-metrics.jsonl";
+  server.use(
+    http.get("*/api/v1/telemetry/files", () =>
+      HttpResponse.json({
+        available: true,
+        files: [
+          {
+            path,
+            size: 1024,
+            modified_at: 100,
+            signal: "metrics",
+            active: false,
+          },
+        ],
+      }),
+    ),
+    http.get("*/api/v1/telemetry/files/content", ({ request }) => {
+      const url = new URL(request.url);
+      expect(url.searchParams.get("path")).toBe(path);
+      expect(url.searchParams.get("lines")).toBe("100");
+      return HttpResponse.json({
+        path,
+        limited: true,
+        lines: [
+          {
+            json: { nested: { hello: "world" } },
+            text: null,
+            truncated: false,
+          },
+          { json: null, text: "partial-record", truncated: true },
+        ],
+      });
+    }),
+  );
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const row = await screen.findByRole("listitem", { name: path });
+  const link = within(row).getByRole("link", { name: "Download" });
+  expect(
+    new URL(link.getAttribute("href")!, "http://localhost").searchParams.get(
+      "path",
+    ),
+  ).toBe(path);
+  await user.click(within(row).getByRole("button", { name: "View" }));
+  const dialog = screen.getByRole("alertdialog");
+  expect(await within(dialog).findByText(/"hello": "world"/)).toBeVisible();
+  expect(within(dialog).getByText("partial-record")).toBeVisible();
+  expect(within(dialog).getByText(i18n.t("telemetry.truncated"))).toBeVisible();
+  expect(
+    within(dialog).getByText(i18n.t("telemetry.recordsLimited")),
+  ).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+  );
+});
+
+it("cancels a file edit and clears the retention notice when its prefix is restored", async () => {
+  const { requests } = stub();
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const dialog = await editDestination(user);
+  const prefix = within(dialog).getByLabelText("File location");
+  expect(
+    within(dialog).queryByText(i18n.t("telemetry.recordsRetained")),
+  ).not.toBeInTheDocument();
+  await user.type(prefix, "expo/");
+  expect(
+    within(dialog).getByText(i18n.t("telemetry.recordsRetained")),
+  ).toBeVisible();
+  await user.clear(prefix);
+  expect(
+    within(dialog).queryByText(i18n.t("telemetry.recordsRetained")),
+  ).not.toBeInTheDocument();
+  await user.type(prefix, "unsaved/");
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+  );
+  expect(requests).toHaveLength(0);
+  const reopened = await editDestination(user);
+  expect(within(reopened).getByLabelText("File location")).toHaveValue("");
+});
+
+it("updates the file summary when limits or selected signals change", async () => {
+  stub();
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const dialog = await editDestination(user);
+  const summary = within(dialog).getByRole("status");
+  expect(summary).toHaveTextContent(/\b864\b/);
+  const size = within(dialog).getByLabelText("Max file size (MB)");
+  const backups = within(dialog).getByLabelText("Old files to keep");
+  const days = within(dialog).getByLabelText("Days to keep old files");
+  await user.clear(size);
+  await user.type(size, "64");
+  await user.clear(backups);
+  await user.type(backups, "3");
+  await user.clear(days);
+  await user.type(days, "7");
+  for (const value of [64, 3, 7, 768])
+    expect(summary).toHaveTextContent(new RegExp(`\\b${value}\\b`));
+  await user.click(within(dialog).getByLabelText("Traces"));
+  expect(summary).toHaveTextContent(/\b512\b/);
+});

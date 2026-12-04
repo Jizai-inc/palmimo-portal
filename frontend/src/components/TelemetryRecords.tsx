@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -8,10 +9,22 @@ import {
 } from "@/api/generated/telemetry/telemetry";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { SectionHeader } from "@/components/PageHeader";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { RECORD_PREVIEW_LINES } from "@/lib/telemetryForm";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
+import { cn } from "@/lib/utils";
+
+const RECORD_GRID = "md:grid-cols-[1.6fr_.7fr_1.2fr_1fr_160px] md:gap-3";
 
 export function TelemetryRecords() {
   const { t, i18n } = useTranslation();
@@ -20,11 +33,17 @@ export function TelemetryRecords() {
   });
   const [selected, setSelected] = useState<string | null>(null);
   const files = query.data?.files ?? [];
-  const selectedFile = files.find((file) => file.path === selected);
+  const size = (bytes: number) => {
+    const unit = bytes >= 1_000_000 ? "MB" : bytes >= 1_000 ? "KB" : "B";
+    const value =
+      bytes / (unit === "MB" ? 1_000_000 : unit === "KB" ? 1_000 : 1);
+    return `${value.toLocaleString(i18n.language, { maximumFractionDigits: value < 10 && unit !== "B" ? 1 : 0 })} ${unit}`;
+  };
   return (
     <section className="flex min-w-0 flex-col gap-3.5">
       <SectionHeader
         title={t("telemetry.records")}
+        description={t("telemetry.recordsDescription")}
         actions={
           <Button
             variant="outline"
@@ -34,6 +53,7 @@ export function TelemetryRecords() {
               void query.refetch();
             }}
           >
+            <RefreshCw className="size-4" aria-hidden />
             {t("telemetry.refreshRecords")}
           </Button>
         }
@@ -45,61 +65,112 @@ export function TelemetryRecords() {
         <p className="text-sm text-muted-foreground">
           {t("telemetry.recordsUnavailable")}
         </p>
-      ) : files.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border-strong p-5 text-sm text-muted-foreground">
+      ) : !files.length ? (
+        <p className="rounded-xl border border-dashed border-border-strong p-5 text-[13px] text-muted-foreground">
           {t("telemetry.recordsEmpty")}
         </p>
       ) : (
-        <>
-          <ul className="overflow-hidden rounded-xl border border-border">
+        <div className="overflow-hidden rounded-xl border border-border text-[13px]">
+          <div
+            aria-hidden
+            className={cn(
+              RECORD_GRID,
+              "hidden border-b border-border bg-subtle px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid",
+            )}
+          >
+            <span>{t("telemetry.recordFile")}</span>
+            <span>{t("telemetry.recordSize")}</span>
+            <span>{t("telemetry.recordUpdated")}</span>
+            <span>{t("telemetry.status")}</span>
+            <span />
+          </div>
+          <ul className="flex flex-col">
             {files.map((file, index) => (
               <li
                 key={file.path}
-                className={index > 0 ? "border-t border-border" : ""}
+                aria-label={file.path}
+                className={cn(
+                  RECORD_GRID,
+                  "flex min-w-0 flex-col gap-2 px-5 py-3.5 md:grid md:items-center",
+                  index > 0 && "border-t border-border",
+                )}
               >
-                <Button
-                  type="button"
-                  variant="ghost"
-                  aria-pressed={selected === file.path}
-                  onClick={() => setSelected(file.path)}
-                  className="h-auto w-full justify-start whitespace-normal px-5 py-3.5 text-left"
-                >
-                  <span className="flex min-w-0 flex-col gap-1">
-                    <code className="break-all font-mono text-sm">
-                      {file.path}
-                    </code>
-                    <span className="flex flex-wrap items-center gap-2 text-xs font-normal text-muted-foreground">
-                      <span>
-                        {t("telemetry.recordSize", {
-                          size: file.size.toLocaleString(i18n.language),
-                        })}
-                      </span>
-                      <span>{formatUtcTimestamp(file.modified_at)}</span>
-                      {file.active ? (
-                        <Badge variant="outline">
-                          {t("telemetry.recordActive")}
-                        </Badge>
-                      ) : null}
-                      {file.signal ? (
-                        <Badge variant="outline">
-                          {file.signal === "traces"
-                            ? t("telemetry.signalTraces")
-                            : file.signal === "logs"
-                              ? t("telemetry.signalLogs")
-                              : t("telemetry.signalMetrics")}
-                        </Badge>
-                      ) : null}
-                    </span>
+                <code className="min-w-0 break-all font-mono font-medium">
+                  {file.path}
+                </code>
+                <div className="flex flex-wrap items-center gap-1 text-muted-foreground md:contents">
+                  <span className="text-muted-foreground">
+                    {size(file.size)}
                   </span>
-                </Button>
+                  <span aria-hidden className="md:hidden">
+                    ·
+                  </span>
+                  <span className="text-muted-foreground">
+                    {formatUtcTimestamp(file.modified_at)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {file.active ? (
+                    <Badge variant="outline">
+                      {t("telemetry.recordActive")}
+                    </Badge>
+                  ) : null}
+                  {file.signal ? (
+                    <Badge variant="outline">
+                      {file.signal === "traces"
+                        ? t("telemetry.signalTraces")
+                        : file.signal === "logs"
+                          ? t("telemetry.signalLogs")
+                          : t("telemetry.signalMetrics")}
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="flex gap-1 md:justify-end">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSelected(file.path)}
+                  >
+                    {t("telemetry.showRecord")}
+                  </Button>
+                  <Button variant="outline" size="sm" asChild>
+                    <a
+                      href={getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl(
+                        { path: file.path },
+                      )}
+                      download
+                    >
+                      {t("telemetry.download")}
+                    </a>
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>
-          {selectedFile ? (
-            <RecordPreview key={selectedFile.path} path={selectedFile.path} />
-          ) : null}
-        </>
+        </div>
       )}
+      <AlertDialog
+        open={selected !== null}
+        onOpenChange={(open) => !open && setSelected(null)}
+      >
+        <AlertDialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100vw_-_2rem)] max-w-4xl overflow-y-auto">
+          <AlertDialogHeader className="min-w-0">
+            <AlertDialogTitle className="break-all">
+              {t("telemetry.preview", {
+                path: selected ?? "",
+                count: RECORD_PREVIEW_LINES,
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("telemetry.recordsDescription")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {selected ? <RecordPreview key={selected} path={selected} /> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.close")}</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
@@ -112,21 +183,6 @@ function RecordPreview({ path }: { path: string }) {
   );
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="break-all text-sm font-semibold">
-          {t("telemetry.preview", { path, count: RECORD_PREVIEW_LINES })}
-        </h3>
-        <Button asChild variant="outline">
-          <a
-            href={getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl({
-              path,
-            })}
-            download
-          >
-            {t("telemetry.download")}
-          </a>
-        </Button>
-      </div>
       <ApiErrorAlert error={query.error} />
       {query.data?.limited && !query.error ? (
         <p role="status" className="text-sm text-muted-foreground">
@@ -135,14 +191,14 @@ function RecordPreview({ path }: { path: string }) {
       ) : null}
       {query.error ? null : !query.data ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-      ) : query.data.lines.length === 0 ? (
+      ) : !query.data.lines.length ? (
         query.data.limited ? null : (
           <p className="text-sm text-muted-foreground">
             {t("telemetry.recordEmpty")}
           </p>
         )
       ) : (
-        <ol className="max-h-[32rem] overflow-auto rounded-xl border border-border bg-subtle">
+        <ol className="max-h-[60dvh] overflow-auto rounded-xl border border-border bg-subtle">
           {query.data.lines.map((line, index) => (
             <li
               key={index}

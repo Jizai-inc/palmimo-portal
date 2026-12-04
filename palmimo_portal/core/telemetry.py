@@ -240,7 +240,7 @@ def _parse(
                 _fail(f"{path}.file.path_prefix", "invalid_prefix")
             file = FileDestination(
                 prefix,
-                _integer(spec["max_megabytes"], f"{path}.file.max_megabytes", 4, 256),
+                _integer(spec["max_megabytes"], f"{path}.file.max_megabytes", 1, 256),
                 _integer(spec["max_backups"], f"{path}.file.max_backups", 1, 32),
                 _integer(spec["max_days"], f"{path}.file.max_days", 0, 365),
             )

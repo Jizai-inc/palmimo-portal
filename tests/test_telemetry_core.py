@@ -45,7 +45,7 @@ def resolved(raw: object) -> TelemetrySettings:
 
 _FIELD_CASES: list[tuple[bool, str, list[Any], list[Any]]] = [
     (False, "destinations.0.label", ["a", "x" * 64], ["", "x" * 65, "a\n", "a\x7f"]),
-    (False, "destinations.0.file.max_megabytes", [4, 256], [3, 257, True, 1.5]),
+    (False, "destinations.0.file.max_megabytes", [1, 256], [0, 257, True, 1.5]),
     (False, "destinations.0.file.max_backups", [1, 32], [0, 33]),
     (False, "destinations.0.file.max_days", [0, 365], [-1, 366]),
     (False, "host_metrics.interval_seconds", [10, 3600], [9, 3601]),

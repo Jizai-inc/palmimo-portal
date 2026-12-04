@@ -802,7 +802,7 @@ function DestinationEditor({
               path={`${path}.file.max_megabytes`}
               label={t("telemetry.fileSize")}
               value={destination.file.max_megabytes}
-              min={4}
+              min={1}
               max={256}
               onChange={(max_megabytes) =>
                 onChange({

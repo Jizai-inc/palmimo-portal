@@ -105,7 +105,9 @@ def test_launcher_status_is_unknown_for_missing_or_corrupt_data(tmp_path: Path, 
     assert runtime.installed() is False
 
 
-@pytest.mark.parametrize(("source", "reason"), [("portal", None), ("default", "invalid")])
+@pytest.mark.parametrize(
+    ("source", "reason"), [("portal", None), ("default", "invalid"), ("default", "validate_timeout")]
+)
 def test_launcher_status_reads_hash_and_invocation_for_installed_collector(
     tmp_path: Path, source: str, reason: str | None
 ) -> None:
@@ -166,6 +168,7 @@ def test_telemetry_store_lock_serializes_independent_store_instances(tmp_path: P
         ("OTELCOL_HEALTH_URL", "http://localhost:1234", "otelcol_health_url"),
         ("TELEMETRY_SETTINGS_PATH", "/test/settings", "telemetry_settings_path"),
         ("TELEMETRY_LOCK_PATH", "/test/lock", "telemetry_lock_path"),
+        ("TELEMETRY_LOG_DIR", "/test/logs", "telemetry_log_dir"),
     ],
 )
 def test_telemetry_settings_paths_and_executable_are_environment_overridable(

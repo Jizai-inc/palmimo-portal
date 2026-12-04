@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from fastapi import FastAPI
@@ -49,11 +49,15 @@ def _settings(*, http: bool = False) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("available", [False, True])
+@pytest.mark.parametrize("reason", ["missing", "validate_timeout"])
 def test_telemetry_get_returns_defaults_and_availability(
-    client: TestClient, adapters: FakeAdapterBundle, available: bool
+    client: TestClient, adapters: FakeAdapterBundle, available: bool, reason: Literal["missing", "validate_timeout"]
 ) -> None:
     _login(client, adapters)
     adapters.telemetry_runtime.binary_present = available
+    launcher = adapters.telemetry_runtime.launcher
+    assert launcher is not None
+    adapters.telemetry_runtime.launcher = replace(launcher, reason=reason)
     response = client.get(URL)
     assert response.status_code == 200
     body = response.json()
@@ -62,7 +66,7 @@ def test_telemetry_get_returns_defaults_and_availability(
     assert body["status"] == {
         "unit": {"active_state": "active", "sub_state": "running"},
         "source": "default",
-        "reason": "missing",
+        "reason": reason,
         "applied": True,
         "healthy": available,
     }
@@ -163,7 +167,7 @@ def test_telemetry_timeout_restores_previous_files_without_real_waiting(
     response = client.put(URL, json=_settings(), headers=CSRF_HEADERS)
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "telemetry_apply_timeout"
-    assert adapters.clock.monotonic_value == 60
+    assert adapters.clock.monotonic_value == 90
     assert adapters.telemetry_store.content is None
     assert adapters.telemetry_config.content is None
     assert adapters.telemetry_unit.restart_calls == [True, False]
@@ -375,9 +379,9 @@ def test_telemetry_job_wait_and_health_share_the_total_deadline(
     _login(client, adapters)
     restart = adapters.telemetry_unit.restart
 
-    def slow_restart(*, timeout_s: float = 30) -> str:
-        assert timeout_s == 30
-        adapters.clock.sleep(30)
+    def slow_restart(*, timeout_s: float = 45) -> str:
+        assert timeout_s == 45
+        adapters.clock.sleep(45)
         return restart(timeout_s=timeout_s)
 
     def slow_health(*, timeout_s: float = 2) -> bool:
@@ -391,5 +395,185 @@ def test_telemetry_job_wait_and_health_share_the_total_deadline(
     response = client.put(URL, json=_settings(), headers=CSRF_HEADERS)
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "telemetry_apply_timeout"
-    assert adapters.clock.monotonic_value - started == 60
+    assert adapters.clock.monotonic_value - started == 90
     assert adapters.telemetry_store.content is None
+
+
+@pytest.mark.parametrize("configured", [False, True])
+@pytest.mark.parametrize("matching_root", [False, True])
+def test_record_listing_reports_newest_first_signals_and_current_exporters(
+    app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, configured: bool, matching_root: bool
+) -> None:
+    from pathlib import Path
+
+    from palmimo_portal.core.telemetry import resolve_settings
+
+    _login(client, adapters)
+    if not matching_root:
+        app.state.settings = replace(app.state.settings, telemetry_log_dir=Path("/other/logs"))
+    if configured:
+        raw = _settings()
+        raw["destinations"][0]["signals"] = ["metrics"]
+        raw["destinations"][0]["file"]["path_prefix"] = "expo/day1-"
+        adapters.telemetry_store.content = settings_to_json(resolve_settings(raw, default_settings()))
+    paths = [
+        "metrics.jsonl",
+        "expo/day1-metrics.jsonl",
+        "expo/day1-metrics-2026-12-04T01-07-14.667-size.jsonl",
+        "old-logs.jsonl",
+        "traces.jsonl",
+        "notes.txt",
+        "trace.jsonl",
+        "traces-logs.jsonl",
+    ]
+    adapters.telemetry_files.files = dict.fromkeys(paths, b"abc")
+    adapters.telemetry_files.modified_at = {path: float(index) for index, path in enumerate(paths)}
+    response = client.get(f"{URL}/files")
+    assert response.status_code == 200
+    assert response.json() == {
+        "available": True,
+        "files": [
+            {"path": path, "size": 3, "modified_at": float(index), "signal": signal, "active": active and matching_root}
+            for index, path, signal, active in [
+                (7, "traces-logs.jsonl", "logs", False),
+                (6, "trace.jsonl", None, False),
+                (5, "notes.txt", None, False),
+                (4, "traces.jsonl", "traces", not configured),
+                (3, "old-logs.jsonl", "logs", False),
+                (2, "expo/day1-metrics-2026-12-04T01-07-14.667-size.jsonl", "metrics", False),
+                (1, "expo/day1-metrics.jsonl", "metrics", configured),
+                (0, "metrics.jsonl", "metrics", not configured),
+            ]
+        ],
+    }
+
+
+def test_record_listing_is_unavailable_when_log_directory_is_missing(
+    client: TestClient, adapters: FakeAdapterBundle
+) -> None:
+    _login(client, adapters)
+    adapters.telemetry_files.available = False
+    assert client.get(f"{URL}/files").json() == {"available": False, "files": []}
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (
+            b'{"n":1}\n[2]\ntrue\nnull\n"string"',
+            [
+                {"json": {"n": 1}, "text": None, "truncated": False},
+                {"json": [2], "text": None, "truncated": False},
+                {"json": True, "text": None, "truncated": False},
+                {"json": None, "text": None, "truncated": False},
+                {"json": "string", "text": None, "truncated": False},
+            ],
+        ),
+        (b"not json\n", [{"json": None, "text": "not json", "truncated": False}]),
+        (b"\xff\n", [{"json": None, "text": "\ufffd", "truncated": False}]),
+        (b"NaN\n", [{"json": None, "text": "NaN", "truncated": False}]),
+        (b'"\\ud800"\n', [{"json": None, "text": '"\\ud800"', "truncated": False}]),
+        (b"x" * (1024 * 1024 + 1), [{"json": None, "text": "x" * (1024 * 1024), "truncated": True}]),
+    ],
+    ids=["json_values", "text", "invalid_utf8", "non_finite", "surrogate", "oversized"],
+)
+def test_record_content_returns_json_or_text_and_truncation_marks(
+    client: TestClient, adapters: FakeAdapterBundle, content: bytes, expected: list[dict[str, Any]]
+) -> None:
+    _login(client, adapters)
+    adapters.telemetry_files.files["metrics.jsonl"] = content
+    response = client.get(f"{URL}/files/content", params={"path": "metrics.jsonl"})
+    assert response.status_code == 200
+    assert response.json() == {"path": "metrics.jsonl", "lines": expected}
+
+
+@pytest.mark.parametrize("count", [None, 0, 1, 500, 501])
+def test_record_content_limits_line_count_and_defaults_to_one_hundred(
+    client: TestClient, adapters: FakeAdapterBundle, count: int | None
+) -> None:
+    _login(client, adapters)
+    adapters.telemetry_files.files["logs.jsonl"] = b"".join(f"{i}\n".encode() for i in range(501))
+    params: dict[str, str | int] = {"path": "logs.jsonl"}
+    if count is not None:
+        params["lines"] = count
+    response = client.get(f"{URL}/files/content", params=params)
+    if count in (0, 501):
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+    else:
+        assert response.status_code == 200
+        lines = response.json()["lines"]
+        assert len(lines) == (count or 100)
+        assert lines[0]["json"] == 501 - (count or 100)
+        assert lines[-1]["json"] == 500
+
+
+@pytest.mark.parametrize("endpoint", ["content", "download"])
+@pytest.mark.parametrize("path", ["", "../outside", "/etc/passwd", "a\x00b", "a\nb"])
+def test_record_api_rejects_invalid_paths(
+    client: TestClient, adapters: FakeAdapterBundle, endpoint: str, path: str
+) -> None:
+    _login(client, adapters)
+    response = client.get(f"{URL}/files/{endpoint}", params={"path": path})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert response.json()["error"]["params"]["location"] == "path"
+
+
+@pytest.mark.parametrize("endpoint", ["content", "download"])
+@pytest.mark.parametrize("available", [False, True])
+def test_record_api_returns_not_found_for_missing_or_unreadable_files(
+    client: TestClient, adapters: FakeAdapterBundle, endpoint: str, available: bool
+) -> None:
+    _login(client, adapters)
+    adapters.telemetry_files.available = available
+    response = client.get(f"{URL}/files/{endpoint}", params={"path": "missing.jsonl"})
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "telemetry_file_not_found"
+
+
+@pytest.mark.parametrize(
+    ("filename", "disposition"),
+    [
+        ("traces.jsonl", 'attachment; filename="traces.jsonl"'),
+        ("記録.jsonl", "attachment; filename*=utf-8''%E8%A8%98%E9%8C%B2.jsonl"),
+        ('a"b.jsonl', "attachment; filename*=utf-8''a%22b.jsonl"),
+    ],
+)
+def test_record_download_streams_bytes_with_attachment_basename_and_closes_file(
+    client: TestClient, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch, filename: str, disposition: str
+) -> None:
+    import io
+
+    _login(client, adapters)
+    content = b'{"data":"' + b"x" * (128 * 1024) + b'"}\n'
+    handles = []
+
+    class CheckedStream(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            assert size is not None and 0 < size <= 64 * 1024
+            return super().read(size)
+
+    def open_file(path: str) -> CheckedStream:
+        assert path == f"nested/{filename}"
+        handle = CheckedStream(content)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(adapters.telemetry_files, "open", open_file)
+    response = client.get(f"{URL}/files/download", params={"path": f"nested/{filename}"})
+    assert response.status_code == 200
+    assert response.content == content
+    assert response.headers["content-type"] == "application/x-ndjson"
+    assert response.headers["content-disposition"] == disposition
+    assert handles[0].closed
+
+
+@pytest.mark.parametrize("endpoint", ["", "/content?path=logs.jsonl", "/download?path=logs.jsonl"])
+def test_record_routes_require_authenticated_session(
+    client: TestClient, adapters: FakeAdapterBundle, endpoint: str
+) -> None:
+    adapters.saved_networks.save("home", "", first=False)
+    response = client.get(f"{URL}/files{endpoint}")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "not_authenticated"

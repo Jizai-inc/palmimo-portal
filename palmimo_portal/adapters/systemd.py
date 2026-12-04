@@ -728,7 +728,7 @@ class SystemdTelemetryUnitPort:
         except Exception:
             raise AdapterUnavailableError(_ADAPTER_ERROR_CODE, "Collector unit operation failed") from None
 
-    def restart(self, *, timeout_s: float = 30) -> Literal["done", "failed"]:
+    def restart(self, *, timeout_s: float = 45) -> Literal["done", "failed"]:
         result = self._run(self._restart(True), timeout_s=timeout_s, verb="restart")
         return "done" if result == "done" else "failed"
 

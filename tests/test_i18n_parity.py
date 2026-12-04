@@ -14,6 +14,9 @@ import ast
 import json
 import re
 from pathlib import Path
+from typing import get_args
+
+from palmimo_portal.api.telemetry import TelemetryStatusView
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -245,10 +248,17 @@ def test_every_locale_key_is_used_somewhere() -> None:
     # account, from the backend-code side.
     used = _translation_keys_used_in_frontend()
     en_keys = _flatten_keys(_load_locale("en.json"))
-    non_error_keys = {key for key in en_keys if not key.startswith("errors.")}
+    non_error_keys = {key for key in en_keys if not key.startswith(("errors.", "telemetry.reasons."))}
 
     unused = sorted(key for key in non_error_keys if key not in used)
     assert unused == [], f"src/i18n/en.json declares keys nothing in frontend/src uses: {unused}"
+
+
+def test_telemetry_reason_translations_match_the_api() -> None:
+    annotation = TelemetryStatusView.model_fields["reason"].annotation
+    reasons = {reason for option in get_args(annotation) for reason in get_args(option)}
+    for locale in ("en.json", "ja.json"):
+        assert set(_load_locale(locale)["telemetry"]["reasons"]) == reasons
 
 
 def test_interpolation_params_match_between_locales() -> None:

@@ -480,7 +480,8 @@
     "telemetry_config_rejected": "Collector がテレメトリの設定を受け付けませんでした。",
     "telemetry_config_failed_to_start": "新しい設定で Collector を起動できなかったため、前の設定に戻しました。",
     "telemetry_apply_timeout": "設定の反映が時間切れになったため、前の設定に戻しました。",
-    "telemetry_header_reentry_required": "送り先の URL を変更したため、ヘッダの値を入力し直してください。"
+    "telemetry_header_reentry_required": "送り先の URL を変更したため、ヘッダの値を入力し直してください。",
+    "telemetry_file_not_found": "記録ファイルが見つからないか、読み込めません。"
   },
   "apps": {
     "tabsLabel": "アプリのセクション",
@@ -732,5 +733,13 @@
   },
   "developer": {
     "pageDescription": "SSH アクセスと、非公開アプリ用の Git 認証情報"
+  },
+  "telemetry": {
+    "reasons": {
+      "missing": "保存された Collector の設定が見つかりませんでした。",
+      "unreadable": "保存された Collector の設定を読み込めませんでした。",
+      "invalid": "保存された Collector の設定が受け付けられませんでした。",
+      "validate_timeout": "保存された Collector の設定の検証が時間切れになりました。"
+    }
   }
 }

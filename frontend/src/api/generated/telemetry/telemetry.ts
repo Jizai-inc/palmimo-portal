@@ -24,7 +24,11 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams,
+  GetTelemetryFileContentApiV1TelemetryFilesContentGetParams,
   HTTPValidationError,
+  TelemetryFileContent,
+  TelemetryFilesView,
   TelemetrySettingsInput,
   TelemetryView
 } from '../models';
@@ -221,3 +225,318 @@ export const usePutTelemetryApiV1TelemetryPut = <TError = HTTPValidationError,
       > => {
       return useMutation(getPutTelemetryApiV1TelemetryPutMutationOptions(options), queryClient);
     }
+    export const getGetTelemetryFilesApiV1TelemetryFilesGetUrl = () => {
+
+
+
+
+  return `/api/v1/telemetry/files`
+}
+
+/**
+ * @summary Get Telemetry Files
+ */
+export const getTelemetryFilesApiV1TelemetryFilesGet = async ( options?: RequestInit): Promise<TelemetryFilesView> => {
+
+  return customFetch<TelemetryFilesView>(getGetTelemetryFilesApiV1TelemetryFilesGetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTelemetryFilesApiV1TelemetryFilesGetQueryKey = () => {
+    return [
+    `/api/v1/telemetry/files`
+    ] as const;
+    }
+
+
+export const getGetTelemetryFilesApiV1TelemetryFilesGetQueryOptions = <TData = Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTelemetryFilesApiV1TelemetryFilesGetQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>> = ({ signal }) => getTelemetryFilesApiV1TelemetryFilesGet({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTelemetryFilesApiV1TelemetryFilesGetQueryResult = NonNullable<Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>>
+export type GetTelemetryFilesApiV1TelemetryFilesGetQueryError = unknown
+
+
+export function useGetTelemetryFilesApiV1TelemetryFilesGet<TData = Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>,
+          TError,
+          Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTelemetryFilesApiV1TelemetryFilesGet<TData = Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>,
+          TError,
+          Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTelemetryFilesApiV1TelemetryFilesGet<TData = Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Telemetry Files
+ */
+
+export function useGetTelemetryFilesApiV1TelemetryFilesGet<TData = Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFilesApiV1TelemetryFilesGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTelemetryFilesApiV1TelemetryFilesGetQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getGetTelemetryFileContentApiV1TelemetryFilesContentGetUrl = (params: GetTelemetryFileContentApiV1TelemetryFilesContentGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/telemetry/files/content?${stringifiedParams}` : `/api/v1/telemetry/files/content`
+}
+
+/**
+ * Return the last lines oldest first; oversized lines contain only their first MiB.
+ * @summary Get Telemetry File Content
+ */
+export const getTelemetryFileContentApiV1TelemetryFilesContentGet = async (params: GetTelemetryFileContentApiV1TelemetryFilesContentGetParams, options?: RequestInit): Promise<TelemetryFileContent> => {
+
+  return customFetch<TelemetryFileContent>(getGetTelemetryFileContentApiV1TelemetryFilesContentGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTelemetryFileContentApiV1TelemetryFilesContentGetQueryKey = (params?: GetTelemetryFileContentApiV1TelemetryFilesContentGetParams,) => {
+    return [
+    `/api/v1/telemetry/files/content`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetTelemetryFileContentApiV1TelemetryFilesContentGetQueryOptions = <TData = Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError = HTTPValidationError>(params: GetTelemetryFileContentApiV1TelemetryFilesContentGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTelemetryFileContentApiV1TelemetryFilesContentGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>> = ({ signal }) => getTelemetryFileContentApiV1TelemetryFilesContentGet(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTelemetryFileContentApiV1TelemetryFilesContentGetQueryResult = NonNullable<Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>>
+export type GetTelemetryFileContentApiV1TelemetryFilesContentGetQueryError = HTTPValidationError
+
+
+export function useGetTelemetryFileContentApiV1TelemetryFilesContentGet<TData = Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError = HTTPValidationError>(
+ params: GetTelemetryFileContentApiV1TelemetryFilesContentGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>,
+          TError,
+          Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTelemetryFileContentApiV1TelemetryFilesContentGet<TData = Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError = HTTPValidationError>(
+ params: GetTelemetryFileContentApiV1TelemetryFilesContentGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>,
+          TError,
+          Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTelemetryFileContentApiV1TelemetryFilesContentGet<TData = Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError = HTTPValidationError>(
+ params: GetTelemetryFileContentApiV1TelemetryFilesContentGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Telemetry File Content
+ */
+
+export function useGetTelemetryFileContentApiV1TelemetryFilesContentGet<TData = Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError = HTTPValidationError>(
+ params: GetTelemetryFileContentApiV1TelemetryFilesContentGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTelemetryFileContentApiV1TelemetryFilesContentGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTelemetryFileContentApiV1TelemetryFilesContentGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl = (params: DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/telemetry/files/download?${stringifiedParams}` : `/api/v1/telemetry/files/download`
+}
+
+/**
+ * @summary Download Telemetry File
+ */
+export const downloadTelemetryFileApiV1TelemetryFilesDownloadGet = async (params: DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams, options?: RequestInit): Promise<unknown> => {
+
+  return customFetch<unknown>(getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetQueryKey = (params?: DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams,) => {
+    return [
+    `/api/v1/telemetry/files/download`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetQueryOptions = <TData = Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError = HTTPValidationError>(params: DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>> = ({ signal }) => downloadTelemetryFileApiV1TelemetryFilesDownloadGet(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DownloadTelemetryFileApiV1TelemetryFilesDownloadGetQueryResult = NonNullable<Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>>
+export type DownloadTelemetryFileApiV1TelemetryFilesDownloadGetQueryError = HTTPValidationError
+
+
+export function useDownloadTelemetryFileApiV1TelemetryFilesDownloadGet<TData = Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError = HTTPValidationError>(
+ params: DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>,
+          TError,
+          Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDownloadTelemetryFileApiV1TelemetryFilesDownloadGet<TData = Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError = HTTPValidationError>(
+ params: DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>,
+          TError,
+          Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDownloadTelemetryFileApiV1TelemetryFilesDownloadGet<TData = Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError = HTTPValidationError>(
+ params: DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Download Telemetry File
+ */
+
+export function useDownloadTelemetryFileApiV1TelemetryFilesDownloadGet<TData = Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError = HTTPValidationError>(
+ params: DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTelemetryFileApiV1TelemetryFilesDownloadGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+

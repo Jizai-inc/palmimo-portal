@@ -480,7 +480,8 @@
     "telemetry_config_rejected": "The Collector rejected these telemetry settings.",
     "telemetry_config_failed_to_start": "The Collector could not start with these settings. The previous settings were restored.",
     "telemetry_apply_timeout": "Applying telemetry settings timed out. The previous settings were restored.",
-    "telemetry_header_reentry_required": "Enter the header values again after changing the endpoint."
+    "telemetry_header_reentry_required": "Enter the header values again after changing the endpoint.",
+    "telemetry_file_not_found": "The telemetry file was not found or could not be read."
   },
   "apps": {
     "tabsLabel": "App sections",
@@ -732,5 +733,13 @@
   },
   "developer": {
     "pageDescription": "SSH access and Git credentials for private apps"
+  },
+  "telemetry": {
+    "reasons": {
+      "missing": "No saved Collector configuration was found.",
+      "unreadable": "The saved Collector configuration could not be read.",
+      "invalid": "The saved Collector configuration was rejected.",
+      "validate_timeout": "Validation of the saved Collector configuration timed out."
+    }
   }
 }

@@ -55,8 +55,8 @@ class TelemetryService:
         clock: ClockPort,
         *,
         sleep: Callable[[float], None] | None = None,
-        timeout_s: float = 60,
-        job_timeout_s: float = 30,
+        timeout_s: float = 90,
+        job_timeout_s: float = 45,
         poll_interval_s: float = 0.5,
     ) -> None:
         self.store = store

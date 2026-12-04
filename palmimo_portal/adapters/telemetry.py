@@ -159,6 +159,7 @@ class LocalTelemetryRuntimePort:
                 "missing",
                 "unreadable",
                 "invalid",
+                "validate_timeout",
             ):
                 return None
             if not isinstance(raw["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", raw["sha256"]):

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 
 SIGNALS = ("traces", "logs", "metrics")
+TELEMETRY_LOG_ROOT = "/var/log/palmimo/telemetry"
 SCRAPERS = ("cpu", "memory", "load", "filesystem", "network", "paging", "processes", "system", "temperature")
 _PREFIX = re.compile(r"(?:[a-z0-9][a-z0-9_-]{0,31}/){0,2}(?:[a-z0-9][a-z0-9_-]{0,31})?")
 _ID = re.compile(r"(?:local|[a-z0-9]{8})")
@@ -361,7 +362,7 @@ def render_collector_config(settings: TelemetrySettings) -> bytes:
                 spec = asdict(destination.file)
                 prefix = spec.pop("path_prefix")
                 exporters[name] = {
-                    "path": f"/var/log/palmimo/telemetry/{prefix}{signal}.jsonl",
+                    "path": f"{TELEMETRY_LOG_ROOT}/{prefix}{signal}.jsonl",
                     "format": "json",
                     "rotation": spec,
                 }

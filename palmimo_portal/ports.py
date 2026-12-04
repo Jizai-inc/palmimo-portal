@@ -15,7 +15,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, BinaryIO, Literal, Protocol
 
 
 class LocalAddressPort(Protocol):
@@ -1843,7 +1843,7 @@ class TelemetryUnitStatus:
 @dataclass(frozen=True)
 class TelemetryLauncherStatus:
     source: Literal["portal", "default"]
-    reason: Literal["missing", "unreadable", "invalid"] | None
+    reason: Literal["missing", "unreadable", "invalid", "validate_timeout"] | None
     sha256: str
     invocation_id: str
 
@@ -1853,7 +1853,7 @@ class TelemetryConfigRejectedError(Exception):
 
 
 class TelemetryUnitPort(Protocol):
-    def restart(self, *, timeout_s: float = 30) -> Literal["done", "failed"]: ...
+    def restart(self, *, timeout_s: float = 45) -> Literal["done", "failed"]: ...
 
     def request_restart(self, *, timeout_s: float = 5) -> None: ...
 
@@ -1890,3 +1890,32 @@ class TelemetryRuntimePort(Protocol):
     def launcher_status(self) -> TelemetryLauncherStatus | None: ...
 
     def healthy(self, *, timeout_s: float = 2) -> bool: ...
+
+
+@dataclass(frozen=True)
+class TelemetryFileInfo:
+    path: str
+    size: int
+    modified_at: float
+
+
+@dataclass(frozen=True)
+class TelemetryFileLine:
+    content: bytes
+    truncated: bool = False
+
+
+class TelemetryFileNotFoundError(Exception):
+    pass
+
+
+class TelemetryFilesPort(Protocol):
+    def list_files(self) -> list[TelemetryFileInfo] | None:
+        """Return None when the directory is unavailable; exclude symlinks."""
+        ...
+
+    def tail(self, path: str, lines: int) -> list[TelemetryFileLine]: ...
+
+    def open(self, path: str) -> BinaryIO:
+        """Open a regular file without following symlinks; the caller owns the handle."""
+        ...

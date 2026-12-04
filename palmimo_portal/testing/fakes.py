@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import json
 import secrets
 import shutil
@@ -19,12 +20,14 @@ import uuid as uuid_module
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
 from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
 from palmimo_portal.core.secrets import normalize_host_owner, validate_secret_name, validate_secret_value
 from palmimo_portal.core.sshkey import fingerprint_key, parse_authorized_key
+from palmimo_portal.core.telemetry import TelemetryValidationError
+from palmimo_portal.core.telemetry_files import MAX_LINE_BYTES, validate_record_path
 from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
@@ -94,6 +97,9 @@ from palmimo_portal.ports import (
     SyncUnitPort,
     SystemPort,
     TelemetryConfigRejectedError,
+    TelemetryFileInfo,
+    TelemetryFileLine,
+    TelemetryFileNotFoundError,
     TelemetryLauncherStatus,
     TelemetryUnitStatus,
     UnitStatus,
@@ -1208,6 +1214,7 @@ class FakeAdapterBundle:
     telemetry_store: FakeTelemetryStore
     telemetry_unit: FakeTelemetryUnitPort
     telemetry_runtime: FakeTelemetryRuntimePort
+    telemetry_files: FakeTelemetryFilesPort
 
 
 @dataclass
@@ -1445,7 +1452,7 @@ class FakeTelemetryUnitPort:
     restart_calls: list[bool] = field(default_factory=list)
     on_restart: Callable[[], None] = lambda: None
 
-    def restart(self, *, timeout_s: float = 30) -> Literal["done", "failed"]:
+    def restart(self, *, timeout_s: float = 45) -> Literal["done", "failed"]:
         self._restart(True)
         return "done" if self.restart_result == "done" else "failed"
 
@@ -1495,3 +1502,37 @@ class FakeTelemetryRuntimePort:
                 hashlib.sha256(self.config.content or b"").hexdigest(),
                 self.unit.current.invocation_id,
             )
+
+
+@dataclass
+class FakeTelemetryFilesPort:
+    files: dict[str, bytes] = field(default_factory=dict)
+    modified_at: dict[str, float] = field(default_factory=dict)
+    available: bool = True
+
+    def list_files(self) -> list[TelemetryFileInfo] | None:
+        if not self.available:
+            return None
+        return sorted(
+            [
+                TelemetryFileInfo(path, len(content), self.modified_at.get(path, 0))
+                for path, content in self.files.items()
+            ],
+            key=lambda info: (-info.modified_at, info.path),
+        )
+
+    def open(self, path: str) -> BinaryIO:
+        validate_record_path(path)
+        if not self.available or path not in self.files:
+            raise TelemetryFileNotFoundError()
+        return io.BytesIO(self.files[path])
+
+    def tail(self, path: str, lines: int) -> list[TelemetryFileLine]:
+        if not 1 <= lines <= 500:
+            raise TelemetryValidationError("lines", "integer_out_of_range")
+        with self.open(path) as handle:
+            content = handle.read()
+        records = content.split(b"\n")
+        if not records[-1]:
+            records.pop()
+        return [TelemetryFileLine(record[:MAX_LINE_BYTES], len(record) > MAX_LINE_BYTES) for record in records[-lines:]]

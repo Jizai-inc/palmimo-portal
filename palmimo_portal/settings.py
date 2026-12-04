@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from palmimo_portal.core.telemetry import TELEMETRY_LOG_ROOT
+
 
 logger = logging.getLogger("palmimo_portal")
 
@@ -46,6 +48,7 @@ DEFAULT_OTELCOL_UNIT = "palmimo-otelcol.service"
 DEFAULT_OTELCOL_CONFIG_PATH = Path("/var/lib/palmimo/otelcol/config.yaml")
 DEFAULT_OTELCOL_STATUS_PATH = Path("/run/palmimo-otelcol/status.json")
 DEFAULT_OTELCOL_HEALTH_URL = "http://127.0.0.1:13133"
+DEFAULT_TELEMETRY_LOG_DIR = Path(TELEMETRY_LOG_ROOT)
 
 AdapterMode = Literal["fake", "real"]
 UpdateChannel = Literal["stable", "prerelease"]
@@ -141,6 +144,7 @@ class Settings:
     otelcol_health_url: str = DEFAULT_OTELCOL_HEALTH_URL
     telemetry_settings_path: Path | None = None
     telemetry_lock_path: Path | None = None
+    telemetry_log_dir: Path = DEFAULT_TELEMETRY_LOG_DIR
 
 
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
@@ -205,6 +209,7 @@ def get_settings() -> Settings:
             os.environ.get("PALMIMO_TELEMETRY_SETTINGS_PATH", str(state_dir / "telemetry.json"))
         ),
         telemetry_lock_path=Path(os.environ.get("PALMIMO_TELEMETRY_LOCK_PATH", str(state_dir / "telemetry.lock"))),
+        telemetry_log_dir=Path(os.environ.get("PALMIMO_TELEMETRY_LOG_DIR", str(DEFAULT_TELEMETRY_LOG_DIR))),
         state_dir=state_dir,
         port=port,
         identity_file=identity_file,

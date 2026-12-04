@@ -40,6 +40,7 @@ from palmimo_portal.adapters.systemd import (
     SystemdWifiQrUnitPort,
 )
 from palmimo_portal.adapters.telemetry import FileTelemetryConfigPort, FileTelemetryStore, LocalTelemetryRuntimePort
+from palmimo_portal.adapters.telemetry_files import DirectoryTelemetryFilesPort
 from palmimo_portal.adapters.uv_port import SubprocessUvPort
 from palmimo_portal.adapters.wifi_qr_socket import WifiQrSocketClient
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager, connect_legacy
@@ -65,6 +66,7 @@ from palmimo_portal.ports import (
     SyncUnitPort,
     SystemPort,
     TelemetryConfigPort,
+    TelemetryFilesPort,
     TelemetryRuntimePort,
     TelemetryStore,
     TelemetryUnitPort,
@@ -97,6 +99,7 @@ from palmimo_portal.testing.fakes import (
     FakeSyncUnitPort,
     FakeSystemPort,
     FakeTelemetryConfigPort,
+    FakeTelemetryFilesPort,
     FakeTelemetryRuntimePort,
     FakeTelemetryStore,
     FakeTelemetryUnitPort,
@@ -146,6 +149,7 @@ class AdapterBundle:
     telemetry_store: TelemetryStore
     telemetry_unit: TelemetryUnitPort
     telemetry_runtime: TelemetryRuntimePort
+    telemetry_files: TelemetryFilesPort
 
 
 def build_adapters(settings: Settings) -> AdapterBundle:
@@ -190,6 +194,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             telemetry_store=FakeTelemetryStore(),
             telemetry_unit=telemetry_unit,
             telemetry_runtime=telemetry_runtime,
+            telemetry_files=FakeTelemetryFilesPort(),
             network=fake_network,
             local_addresses=FakeLocalAddressPort(),
             saved_networks=fake_saved,
@@ -237,6 +242,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
     )
     return AdapterBundle(
         telemetry_config=FileTelemetryConfigPort(settings.otelcol_config_path, otelcol_bin=settings.otelcol_bin),
+        telemetry_files=DirectoryTelemetryFilesPort(settings.telemetry_log_dir),
         telemetry_store=FileTelemetryStore(
             settings.telemetry_settings_path or settings.state_dir / "telemetry.json",
             settings.telemetry_lock_path or settings.state_dir / "telemetry.lock",

@@ -233,7 +233,7 @@ def test_pending_journal_preserves_previous_bytes_and_absence_privately(tmp_path
     path = tmp_path / "telemetry.json"
     journal = tmp_path / "telemetry.pending.json"
     store = FileTelemetryStore(path, tmp_path / "telemetry.lock")
-    pending = TelemetryPending(saved, b"old config")
+    pending = TelemetryPending(saved, b"old config", new_sha256="a" * 64)
     with store.lock():
         assert store.is_locked()
         store.write_pending(pending)
@@ -286,3 +286,25 @@ def test_unreadable_saved_file_can_be_replaced_without_losing_rollback_bytes(
         assert store.read_pending() is None
     finally:
         path.chmod(0o600)
+
+
+def test_shared_lock_probes_do_not_report_each_other_as_an_apply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = FileTelemetryStore(tmp_path / "telemetry.json", tmp_path / "telemetry.lock")
+    store.is_locked()
+    barrier = threading.Barrier(2)
+    flock = fcntl.flock
+
+    def overlapping_probe(fd: int, operation: int) -> None:
+        flock(fd, operation)
+        if operation != fcntl.LOCK_UN:
+            barrier.wait(timeout=2)
+
+    monkeypatch.setattr(fcntl, "flock", overlapping_probe)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(store.is_locked) for _ in range(2)]
+        assert [future.result(timeout=3) for future in futures] == [False, False]

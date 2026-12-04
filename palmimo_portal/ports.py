@@ -1881,6 +1881,7 @@ class TelemetryPending:
     saved: bytes | None
     config: bytes | None
     saved_unreadable: bool = False
+    new_sha256: str | None = None
 
 
 class TelemetryStore(Protocol):

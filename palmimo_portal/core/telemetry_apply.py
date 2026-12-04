@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from palmimo_portal.core.telemetry import (
     StoredTelemetryError,
@@ -153,17 +153,40 @@ class TelemetryService:
             self.store.write(pending.saved)
         if restart:
             self.unit.request_restart(timeout_s=5)
-        self.store.write_pending(None)
+        self._write_pending(None)
+
+    def _write_pending(self, pending: TelemetryPending | None) -> None:
+        try:
+            self.store.write_pending(pending)
+        except OSError:
+            raise TelemetryApplyError("telemetry_storage_failed") from None
 
     def _recover(self) -> None:
-        pending = self.store.read_pending()
-        if pending is not None:
-            self._restore(pending, restart=True)
+        try:
+            pending = self.store.read_pending()
+            if pending is None:
+                return
+            launcher = self.runtime.launcher_status()
+            if (
+                pending.new_sha256 is not None
+                and launcher is not None
+                and launcher.source == "portal"
+                and launcher.sha256 == pending.new_sha256
+                and hashlib.sha256(self.config.read() or b"").hexdigest() == pending.new_sha256
+                and self.runtime.healthy()
+            ):
+                self._write_pending(None)
+            else:
+                self._restore(pending, restart=True)
+        except TimeoutError:
+            raise TelemetryApplyError("telemetry_apply_timeout") from None
+        except OSError:
+            raise TelemetryApplyError("telemetry_storage_failed") from None
 
     def _install(self, saved: bytes, generated: bytes, pending: TelemetryPending, *, write_saved: bool) -> None:
         token = self.config.stage(generated)
         try:
-            self.store.write_pending(pending)
+            self._write_pending(replace(pending, new_sha256=hashlib.sha256(generated).hexdigest()))
             try:
                 if pending.saved_unreadable:
                     self.store.preserve_unreadable()
@@ -186,7 +209,7 @@ class TelemetryService:
                 self._restore(pending, restart=True)
                 raise
             else:
-                self.store.write_pending(None)
+                self._write_pending(None)
         finally:
             self.config.discard(token)
 
@@ -259,4 +282,4 @@ class TelemetryService:
                 if old_config != generated:
                     self._install(saved, generated, TelemetryPending(saved, old_config), write_saved=False)
         except Exception:
-            logger.warning("Collector startup reconciliation could not finish")
+            logger.warning("Collector startup reconciliation could not finish", exc_info=True)

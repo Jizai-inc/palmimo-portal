@@ -1,11 +1,22 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
-import { useId, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { PortalApiError } from "@/api/client";
-import type { TelemetryView } from "@/api/generated/models";
+import type {
+  TelemetrySettingsView,
+  TelemetryView,
+} from "@/api/generated/models";
 import {
   getGetTelemetryFilesApiV1TelemetryFilesGetQueryKey,
   useGetTelemetryApiV1TelemetryGet,
@@ -27,6 +38,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  TELEMETRY_LOG_ROOT,
+  headerKept,
   SIGNALS,
   SCRAPERS,
   diskBudget,
@@ -41,12 +54,63 @@ export function TelemetryPanel() {
   const { t } = useTranslation();
   const query = useGetTelemetryApiV1TelemetryGet({
     query: {
+      refetchOnMount: "always",
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
       refetchInterval: (query) =>
         query.state.data?.status.applying ? 1000 : false,
     },
   });
+  const [session, setSession] = useState<{
+    base: TelemetrySettingsView;
+    draft: TelemetryDraft;
+  } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+  const put = usePutTelemetryApiV1TelemetryPut();
+  const wasApplying = useRef(false);
+  const accept = useCallback(
+    (fresh: TelemetryView, succeeded = false) => {
+      if (!session || succeeded) {
+        setSession({
+          base: fresh.settings,
+          draft: formFromView(fresh.settings),
+        });
+      } else if (
+        JSON.stringify(session.base) !== JSON.stringify(fresh.settings)
+      ) {
+        setNotice(t("telemetry.changedElsewhere"));
+        setSession({
+          base: fresh.settings,
+          draft: formFromView(fresh.settings),
+        });
+      }
+    },
+    [session, t],
+  );
+  useEffect(() => {
+    if (!query.isFetchedAfterMount || !query.data || query.error || saving)
+      return;
+    if (query.data.status.applying) {
+      wasApplying.current = true;
+      if (!session) accept(query.data);
+      return;
+    }
+    const rolledBack = wasApplying.current && !query.data.status.applied;
+    wasApplying.current = false;
+    accept(query.data);
+    if (rolledBack) setNotice(t("telemetry.rolledBack"));
+    setRefreshError(null);
+  }, [
+    query.data,
+    query.error,
+    query.isFetchedAfterMount,
+    saving,
+    accept,
+    session,
+    t,
+  ]);
   const reload = async () => {
     const result = await query.refetch({ throwOnError: true });
     if (!result.data) throw new Error("Missing telemetry response");
@@ -67,9 +131,10 @@ export function TelemetryPanel() {
         <Button variant="outline" onClick={() => void query.refetch()}>
           {t("common.retry")}
         </Button>
-      ) : !query.data ? (
+      ) : null}
+      {!query.isFetchedAfterMount || (!session && !query.data) ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-      ) : !query.data.available ? (
+      ) : query.data?.available === false ? (
         <Alert>
           <AlertDescription>{t("telemetry.unavailable")}</AlertDescription>
           <Link
@@ -79,17 +144,33 @@ export function TelemetryPanel() {
             {t("telemetry.updatePlatform")}
           </Link>
         </Alert>
-      ) : (
+      ) : query.data && session ? (
         <>
+          {notice ? (
+            <Alert role="status">
+              <AlertDescription>{notice}</AlertDescription>
+            </Alert>
+          ) : null}
           <TelemetryStatus view={query.data} />
           <TelemetryEditor
-            key={query.data.status.applying ? "applying" : "ready"}
             view={query.data}
             onRefresh={reload}
+            draft={session.draft}
+            base={session.base}
+            setDraft={(draft) => setSession({ ...session, draft })}
+            put={put}
+            saving={saving}
+            setSaving={setSaving}
+            refreshError={query.error ? null : refreshError}
+            setRefreshError={setRefreshError}
+            onAccept={(fresh, succeeded) => {
+              accept(fresh, succeeded);
+              if (succeeded) setNotice(null);
+            }}
           />
           <TelemetryRecords />
         </>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -128,16 +209,16 @@ function TelemetryStatus({ view }: { view: TelemetryView }) {
     <section className="flex flex-col gap-3.5">
       <SectionHeader title={t("telemetry.status")} />
       {status.applying ? (
-        <Alert>
+        <Alert role="status">
           <AlertDescription>{t("telemetry.applying")}</AlertDescription>
         </Alert>
       ) : null}
       {status.saved_unreadable ? (
-        <Alert variant="destructive">
+        <Alert role="status" variant="destructive">
           <AlertDescription>{t("telemetry.savedUnreadable")}</AlertDescription>
         </Alert>
       ) : null}
-      <Alert variant={status.applied ? "default" : "destructive"}>
+      <Alert role="status" variant={status.applied ? "default" : "destructive"}>
         <AlertDescription>
           {source}
           {status.source === "default" && reason ? ` · ${reason}` : ""}
@@ -157,36 +238,115 @@ function TelemetryStatus({ view }: { view: TelemetryView }) {
   );
 }
 
+type FieldAccessibility = {
+  "aria-invalid"?: true;
+  "aria-describedby"?: string;
+};
+const TelemetryValidation = createContext<(path: string) => FieldAccessibility>(
+  () => ({}),
+);
+
+function validationReason(
+  t: ReturnType<typeof useTranslation>["t"],
+  reason: unknown,
+) {
+  switch (reason) {
+    case "overlapping_path":
+      return t("telemetry.validation.overlapping_path");
+    case "metrics_destination_required":
+      return t("telemetry.validation.metrics_destination_required");
+    case "signal_required":
+      return t("telemetry.validation.signal_required");
+    case "disk_budget_exceeded":
+      return t("telemetry.validation.disk_budget_exceeded");
+    case "integer_out_of_range":
+    case "invalid_array_length":
+    case "invalid_string_length":
+      return t("telemetry.validation.out_of_range");
+    default:
+      return t("telemetry.validation.invalid_format");
+  }
+}
+
 function TelemetryEditor({
   view,
   onRefresh,
+  draft,
+  base,
+  setDraft,
+  put,
+  saving,
+  setSaving,
+  refreshError,
+  setRefreshError,
+  onAccept,
 }: {
   view: TelemetryView;
   onRefresh: () => Promise<TelemetryView>;
+  draft: TelemetryDraft;
+  base: TelemetrySettingsView;
+  setDraft: (draft: TelemetryDraft) => void;
+  put: ReturnType<typeof usePutTelemetryApiV1TelemetryPut>;
+  saving: boolean;
+  setSaving: (saving: boolean) => void;
+  refreshError: unknown;
+  setRefreshError: (error: unknown) => void;
+  onAccept: (fresh: TelemetryView, succeeded: boolean) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState(() => formFromView(view.settings));
   const [adding, setAdding] = useState(false);
-  const [retained, setRetained] = useState(false);
-  const [refreshError, setRefreshError] = useState<unknown>(null);
-  const put = usePutTelemetryApiV1TelemetryPut();
-  const [saving, setSaving] = useState(false);
-  const initial = JSON.stringify(formToInput(formFromView(view.settings)));
+  const messageId = useId();
+  const invalidId = useId();
+  const retained = base.destinations.some(
+    (previous) =>
+      previous.kind === "file" &&
+      !draft.destinations.some(
+        (next) =>
+          next.kind === "file" &&
+          next.id === previous.id &&
+          next.file.path_prefix === previous.file?.path_prefix,
+      ),
+  );
+  const initial = JSON.stringify(formToInput(formFromView(base)));
   const dirty = JSON.stringify(formToInput(draft)) !== initial;
   const budget = diskBudget(draft);
   const missingHeaders = draft.destinations.some(
     (destination) =>
       destination.kind === "otlp_http" &&
-      destination.http.headers.some((header) => !header.keep && !header.value),
+      destination.http.headers.some(
+        (header) => !headerKept(destination.http, header) && !header.value,
+      ),
   );
+  const noSignals = !draft.destinations.some(
+    (destination) => destination.signals.length > 0,
+  );
+  const missingMetrics =
+    draft.host_metrics.enabled &&
+    !draft.destinations.some((destination) =>
+      destination.signals.includes("metrics"),
+    );
+  const blockedReason =
+    budget > 2048
+      ? t("telemetry.validation.disk_budget_exceeded")
+      : !draft.destinations.length
+        ? t("telemetry.noDestinations")
+        : missingHeaders
+          ? t("telemetry.missingHeaderValue")
+          : noSignals
+            ? t("telemetry.validation.signal_required")
+            : missingMetrics
+              ? t("telemetry.validation.metrics_destination_required")
+              : null;
   const canSave =
-    (dirty || view.status.saved_unreadable) &&
+    (dirty || view.status.saved_unreadable || !view.status.applied) &&
     !view.status.applying &&
     !saving &&
+    !blockedReason &&
     !missingHeaders &&
     budget <= 2048 &&
-    draft.destinations.length > 0;
+    draft.destinations.length > 0 &&
+    draft.destinations.some((destination) => destination.signals.length > 0);
   const update = (next: TelemetryDraft) => {
     put.reset();
     setDraft(next);
@@ -243,13 +403,7 @@ function TelemetryEditor({
     );
     try {
       const fresh = await onRefresh();
-      if (
-        succeeded ||
-        JSON.stringify(fresh.settings) !== JSON.stringify(view.settings)
-      ) {
-        setDraft(formFromView(fresh.settings));
-        setRetained(false);
-      }
+      if (!fresh.status.applying) onAccept(fresh, succeeded);
     } catch (error) {
       setRefreshError(error);
     } finally {
@@ -270,181 +424,213 @@ function TelemetryEditor({
     typeof put.error.params.location === "string"
       ? put.error.params.location
       : null;
+  const fieldAccessibility = (path: string): FieldAccessibility =>
+    location &&
+    (location === path ||
+      location.startsWith(`${path}.`) ||
+      path.startsWith(`${location}.`) ||
+      path.startsWith(`${location}[`))
+      ? { "aria-invalid": true, "aria-describedby": invalidId }
+      : {};
   return (
-    <form
-      className="flex flex-col gap-8"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canSave) void save();
-      }}
-    >
-      <fieldset
-        disabled={saving || view.status.applying}
-        className="flex min-w-0 flex-col gap-8"
+    <TelemetryValidation.Provider value={fieldAccessibility}>
+      <form
+        className="flex flex-col gap-8"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSave) void save();
+        }}
       >
-        <section className="flex flex-col gap-3.5">
-          <SectionHeader title={t("telemetry.hostMetrics")} />
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="size-4 accent-primary"
-              checked={draft.host_metrics.enabled}
-              onChange={(event) =>
+        <fieldset
+          disabled={saving || view.status.applying}
+          className="flex min-w-0 flex-col gap-8"
+        >
+          <section className="flex flex-col gap-3.5">
+            <SectionHeader title={t("telemetry.hostMetrics")} />
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                {...fieldAccessibility("host_metrics.enabled")}
+                checked={draft.host_metrics.enabled}
+                onChange={(event) =>
+                  update({
+                    ...draft,
+                    host_metrics: {
+                      ...draft.host_metrics,
+                      enabled: event.target.checked,
+                    },
+                  })
+                }
+              />
+              {t("telemetry.collectHost")}
+            </label>
+            <NumberField
+              path="host_metrics.interval_seconds"
+              label={t("telemetry.interval")}
+              value={draft.host_metrics.interval_seconds}
+              min={10}
+              max={3600}
+              onChange={(interval_seconds) =>
                 update({
                   ...draft,
-                  host_metrics: {
-                    ...draft.host_metrics,
-                    enabled: event.target.checked,
-                  },
+                  host_metrics: { ...draft.host_metrics, interval_seconds },
                 })
               }
             />
-            {t("telemetry.collectHost")}
-          </label>
-          <NumberField
-            label={t("telemetry.interval")}
-            value={draft.host_metrics.interval_seconds}
-            min={10}
-            max={3600}
-            onChange={(interval_seconds) =>
-              update({
-                ...draft,
-                host_metrics: { ...draft.host_metrics, interval_seconds },
-              })
-            }
-          />
-          <fieldset className="flex flex-wrap gap-x-5 gap-y-2">
-            <legend className="mb-2 text-sm font-medium">
-              {t("telemetry.scrapers")}
-            </legend>
-            {SCRAPERS.map((scraper) => (
-              <label key={scraper} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-primary"
-                  checked={draft.host_metrics.scrapers.includes(scraper)}
-                  onChange={(event) =>
-                    update({
-                      ...draft,
-                      host_metrics: {
-                        ...draft.host_metrics,
-                        scrapers: toggleItem(
-                          draft.host_metrics.scrapers,
-                          scraper,
-                          event.target.checked,
-                        ),
-                      },
-                    })
-                  }
-                />
-                {scraperLabel(t, scraper)}
-              </label>
+            <fieldset className="flex flex-wrap gap-x-5 gap-y-2">
+              <legend className="mb-2 text-sm font-medium">
+                {t("telemetry.scrapers")}
+              </legend>
+              {SCRAPERS.map((scraper) => (
+                <label
+                  key={scraper}
+                  className="flex items-center gap-2 text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    {...fieldAccessibility("host_metrics.scrapers")}
+                    checked={draft.host_metrics.scrapers.includes(scraper)}
+                    onChange={(event) =>
+                      update({
+                        ...draft,
+                        host_metrics: {
+                          ...draft.host_metrics,
+                          scrapers: toggleItem(
+                            draft.host_metrics.scrapers,
+                            scraper,
+                            event.target.checked,
+                          ),
+                        },
+                      })
+                    }
+                  />
+                  {scraperLabel(t, scraper)}
+                </label>
+              ))}
+            </fieldset>
+          </section>
+          <section className="flex flex-col gap-3.5">
+            <SectionHeader
+              title={t("telemetry.destinations")}
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-expanded={adding}
+                  disabled={draft.destinations.length >= 8}
+                  onClick={() => setAdding(!adding)}
+                >
+                  <Plus className="size-4" aria-hidden />
+                  {t("telemetry.addDestination")}
+                </Button>
+              }
+            />
+            {adding ? (
+              <div
+                className="flex flex-wrap gap-2 rounded-xl border border-border p-5"
+                role="group"
+                aria-label={t("telemetry.chooseKind")}
+              >
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => add("otlp_http")}
+                >
+                  {t("telemetry.kindHttp")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => add("file")}
+                >
+                  {t("telemetry.kindFile")}
+                </Button>
+                <Button type="button" variant="outline" disabled>
+                  {t("telemetry.kindCloud")} · {t("telemetry.comingSoon")}
+                </Button>
+              </div>
+            ) : null}
+            {draft.destinations.map((destination, index) => (
+              <DestinationEditor
+                path={`destinations[${index}]`}
+                key={destination.key}
+                destination={destination}
+                onChange={(next) => updateDestination(destination.key, next)}
+                onDelete={() => {
+                  update({
+                    ...draft,
+                    destinations: draft.destinations.filter(
+                      (value) => value.key !== destination.key,
+                    ),
+                  });
+                }}
+              />
             ))}
-          </fieldset>
-        </section>
-        <section className="flex flex-col gap-3.5">
-          <SectionHeader
-            title={t("telemetry.destinations")}
-            actions={
-              <Button
-                type="button"
-                variant="outline"
-                disabled={draft.destinations.length >= 8}
-                onClick={() => setAdding(!adding)}
-              >
-                <Plus className="size-4" aria-hidden />
-                {t("telemetry.addDestination")}
-              </Button>
-            }
-          />
-          {adding ? (
-            <div
-              className="flex flex-wrap gap-2 rounded-xl border border-border p-5"
-              role="group"
-              aria-label={t("telemetry.chooseKind")}
+            {retained ? (
+              <p className="text-sm text-muted-foreground">
+                {t("telemetry.recordsRetained")}
+              </p>
+            ) : null}
+          </section>
+          <div className="flex flex-col gap-3">
+            <p
+              className={
+                budget > 2048
+                  ? "text-sm text-destructive"
+                  : "text-sm text-muted-foreground"
+              }
             >
+              {t("telemetry.diskBudget", {
+                used: Number.isFinite(budget) ? budget : "—",
+              })}
+            </p>
+            <ApiErrorAlert error={put.error} />
+            <ApiErrorAlert error={refreshError} />
+            {failureReason ? (
+              <p className="text-sm text-destructive">{failureReason}</p>
+            ) : null}
+            {location ? (
+              <p id={invalidId} className="text-sm text-destructive">
+                {t("telemetry.invalidField", { location })}{" "}
+                {validationReason(
+                  t,
+                  put.error instanceof PortalApiError
+                    ? put.error.params.reason
+                    : null,
+                )}
+              </p>
+            ) : null}
+            <p id={messageId} className="text-sm text-destructive">
+              {blockedReason}
+            </p>
+            <div className="flex flex-wrap gap-2">
               <Button
-                type="button"
-                variant="outline"
-                onClick={() => add("otlp_http")}
+                type="submit"
+                disabled={!canSave}
+                aria-describedby={messageId}
               >
-                {t("telemetry.kindHttp")}
+                {saving
+                  ? t("telemetry.saving")
+                  : !view.status.applied && !view.status.applying && !dirty
+                    ? t("telemetry.reapply")
+                    : t("common.save")}
               </Button>
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => add("file")}
+                onClick={() => {
+                  update(formFromView(view.defaults, view.settings));
+                }}
               >
-                {t("telemetry.kindFile")}
-              </Button>
-              <Button type="button" variant="outline" disabled>
-                {t("telemetry.kindCloud")} · {t("telemetry.comingSoon")}
+                {t("telemetry.restoreDefaults")}
               </Button>
             </div>
-          ) : null}
-          {draft.destinations.map((destination) => (
-            <DestinationEditor
-              key={destination.key}
-              destination={destination}
-              onChange={(next) => updateDestination(destination.key, next)}
-              onRetained={() => setRetained(true)}
-              onDelete={() => {
-                if (destination.kind === "file" && destination.id)
-                  setRetained(true);
-                update({
-                  ...draft,
-                  destinations: draft.destinations.filter(
-                    (value) => value.key !== destination.key,
-                  ),
-                });
-              }}
-            />
-          ))}
-          {retained ? (
-            <p className="text-sm text-muted-foreground">
-              {t("telemetry.recordsRetained")}
-            </p>
-          ) : null}
-        </section>
-        <div className="flex flex-col gap-3">
-          <p
-            className={
-              budget > 2048
-                ? "text-sm text-destructive"
-                : "text-sm text-muted-foreground"
-            }
-          >
-            {t("telemetry.diskBudget", {
-              used: Number.isFinite(budget) ? budget : "—",
-            })}
-          </p>
-          <ApiErrorAlert error={put.error ?? refreshError} />
-          {failureReason ? (
-            <p className="text-sm text-destructive">{failureReason}</p>
-          ) : null}
-          {location ? (
-            <p className="text-sm text-destructive">
-              {t("telemetry.invalidField", { location })}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={!canSave}>
-              {saving ? t("telemetry.saving") : t("common.save")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setRetained(true);
-                update(formFromView(view.defaults, view.settings));
-              }}
-            >
-              {t("telemetry.restoreDefaults")}
-            </Button>
           </div>
-        </div>
-      </fieldset>
-    </form>
+        </fieldset>
+      </form>
+    </TelemetryValidation.Provider>
   );
 }
 
@@ -478,12 +664,14 @@ function signalLabel(
 }
 
 function NumberField({
+  path,
   label,
   value,
   min,
   max,
   onChange,
 }: {
+  path: string;
   label: string;
   value: number;
   min: number;
@@ -491,10 +679,12 @@ function NumberField({
   onChange: (value: number) => void;
 }) {
   const id = useId();
+  const invalid = useContext(TelemetryValidation);
   return (
     <div className="flex max-w-xs flex-col gap-1">
       <Label htmlFor={id}>{label}</Label>
       <Input
+        {...invalid(path)}
         id={id}
         type="number"
         required
@@ -509,18 +699,19 @@ function NumberField({
 }
 
 function DestinationEditor({
+  path,
   destination,
   onChange,
   onDelete,
-  onRetained,
 }: {
+  path: string;
   destination: DestinationDraft;
   onChange: (value: DestinationDraft) => void;
   onDelete: () => void;
-  onRetained: () => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
+  const invalid = useContext(TelemetryValidation);
   return (
     <fieldset className="flex min-w-0 flex-col gap-4 rounded-xl border border-border p-5">
       <legend className="px-1 text-sm font-semibold">
@@ -547,6 +738,7 @@ function DestinationEditor({
       <div className="flex flex-col gap-1">
         <Label htmlFor={`${id}-label`}>{t("telemetry.destinationLabel")}</Label>
         <Input
+          {...invalid(`${path}.label`)}
           id={`${id}-label`}
           required
           maxLength={64}
@@ -565,6 +757,7 @@ function DestinationEditor({
             <input
               type="checkbox"
               className="size-4 accent-primary"
+              {...invalid(`${path}.signals`)}
               checked={destination.signals.includes(signal)}
               onChange={(event) =>
                 onChange({
@@ -586,14 +779,14 @@ function DestinationEditor({
           <div className="flex flex-col gap-1">
             <Label htmlFor={`${id}-prefix`}>{t("telemetry.pathPrefix")}</Label>
             <span className="break-all font-mono text-xs text-muted-foreground">
-              /var/log/palmimo/telemetry/
+              {TELEMETRY_LOG_ROOT}
             </span>
             <Input
+              {...invalid(`${path}.file.path_prefix`)}
               id={`${id}-prefix`}
               placeholder="expo/day1-"
               value={destination.file.path_prefix}
               onChange={(event) => {
-                if (destination.id) onRetained();
                 onChange({
                   ...destination,
                   file: {
@@ -606,6 +799,7 @@ function DestinationEditor({
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <NumberField
+              path={`${path}.file.max_megabytes`}
               label={t("telemetry.fileSize")}
               value={destination.file.max_megabytes}
               min={1}
@@ -618,6 +812,7 @@ function DestinationEditor({
               }
             />
             <NumberField
+              path={`${path}.file.max_backups`}
               label={t("telemetry.backups")}
               value={destination.file.max_backups}
               min={1}
@@ -630,6 +825,7 @@ function DestinationEditor({
               }
             />
             <NumberField
+              path={`${path}.file.max_days`}
               label={t("telemetry.retention")}
               value={destination.file.max_days}
               min={0}
@@ -647,21 +843,28 @@ function DestinationEditor({
           </p>
         </>
       ) : (
-        <HttpEditor destination={destination} onChange={onChange} />
+        <HttpEditor
+          path={`${path}.otlp_http`}
+          destination={destination}
+          onChange={onChange}
+        />
       )}
     </fieldset>
   );
 }
 
 function HttpEditor({
+  path,
   destination,
   onChange,
 }: {
+  path: string;
   destination: Extract<DestinationDraft, { kind: "otlp_http" }>;
   onChange: (value: DestinationDraft) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
+  const invalid = useContext(TelemetryValidation);
   const { http } = destination;
   const changeHeaders = (headers: typeof http.headers) =>
     onChange({ ...destination, http: { ...http, headers } });
@@ -670,13 +873,16 @@ function HttpEditor({
     http.endpoint !== http.savedEndpoint &&
     http.headers.some(
       (header) =>
-        header.savedName !== undefined && !header.keep && !header.value,
+        header.savedName !== undefined &&
+        !headerKept(http, header) &&
+        !header.value,
     );
   return (
     <>
       <div className="flex flex-col gap-1">
         <Label htmlFor={`${id}-endpoint`}>{t("telemetry.endpoint")}</Label>
         <Input
+          {...invalid(`${path}.endpoint`)}
           id={`${id}-endpoint`}
           type="url"
           required
@@ -689,11 +895,6 @@ function HttpEditor({
               http: {
                 ...http,
                 endpoint: event.target.value,
-                headers: http.headers.map((header) =>
-                  header.savedName === undefined
-                    ? header
-                    : { ...header, keep: false, value: "" },
-                ),
               },
             })
           }
@@ -708,7 +909,7 @@ function HttpEditor({
             <AlertDescription>{t("telemetry.reenterHeaders")}</AlertDescription>
           </Alert>
         ) : null}
-        {http.headers.map((header) => (
+        {http.headers.map((header, index) => (
           <div
             key={header.key}
             className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
@@ -718,11 +919,20 @@ function HttpEditor({
                 {t("telemetry.headerName")}
               </Label>
               <Input
+                {...invalid(`${path}.headers[${index}].name`)}
                 id={`${id}-${header.key}-name`}
                 required
                 maxLength={64}
                 pattern="[A-Za-z0-9-]+"
                 value={header.name}
+                aria-describedby={
+                  invalid(`${path}.headers[${index}].name`)[
+                    "aria-describedby"
+                  ] ??
+                  (headerKept(http, header) && !header.editing
+                    ? `${id}-${header.key}-configured`
+                    : undefined)
+                }
                 onChange={(event) =>
                   changeHeaders(
                     http.headers.map((value) =>
@@ -731,10 +941,6 @@ function HttpEditor({
                         : {
                             ...value,
                             name: event.target.value,
-                            keep:
-                              value.keep &&
-                              event.target.value.toLowerCase() ===
-                                value.savedName?.toLowerCase(),
                           },
                     ),
                   )
@@ -742,19 +948,28 @@ function HttpEditor({
               />
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              {header.keep ? (
+              {headerKept(http, header) && !header.editing ? (
                 <>
-                  <span className="text-sm text-muted-foreground">
+                  <span
+                    id={`${id}-${header.key}-configured`}
+                    className="text-sm text-muted-foreground"
+                  >
                     {t("telemetry.headerConfigured")}
                   </span>
                   <Button
                     type="button"
                     variant="outline"
+                    aria-label={t("telemetry.changeHeaderValue", {
+                      name:
+                        header.name ||
+                        t("telemetry.unnamedHeader", { number: index + 1 }),
+                    })}
+                    aria-describedby={`${id}-${header.key}-configured`}
                     onClick={() =>
                       changeHeaders(
                         http.headers.map((value) =>
                           value.key === header.key
-                            ? { ...value, keep: false, value: "" }
+                            ? { ...value, editing: true }
                             : value,
                         ),
                       )
@@ -769,10 +984,11 @@ function HttpEditor({
                     {t("telemetry.headerValue")}
                   </Label>
                   <Input
+                    {...invalid(`${path}.headers[${index}].value`)}
                     id={`${id}-${header.key}-value`}
                     type="password"
                     autoComplete="new-password"
-                    required
+                    required={!headerKept(http, header)}
                     maxLength={4096}
                     value={header.value}
                     onChange={(event) =>
@@ -791,6 +1007,11 @@ function HttpEditor({
             <Button
               type="button"
               variant="dangerGhost"
+              aria-label={t("telemetry.removeNamedHeader", {
+                name:
+                  header.name ||
+                  t("telemetry.unnamedHeader", { number: index + 1 }),
+              })}
               onClick={() =>
                 changeHeaders(
                   http.headers.filter((value) => value.key !== header.key),
@@ -832,7 +1053,10 @@ function HttpEditor({
               onChange({ ...destination, http: { ...http, compression } })
             }
           >
-            <SelectTrigger id={`${id}-compression`}>
+            <SelectTrigger
+              {...invalid(`${path}.compression`)}
+              id={`${id}-compression`}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -844,6 +1068,7 @@ function HttpEditor({
           </Select>
         </div>
         <NumberField
+          path={`${path}.queue_megabytes`}
           label={t("telemetry.queueSize")}
           value={http.queue_megabytes}
           min={16}

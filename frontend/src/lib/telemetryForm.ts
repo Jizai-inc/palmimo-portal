@@ -5,6 +5,9 @@ import type {
   TelemetrySettingsView,
 } from "@/api/generated/models";
 
+export const RECORD_PREVIEW_LINES = 100;
+export const TELEMETRY_LOG_ROOT = "/var/log/palmimo/telemetry/";
+
 export const SIGNALS = ["traces", "logs", "metrics"] as const;
 export const SCRAPERS = [
   "cpu",
@@ -23,6 +26,7 @@ export interface HeaderDraft {
   name: string;
   value: string;
   keep: boolean;
+  editing?: boolean;
   savedName?: string;
 }
 
@@ -104,6 +108,18 @@ export function formFromView(
   };
 }
 
+export function headerKept(
+  http: Extract<DestinationDraft, { kind: "otlp_http" }>["http"],
+  header: HeaderDraft,
+): boolean {
+  return (
+    header.keep &&
+    !header.value &&
+    http.endpoint === http.savedEndpoint &&
+    header.name.toLowerCase() === header.savedName?.toLowerCase()
+  );
+}
+
 export function formToInput(draft: TelemetryDraft): TelemetrySettingsInput {
   return {
     host_metrics: {
@@ -123,7 +139,7 @@ export function formToInput(draft: TelemetryDraft): TelemetrySettingsInput {
               compression: destination.http.compression,
               queue_megabytes: destination.http.queue_megabytes,
               headers: destination.http.headers.map((header) =>
-                header.keep
+                headerKept(destination.http, header)
                   ? { name: header.name, keep: true }
                   : { name: header.name, value: header.value },
               ),

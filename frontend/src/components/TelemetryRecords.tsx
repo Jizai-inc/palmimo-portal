@@ -10,6 +10,7 @@ import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { SectionHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { RECORD_PREVIEW_LINES } from "@/lib/telemetryForm";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
 
 export function TelemetryRecords() {
@@ -106,14 +107,14 @@ export function TelemetryRecords() {
 function RecordPreview({ path }: { path: string }) {
   const { t } = useTranslation();
   const query = useGetTelemetryFileContentApiV1TelemetryFilesContentGet(
-    { path, lines: 100 },
+    { path, lines: RECORD_PREVIEW_LINES },
     { query: { refetchOnWindowFocus: false } },
   );
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="break-all text-sm font-semibold">
-          {t("telemetry.preview", { path })}
+          {t("telemetry.preview", { path, count: RECORD_PREVIEW_LINES })}
         </h3>
         <Button asChild variant="outline">
           <a

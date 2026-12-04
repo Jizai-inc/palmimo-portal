@@ -482,7 +482,8 @@
     "telemetry_config_failed_to_start": "The Collector could not start with these settings. The previous settings were restored.",
     "telemetry_apply_timeout": "Applying telemetry settings timed out. The previous settings were restored.",
     "telemetry_header_reentry_required": "Enter the header values again after changing the endpoint.",
-    "telemetry_file_not_found": "The telemetry file was not found or could not be read."
+    "telemetry_file_not_found": "The telemetry file was not found or could not be read.",
+    "telemetry_storage_failed": "The telemetry recovery record could not be saved. Check available storage and try again."
   },
   "apps": {
     "tabsLabel": "App sections",
@@ -807,12 +808,28 @@
     "recordsEmpty": "No recordings yet.",
     "recordSize": "{{size}} bytes",
     "recordActive": "In use",
-    "preview": "Last 100 lines: {{path}}",
+    "preview": "Last {{count}} lines: {{path}}",
     "download": "Download",
     "recordEmpty": "This file is empty.",
     "truncated": "Line truncated",
     "applying": "Applying telemetry settings…",
     "savedUnreadable": "The saved settings could not be read. Defaults are shown; save to replace them.",
-    "recordsLimited": "Only part of this file is shown because the preview size limit was reached."
+    "recordsLimited": "Only part of this file is shown because the preview size limit was reached.",
+    "changedElsewhere": "Settings changed elsewhere. The form has been reloaded with the saved settings.",
+    "rolledBack": "The new settings were not applied. The previous settings have been restored.",
+    "reapply": "Apply again",
+    "noDestinations": "Add at least one destination before saving.",
+    "missingHeaderValue": "Enter a value for every header that is not using its saved value.",
+    "changeHeaderValue": "Change value for {{name}}",
+    "removeNamedHeader": "Remove header {{name}}",
+    "validation": {
+      "overlapping_path": "File path prefixes must not overlap.",
+      "metrics_destination_required": "Host metrics require a destination with Metrics selected.",
+      "signal_required": "Select at least one signal for a destination.",
+      "disk_budget_exceeded": "Reduce the disk budget to 2,048 MiB or less.",
+      "out_of_range": "Enter a value within the allowed range.",
+      "invalid_format": "Check the format of this value."
+    },
+    "unnamedHeader": "Header {{number}}"
   }
 }

@@ -215,6 +215,8 @@ def put_telemetry(
             raise PortalError(503, "telemetry_unavailable") from None
         if error.code == "telemetry_apply_timeout":
             raise PortalError(503, "telemetry_apply_timeout") from None
+        if error.code == "telemetry_storage_failed":
+            raise PortalError(503, "telemetry_storage_failed") from None
         raise PortalError(422, "telemetry_config_failed_to_start", **error.params) from None
 
 

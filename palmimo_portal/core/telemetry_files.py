@@ -18,6 +18,7 @@ MAX_LINE_BYTES = 1024 * 1024
 MAX_TAIL_BYTES = 4 * 1024 * 1024
 MAX_RECORD_FILES = 1000
 MAX_RECORD_DEPTH = 3
+MAX_JSON_DEPTH = 64
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,14 @@ def parse_record_line(line: TelemetryFileLine) -> ParsedTelemetryLine:
     if not line.truncated:
         try:
             value = json.loads(line.content)
+            stack = [(value, 0)]
+            while stack:
+                item, depth = stack.pop()
+                if isinstance(item, (dict, list)):
+                    if depth >= MAX_JSON_DEPTH:
+                        raise ValueError("Record JSON is too deep")
+                    children = item.values() if isinstance(item, dict) else item
+                    stack.extend((child, depth + 1) for child in children)
             json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
             return ParsedTelemetryLine(value, None, False)
         except (ValueError, UnicodeError, RecursionError):

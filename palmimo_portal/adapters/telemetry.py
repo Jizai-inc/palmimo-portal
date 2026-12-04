@@ -131,26 +131,42 @@ class FileTelemetryStore:
             atomic_write_bytes(self.path, content)
 
     def read_pending(self) -> TelemetryPending | None:
+        raw: object = None
         try:
-            raw = json.loads(self._pending_path.read_bytes())
-        except FileNotFoundError:
-            self._unreadable_path.unlink(missing_ok=True)
+            try:
+                raw = json.loads(self._pending_path.read_bytes())
+            except FileNotFoundError:
+                self._unreadable_path.unlink(missing_ok=True)
+                return None
+            if (
+                not isinstance(raw, dict)
+                or set(raw) - {"schema", "saved", "config", "saved_unreadable", "new_sha256"}
+                or not {"schema", "saved", "config", "saved_unreadable"} <= raw.keys()
+                or type(raw["schema"]) is not int
+                or raw["schema"] != 1
+                or type(raw["saved_unreadable"]) is not bool
+            ):
+                raise ValueError("Invalid telemetry recovery record")
+            sha = raw.get("new_sha256")
+            if sha is not None and (not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha)):
+                raise ValueError("Invalid telemetry recovery hash")
+            decoded: dict[str, bytes | None] = {}
+            for key in ("saved", "config"):
+                value = raw[key]
+                if value is not None and not isinstance(value, str):
+                    raise ValueError("Invalid telemetry recovery bytes")
+                decoded[key] = base64.b64decode(value, validate=True) if value is not None else None
+            return TelemetryPending(decoded["saved"], decoded["config"], raw["saved_unreadable"], sha)
+        except (ValueError, UnicodeError, RecursionError):
+            schema = raw.get("schema") if isinstance(raw, dict) else None
+            logger.warning(
+                "Unreadable telemetry journal: schema=%r keys=%r",
+                schema if type(schema) is int else type(schema).__name__,
+                sorted(raw) if isinstance(raw, dict) else [],
+            )
+            os.replace(self._pending_path, self._pending_path.with_name(f".{self._pending_path.name}.unreadable"))
+            fsync_dir(self._pending_path.parent)
             return None
-        if (
-            not isinstance(raw, dict)
-            or set(raw) != {"schema", "saved", "config", "saved_unreadable"}
-            or type(raw["schema"]) is not int
-            or raw["schema"] != 1
-            or type(raw["saved_unreadable"]) is not bool
-        ):
-            raise ValueError("Invalid telemetry recovery record")
-        decoded: dict[str, bytes | None] = {}
-        for key in ("saved", "config"):
-            value = raw[key]
-            if value is not None and not isinstance(value, str):
-                raise ValueError("Invalid telemetry recovery bytes")
-            decoded[key] = base64.b64decode(value, validate=True) if value is not None else None
-        return TelemetryPending(decoded["saved"], decoded["config"], raw["saved_unreadable"])
 
     def write_pending(self, pending: TelemetryPending | None) -> None:
         if pending is None:
@@ -162,6 +178,7 @@ class FileTelemetryStore:
         else:
             raw = {
                 "schema": 1,
+                "new_sha256": pending.new_sha256,
                 "saved_unreadable": pending.saved_unreadable,
                 "saved": base64.b64encode(pending.saved).decode("ascii") if pending.saved is not None else None,
                 "config": base64.b64encode(pending.config).decode("ascii") if pending.config is not None else None,
@@ -187,7 +204,7 @@ class FileTelemetryStore:
         fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
                 return True
             fcntl.flock(fd, fcntl.LOCK_UN)

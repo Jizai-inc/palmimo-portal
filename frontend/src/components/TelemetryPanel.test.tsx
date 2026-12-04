@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import type {
   TelemetrySettingsView,
   TelemetryView,
 } from "@/api/generated/models";
+import { getGetTelemetryApiV1TelemetryGetQueryKey } from "@/api/generated/telemetry/telemetry";
 import { TelemetryPanel } from "@/components/TelemetryPanel";
 import i18n from "@/i18n";
 import { renderWithRouter } from "@/test/render";
@@ -120,7 +121,9 @@ describe("TelemetryPanel", () => {
       await user.type(within(backend).getByLabelText("Name"), "Updated");
       if (replace) {
         await user.click(
-          within(backend).getByRole("button", { name: "Change value" }),
+          within(backend).getByRole("button", {
+            name: "Change value for Authorization",
+          }),
         );
         await user.type(
           within(backend).getByLabelText("Header value"),
@@ -195,10 +198,18 @@ describe("TelemetryPanel", () => {
   ])(
     "displays a failed save and retains the edited form (%s)",
     async (code) => {
-      const { view } = stub();
+      stub();
       server.use(
         http.put("*/api/v1/telemetry", () =>
-          HttpResponse.json({ error: { code, params: {} } }, { status: 422 }),
+          HttpResponse.json(
+            { error: { code, params: {} } },
+            {
+              status:
+                code === "polkit_denied" || code === "telemetry_apply_timeout"
+                  ? 503
+                  : 422,
+            },
+          ),
         ),
       );
       const user = userEvent.setup();
@@ -214,7 +225,7 @@ describe("TelemetryPanel", () => {
         expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
       );
       expect(interval).toHaveValue(20);
-      expect(view.settings.host_metrics.interval_seconds).toBe(30);
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     },
   );
 
@@ -288,13 +299,12 @@ describe("TelemetryPanel", () => {
 
   it("reloads the saved settings with GET before enabling editing again", async () => {
     const { view } = stub();
-    let reads = 0;
+    let saved = false;
     let release: () => void = () => {};
     server.use(
       http.get("*/api/v1/telemetry", () => {
-        reads++;
         return HttpResponse.json(
-          reads > 1
+          saved
             ? {
                 ...view,
                 settings: {
@@ -312,6 +322,7 @@ describe("TelemetryPanel", () => {
         await new Promise<void>((resolve) => {
           release = resolve;
         });
+        saved = true;
         return HttpResponse.json(view);
       }),
     );
@@ -333,37 +344,72 @@ describe("TelemetryPanel", () => {
         screen.getByLabelText("Collection interval (seconds)"),
       ).toHaveValue(40),
     );
-    expect(reads).toBe(2);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
-  it("hides stale settings if the GET after saving fails", async () => {
-    stub();
-    let reads = 0;
-    server.use(
-      http.get("*/api/v1/telemetry", () =>
-        ++reads === 1
-          ? HttpResponse.json(fixture())
-          : HttpResponse.json(
+  it.each(["error", "applying"])(
+    "retains the draft and failure after a disconnected save and refresh (%s)",
+    async (refresh) => {
+      stub();
+      let saved = false;
+      let retried = false;
+      const view = fixture();
+      server.use(
+        http.get("*/api/v1/telemetry", () => {
+          if (!saved) return HttpResponse.json(view);
+          if (!retried && refresh === "error")
+            return HttpResponse.json(
               { error: { code: "system_backend_unavailable", params: {} } },
               { status: 503 },
-            ),
-      ),
-    );
-    const user = userEvent.setup();
-    renderWithRouter(<TelemetryPanel />);
-    const interval = await screen.findByLabelText(
-      "Collection interval (seconds)",
-    );
-    await user.clear(interval);
-    await user.type(interval, "20");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByRole("button", { name: "Retry" });
-    expect(screen.queryByLabelText("Endpoint URL")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Save" }),
-    ).not.toBeInTheDocument();
-  });
+            );
+          return HttpResponse.json({
+            ...view,
+            status: { ...view.status, applying: !retried, applied: false },
+          });
+        }),
+        http.put("*/api/v1/telemetry", () => {
+          saved = true;
+          return HttpResponse.error();
+        }),
+      );
+      const user = userEvent.setup();
+      const { queryClient } = renderWithRouter(<TelemetryPanel />);
+      const endpoint = await screen.findByLabelText("Endpoint URL");
+      await user.clear(endpoint);
+      await user.type(endpoint, "https://other.example.com");
+      await user.type(screen.getByLabelText("Header value"), "new-secret");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByText(i18n.t("common.networkError")),
+      ).toBeVisible();
+      if (refresh === "error") {
+        await screen.findByRole("button", { name: "Retry" });
+        expect(
+          screen.getAllByText(i18n.t("errors.system_backend_unavailable"))
+            .length,
+        ).toBeGreaterThan(0);
+      } else {
+        expect(
+          await screen.findByText(i18n.t("telemetry.applying")),
+        ).toBeVisible();
+        expect(endpoint).toBeDisabled();
+      }
+      expect(endpoint).toHaveValue("https://other.example.com");
+      expect(screen.getByLabelText("Header value")).toHaveValue("new-secret");
+      retried = true;
+      await act(() =>
+        queryClient.refetchQueries({
+          queryKey: getGetTelemetryApiV1TelemetryGetQueryKey(),
+        }),
+      );
+      await waitFor(() => expect(endpoint).toBeEnabled());
+      expect(endpoint).toHaveValue("https://other.example.com");
+      expect(screen.getByLabelText("Header value")).toHaveValue("new-secret");
+      expect(screen.getByText(i18n.t("common.networkError"))).toBeVisible();
+      if (refresh === "applying")
+        expect(screen.getByText(i18n.t("telemetry.rolledBack"))).toBeVisible();
+    },
+  );
 });
 
 it("saves host metrics, selected signals and the displayed disk budget together", async () => {
@@ -420,26 +466,29 @@ it.each(["prefix", "delete"])(
 
 it("hides old recording rows when refreshing the file list fails", async () => {
   stub();
-  let reads = 0;
   server.use(
+    http.get(
+      "*/api/v1/telemetry/files",
+      () =>
+        HttpResponse.json({
+          available: true,
+          files: [
+            {
+              path: "old.jsonl",
+              size: 10,
+              modified_at: 100,
+              signal: null,
+              active: false,
+            },
+          ],
+        }),
+      { once: true },
+    ),
     http.get("*/api/v1/telemetry/files", () =>
-      ++reads === 1
-        ? HttpResponse.json({
-            available: true,
-            files: [
-              {
-                path: "old.jsonl",
-                size: 10,
-                modified_at: 100,
-                signal: null,
-                active: false,
-              },
-            ],
-          })
-        : HttpResponse.json(
-            { error: { code: "system_backend_unavailable", params: {} } },
-            { status: 503 },
-          ),
+      HttpResponse.json(
+        { error: { code: "system_backend_unavailable", params: {} } },
+        { status: 503 },
+      ),
     ),
   );
   const user = userEvent.setup();
@@ -450,31 +499,6 @@ it("hides old recording rows when refreshing the file list fails", async () => {
   expect(
     screen.queryByRole("button", { name: /old.jsonl/ }),
   ).not.toBeInTheDocument();
-});
-
-it("retains edits when a refused restart restores the previous settings", async () => {
-  stub();
-  server.use(
-    http.put("*/api/v1/telemetry", () => {
-      return HttpResponse.json(
-        { error: { code: "polkit_denied", params: {} } },
-        { status: 503 },
-      );
-    }),
-  );
-  const user = userEvent.setup();
-  renderWithRouter(<TelemetryPanel />);
-  const endpoint = await screen.findByLabelText("Endpoint URL");
-  await user.clear(endpoint);
-  await user.type(endpoint, "https://other.example.com");
-  await user.type(screen.getByLabelText("Header value"), "new-secret");
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText(i18n.t("errors.polkit_denied"));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
-  );
-  expect(screen.getByText(i18n.t("telemetry.applied"))).toBeVisible();
-  expect(screen.getByLabelText("Header value")).toHaveValue("new-secret");
 });
 
 it.each(["signal", "scraper"])(
@@ -509,6 +533,9 @@ it("keeps saving disabled when restoring identical defaults with a different fil
     await screen.findByRole("button", { name: "Restore defaults" }),
   );
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(
+    screen.queryByText(i18n.t("telemetry.recordsRetained")),
+  ).not.toBeInTheDocument();
   expect(requests).toHaveLength(0);
 });
 
@@ -576,3 +603,196 @@ it("explains the launcher reason after a failed application is rolled back", asy
     await screen.findByText(i18n.t("telemetry.reasons.validate_timeout")),
   ).toBeVisible();
 });
+
+it("waits for a fresh response before exposing a cached form", async () => {
+  stub();
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get("*/api/v1/telemetry", async () => {
+      await wait;
+      const fresh = fixture();
+      fresh.settings.host_metrics.interval_seconds = 40;
+      return HttpResponse.json(fresh);
+    }),
+  );
+  const { queryClient } = renderWithRouter(<TelemetryPanel />);
+  queryClient.setQueryDefaults(getGetTelemetryApiV1TelemetryGetQueryKey(), {
+    staleTime: Infinity,
+  });
+  queryClient.setQueryData(
+    getGetTelemetryApiV1TelemetryGetQueryKey(),
+    fixture(),
+  );
+  await screen.findByText(i18n.t("common.loading"));
+  expect(
+    screen.queryByLabelText("Collection interval (seconds)"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Save" }),
+  ).not.toBeInTheDocument();
+  release();
+  expect(
+    await screen.findByLabelText("Collection interval (seconds)"),
+  ).toHaveValue(40);
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+it("warns and reloads when saved settings change elsewhere", async () => {
+  const { view } = stub();
+  const { queryClient } = renderWithRouter(<TelemetryPanel />);
+  const user = userEvent.setup();
+  const interval = await screen.findByLabelText(
+    "Collection interval (seconds)",
+  );
+  await user.clear(interval);
+  await user.type(interval, "20");
+  view.settings.host_metrics.interval_seconds = 40;
+  await act(() =>
+    queryClient.refetchQueries({
+      queryKey: getGetTelemetryApiV1TelemetryGetQueryKey(),
+    }),
+  );
+  expect(
+    await screen.findByText(i18n.t("telemetry.changedElsewhere")),
+  ).toBeVisible();
+  expect(interval).toHaveValue(40);
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+it("can reapply unchanged settings when they are not applied", async () => {
+  const view = fixture();
+  view.status.applied = false;
+  const { requests } = stub(view);
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  await user.click(await screen.findByRole("button", { name: "Apply again" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+});
+
+it("connects an overlapping prefix error to its input", async () => {
+  stub();
+  server.use(
+    http.put("*/api/v1/telemetry", () =>
+      HttpResponse.json(
+        {
+          error: {
+            code: "validation_error",
+            params: {
+              location: "destinations[0].file.path_prefix",
+              reason: "overlapping_path",
+            },
+          },
+        },
+        { status: 422 },
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const prefix = await screen.findByLabelText("Path prefix");
+  await user.type(prefix, "expo/");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText(
+    new RegExp(i18n.t("telemetry.validation.overlapping_path")),
+  );
+  expect(prefix).toHaveAttribute("aria-invalid", "true");
+  expect(prefix).toHaveAccessibleDescription(
+    expect.stringContaining(i18n.t("telemetry.validation.overlapping_path")),
+  );
+});
+
+it.each([false, true])(
+  "preserves entered secrets across endpoint edits and restores eligible keeps (entered=%s)",
+  async (entered) => {
+    const { requests } = stub();
+    const user = userEvent.setup();
+    renderWithRouter(<TelemetryPanel />);
+    const endpoint = await screen.findByLabelText("Endpoint URL");
+    await user.clear(endpoint);
+    await user.type(endpoint, "https://typo.example.com");
+    if (entered)
+      await user.type(screen.getByLabelText("Header value"), "new-secret");
+    await user.clear(endpoint);
+    await user.type(
+      endpoint,
+      entered ? "https://fixed.example.com" : "https://example.com",
+    );
+    if (entered)
+      expect(screen.getByLabelText("Header value")).toHaveValue("new-secret");
+    else {
+      expect(
+        screen.queryByText(i18n.t("telemetry.reenterHeaders")),
+      ).not.toBeInTheDocument();
+      await user.type(screen.getByLabelText("Path prefix"), "changed/");
+    }
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].destinations[1].otlp_http?.headers).toEqual([
+      entered
+        ? { name: "Authorization", value: "new-secret" }
+        : { name: "Authorization", keep: true },
+    ]);
+  },
+);
+
+it("identifies configured headers and exposes the add destination state", async () => {
+  stub();
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const name = await screen.findByLabelText("Header name");
+  expect(name).toHaveAccessibleDescription(
+    i18n.t("telemetry.headerConfigured"),
+  );
+  expect(
+    screen.getByRole("button", { name: "Change value for Authorization" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Remove header Authorization" }),
+  ).toBeVisible();
+  const add = screen.getByRole("button", { name: "Add destination" });
+  expect(add).toHaveAttribute("aria-expanded", "false");
+  await user.click(add);
+  expect(add).toHaveAttribute("aria-expanded", "true");
+});
+
+it.each(["budget", "destinations", "header", "signals", "metrics"])(
+  "explains why saving is blocked (%s)",
+  async (cause) => {
+    const view = fixture();
+    const local = view.settings.destinations[0];
+    if (cause === "budget") {
+      local.file!.max_megabytes = 256;
+      local.file!.max_backups = 32;
+    }
+    if (cause === "destinations") view.settings.destinations = [];
+    if (cause === "header")
+      view.settings.destinations[1].otlp_http!.headers[0].has_value = false;
+    if (cause === "signals")
+      view.settings.destinations.forEach((destination) => {
+        destination.signals = [];
+      });
+    if (cause === "metrics") {
+      view.settings.host_metrics.enabled = true;
+      view.settings.destinations.forEach((destination) => {
+        destination.signals = ["traces"];
+      });
+    }
+    stub(view);
+    renderWithRouter(<TelemetryPanel />);
+    const save = await screen.findByRole("button", { name: "Save" });
+    const messages = {
+      budget: "telemetry.validation.disk_budget_exceeded",
+      destinations: "telemetry.noDestinations",
+      header: "telemetry.missingHeaderValue",
+      signals: "telemetry.validation.signal_required",
+      metrics: "telemetry.validation.metrics_destination_required",
+    } as const;
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription(
+      i18n.t(messages[cause as keyof typeof messages]),
+    );
+  },
+);

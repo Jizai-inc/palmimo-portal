@@ -476,13 +476,14 @@ def test_record_listing_is_unavailable_when_log_directory_is_missing(
                 {"json": "string", "text": None, "truncated": False},
             ],
         ),
+        (b"[" * 300 + b"0" + b"]" * 300, [{"json": None, "text": "[" * 300 + "0" + "]" * 300, "truncated": False}]),
         (b"not json\n", [{"json": None, "text": "not json", "truncated": False}]),
         (b"\xff\n", [{"json": None, "text": "\ufffd", "truncated": False}]),
         (b"NaN\n", [{"json": None, "text": "NaN", "truncated": False}]),
         (b'"\\ud800"\n', [{"json": None, "text": '"\\ud800"', "truncated": False}]),
         (b"x" * (1024 * 1024 + 1), [{"json": None, "text": "x" * (1024 * 1024), "truncated": True}]),
     ],
-    ids=["json_values", "text", "invalid_utf8", "non_finite", "surrogate", "oversized"],
+    ids=["json_values", "deep_json", "text", "invalid_utf8", "non_finite", "surrogate", "oversized"],
 )
 def test_record_content_returns_json_or_text_and_truncation_marks(
     app: FastAPI,
@@ -670,3 +671,49 @@ def test_record_content_caps_total_bytes_and_keeps_newest_lines(
     if count == 500:
         assert body["lines"][0]["text"].startswith("7:" if encoding == "ascii" else "11:")
     assert sum(len(line["text"].encode()) for line in body["lines"] if line["text"] is not None) <= MAX_TAIL_BYTES
+
+
+@pytest.mark.parametrize("payload", [b'{"schema":2}', b'{"schema":1,"saved":"secret-value"}', b"not-json"])
+def test_unreadable_journal_is_quarantined_and_does_not_prevent_put(
+    app: FastAPI,
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    tmp_path: Path,
+    payload: bytes,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from palmimo_portal.adapters.telemetry import FileTelemetryStore
+
+    _login(client, adapters)
+    journal = tmp_path / "telemetry.pending.json"
+    journal.write_bytes(payload)
+    app.state.telemetry_service.store = FileTelemetryStore(tmp_path / "telemetry.json", tmp_path / "telemetry.lock")
+    response = client.put(URL, json=_settings(), headers=CSRF_HEADERS)
+    assert response.status_code == 200
+    assert (tmp_path / ".telemetry.pending.json.unreadable").read_bytes() == payload
+    assert not journal.exists()
+    assert "secret-value" not in caplog.text
+
+
+@pytest.mark.parametrize("failure", ["restart_timeout", "write_pending"])
+def test_recovery_failures_return_typed_errors(
+    client: TestClient, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from palmimo_portal.ports import TelemetryPending
+
+    _login(client, adapters)
+    adapters.telemetry_store.pending = TelemetryPending(None, None)
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise TimeoutError() if failure == "restart_timeout" else OSError("no space")
+
+    if failure == "restart_timeout":
+        monkeypatch.setattr(adapters.telemetry_unit, "request_restart", fail)
+    else:
+        monkeypatch.setattr(adapters.telemetry_store, "write_pending", fail)
+    response = client.put(URL, json=_settings(), headers=CSRF_HEADERS)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == (
+        "telemetry_apply_timeout" if failure == "restart_timeout" else "telemetry_storage_failed"
+    )
+    assert adapters.telemetry_store.pending is not None

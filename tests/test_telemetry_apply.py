@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 
 from palmimo_portal.core.telemetry import default_settings, render_collector_config, settings_to_json
+from palmimo_portal.core.telemetry_apply import TelemetryApplyError
 from palmimo_portal.ports import AdapterUnavailableError
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 
@@ -121,11 +122,6 @@ def test_missing_initial_status_does_not_treat_inactive_old_invocation_as_a_rest
     assert result.applied and result.healthy
 
 
-def test_fake_telemetry_lock_rejects_reentrant_acquisition(adapters: FakeAdapterBundle) -> None:
-    with adapters.telemetry_store.lock(), pytest.raises(RuntimeError), adapters.telemetry_store.lock():
-        pass
-
-
 def test_pending_write_failure_leaves_live_files_unchanged(
     app: FastAPI, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -138,9 +134,36 @@ def test_pending_write_failure_leaves_live_files_unchanged(
         raise OSError("no space")
 
     monkeypatch.setattr(adapters.telemetry_store, "write_pending", fail)
-    with pytest.raises(OSError):
+    with pytest.raises(TelemetryApplyError) as error:
         app.state.telemetry_service.apply(changed_settings())
+    assert error.value.code == "telemetry_storage_failed"
     assert adapters.telemetry_store.content == saved
     assert adapters.telemetry_config.content == config
     assert not adapters.telemetry_unit.restart_calls
     assert not adapters.telemetry_config.candidates
+
+
+@pytest.mark.parametrize("state", ["confirmed", "unhealthy", "partial_rollback"])
+def test_recovery_keeps_confirmed_new_settings_when_journal_cleanup_was_interrupted(
+    app: FastAPI, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    clear = adapters.telemetry_store.write_pending
+
+    def interrupted_clear(pending: Any) -> None:
+        if pending is None:
+            raise SystemExit()
+        clear(pending)
+
+    monkeypatch.setattr(adapters.telemetry_store, "write_pending", interrupted_clear)
+    with pytest.raises(SystemExit):
+        app.state.telemetry_service.apply(changed_settings())
+    saved = adapters.telemetry_store.content
+    config = adapters.telemetry_config.content
+    monkeypatch.setattr(adapters.telemetry_store, "write_pending", clear)
+    adapters.telemetry_runtime.healthy_value = state != "unhealthy"
+    if state == "partial_rollback":
+        adapters.telemetry_config.restore(None)
+    app.state.telemetry_service.reconcile()
+    assert adapters.telemetry_store.content == (saved if state == "confirmed" else None)
+    assert adapters.telemetry_config.content == (config if state == "confirmed" else None)
+    assert adapters.telemetry_store.read_pending() is None

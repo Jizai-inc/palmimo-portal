@@ -27,6 +27,8 @@ export function navLabel(t: TFunction, labelKey: NavItem["labelKey"]): string {
       return t("nav.softwareUpdate");
     case "nav.device":
       return t("nav.device");
+    case "nav.telemetry":
+      return t("nav.telemetry");
     case "nav.developer":
       return t("nav.developer");
     default:
@@ -46,6 +48,8 @@ export function navDescription(t: TFunction, descriptionKey: NavItem["descriptio
       return t("nav.softwareUpdateDescription");
     case "nav.deviceDescription":
       return t("nav.deviceDescription");
+    case "telemetry.description":
+      return t("telemetry.description");
     case "nav.developerDescription":
       return t("nav.developerDescription");
     default:

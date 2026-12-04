@@ -51,6 +51,9 @@ class SystemClockPort(ClockPort):
     def monotonic(self) -> float:
         return time.monotonic()
 
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
     async def _open_bus(self) -> tuple[MessageBus, ProxyInterface]:
         bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
         try:

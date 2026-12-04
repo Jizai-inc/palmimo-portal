@@ -15,7 +15,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, BinaryIO, Literal, Protocol
 
 
 class LocalAddressPort(Protocol):
@@ -241,6 +241,8 @@ class ClockPort(Protocol):
     against -- never wall-clock time, which a device without an RTC can
     jump years on first NTP sync (design doc 3.3).
     """
+
+    def sleep(self, seconds: float) -> None: ...
 
     def monotonic(self) -> float:
         """Return a monotonic clock reading, in seconds, comparable only to other readings from this port."""
@@ -1828,3 +1830,116 @@ class WifiQrClientPort(Protocol):
 
 
 WifiQrClientFactory = Callable[[Callable[[dict[str, Any]], None], Callable[[], None]], WifiQrClientPort]
+
+
+@dataclass(frozen=True)
+class TelemetryUnitStatus:
+    load_state: str = "not-found"
+    active_state: str = "inactive"
+    sub_state: str = "dead"
+    invocation_id: str = ""
+
+
+@dataclass(frozen=True)
+class TelemetryLauncherStatus:
+    source: Literal["portal", "default"]
+    reason: Literal["missing", "unreadable", "invalid", "validate_timeout", "unknown"] | None
+    sha256: str
+    invocation_id: str
+
+
+class TelemetryConfigRejectedError(Exception):
+    pass
+
+
+class TelemetryUnitPort(Protocol):
+    def restart(self, *, timeout_s: float = 45) -> Literal["done", "failed"]: ...
+
+    def request_restart(self, *, timeout_s: float = 5) -> None: ...
+
+    def status(self, *, timeout_s: float = 5) -> TelemetryUnitStatus: ...
+
+
+class TelemetryConfigPort(Protocol):
+    def stage(self, content: bytes) -> str:
+        """Validate a durable 0640 candidate; return its opaque token or raise TelemetryConfigRejectedError."""
+        ...
+
+    def commit(self, token: str) -> None: ...
+
+    def discard(self, token: str) -> None: ...
+
+    def read(self) -> bytes | None: ...
+
+    def restore(self, content: bytes | None) -> None: ...
+
+    def cleanup(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class TelemetryPending:
+    saved: bytes | None
+    config: bytes | None
+    saved_unreadable: bool = False
+    new_sha256: str | None = None
+
+
+class TelemetryStore(Protocol):
+    def read(self) -> bytes | None: ...
+
+    def write(self, content: bytes | None) -> None: ...
+
+    def lock(self) -> AbstractContextManager[None]: ...
+
+    def is_locked(self) -> bool: ...
+
+    def read_pending(self) -> TelemetryPending | None: ...
+
+    def write_pending(self, pending: TelemetryPending | None) -> None: ...
+
+    def preserve_unreadable(self) -> None: ...
+
+    def restore_unreadable(self) -> None: ...
+
+
+class TelemetryRuntimePort(Protocol):
+    def installed(self) -> bool: ...
+
+    def launcher_status(self) -> TelemetryLauncherStatus | None: ...
+
+    def healthy(self, *, timeout_s: float = 2) -> bool: ...
+
+
+@dataclass(frozen=True)
+class TelemetryFileInfo:
+    path: str
+    size: int
+    modified_at: float
+
+
+@dataclass(frozen=True)
+class TelemetryFileLine:
+    content: bytes
+    truncated: bool = False
+
+
+@dataclass(frozen=True)
+class TelemetryFileTail:
+    lines: tuple[TelemetryFileLine, ...]
+    limited: bool = False
+
+
+class TelemetryFileNotFoundError(Exception):
+    pass
+
+
+class TelemetryFilesPort(Protocol):
+    def list_files(self) -> list[TelemetryFileInfo] | None:
+        """Return None when the directory is unavailable; exclude symlinks."""
+        ...
+
+    def tail(self, path: str, lines: int) -> TelemetryFileTail: ...
+
+    def open(self, path: str) -> BinaryIO:
+        """Open a regular file without following symlinks; the caller owns the handle."""
+        ...

@@ -9,6 +9,8 @@ without touching real hardware or OS state.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import io
 import json
 import secrets
 import shutil
@@ -18,12 +20,20 @@ import uuid as uuid_module
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO, Literal
 
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
 from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
 from palmimo_portal.core.secrets import normalize_host_owner, validate_secret_name, validate_secret_value
 from palmimo_portal.core.sshkey import fingerprint_key, parse_authorized_key
+from palmimo_portal.core.telemetry import TelemetryValidationError
+from palmimo_portal.core.telemetry_files import (
+    MAX_LINE_BYTES,
+    MAX_RECORD_DEPTH,
+    MAX_RECORD_FILES,
+    MAX_TAIL_BYTES,
+    validate_record_path,
+)
 from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
@@ -92,6 +102,14 @@ from palmimo_portal.ports import (
     StateStore,
     SyncUnitPort,
     SystemPort,
+    TelemetryConfigRejectedError,
+    TelemetryFileInfo,
+    TelemetryFileLine,
+    TelemetryFileNotFoundError,
+    TelemetryFileTail,
+    TelemetryLauncherStatus,
+    TelemetryPending,
+    TelemetryUnitStatus,
     UnitStatus,
     UnknownSecretNameError,
     Updater,
@@ -996,6 +1014,9 @@ class FakeClockPort(ClockPort):
     def monotonic(self) -> float:
         return self.monotonic_value
 
+    def sleep(self, seconds: float) -> None:
+        self.monotonic_value += seconds
+
     def ntp_synchronized(self) -> bool:
         return self.synchronized
 
@@ -1197,6 +1218,11 @@ class FakeAdapterBundle:
     platform_releases: FakeReleaseSource
     clock: FakeClockPort
     public_catalog: FakePublicCatalogSource
+    telemetry_config: FakeTelemetryConfigPort
+    telemetry_store: FakeTelemetryStore
+    telemetry_unit: FakeTelemetryUnitPort
+    telemetry_runtime: FakeTelemetryRuntimePort
+    telemetry_files: FakeTelemetryFilesPort
 
 
 @dataclass
@@ -1375,3 +1401,188 @@ class FakeWifiQrClientFactory:
         client = FakeWifiQrClient(message, disconnected)
         self.clients.append(client)
         return client
+
+
+@dataclass
+class FakeTelemetryConfigPort:
+    content: bytes | None = None
+    reject: bool = False
+    candidates: dict[str, bytes] = field(default_factory=dict)
+
+    def stage(self, content: bytes) -> str:
+        if self.reject:
+            raise TelemetryConfigRejectedError()
+        token = secrets.token_hex(8)
+        self.candidates[token] = content
+        return token
+
+    def commit(self, token: str) -> None:
+        self.content = self.candidates.pop(token)
+
+    def discard(self, token: str) -> None:
+        self.candidates.pop(token, None)
+
+    def read(self) -> bytes | None:
+        return self.content
+
+    def restore(self, content: bytes | None) -> None:
+        self.content = content
+
+    def cleanup(self) -> None:
+        self.candidates.clear()
+
+
+@dataclass
+class FakeTelemetryStore:
+    content: bytes | None = None
+    pending: TelemetryPending | None = None
+    preserved: bytes | None = None
+    _has_preserved: bool = False
+    _lock: Any = field(default_factory=threading.Lock)
+    _owner: int | None = None
+
+    def read(self) -> bytes | None:
+        return self.content
+
+    def write(self, content: bytes | None) -> None:
+        self.content = content
+
+    def read_pending(self) -> TelemetryPending | None:
+        return self.pending
+
+    def write_pending(self, pending: TelemetryPending | None) -> None:
+        self.pending = pending
+        if pending is None:
+            self.preserved = None
+            self._has_preserved = False
+
+    def preserve_unreadable(self) -> None:
+        self.preserved, self.content = self.content, None
+        self._has_preserved = True
+
+    def restore_unreadable(self) -> None:
+        if self._has_preserved:
+            self.content = self.preserved
+            self._has_preserved = False
+
+    def is_locked(self) -> bool:
+        return self._lock.locked()
+
+    @contextlib.contextmanager
+    def lock(self) -> Iterator[None]:
+        if self._owner == threading.get_ident():
+            raise RuntimeError("Telemetry lock is not reentrant")
+        with self._lock:
+            self._owner = threading.get_ident()
+            try:
+                yield
+            finally:
+                self._owner = None
+
+
+@dataclass
+class FakeTelemetryUnitPort:
+    current: TelemetryUnitStatus = field(
+        default_factory=lambda: TelemetryUnitStatus("loaded", "active", "running", "0" * 32)
+    )
+    statuses: list[TelemetryUnitStatus] = field(default_factory=list)
+    restart_result: str = "done"
+    restart_error: Exception | None = None
+    restart_calls: list[bool] = field(default_factory=list)
+    on_restart: Callable[[], None] = lambda: None
+
+    def restart(self, *, timeout_s: float = 45) -> Literal["done", "failed"]:
+        self._restart(True)
+        return "done" if self.restart_result == "done" else "failed"
+
+    def request_restart(self, *, timeout_s: float = 5) -> None:
+        self._restart(False)
+
+    def _restart(self, wait: bool) -> None:
+        self.restart_calls.append(wait)
+        if self.restart_error is not None:
+            raise self.restart_error
+        self.current = replace(self.current, invocation_id=f"{len(self.restart_calls):032x}")
+        self.on_restart()
+
+    def status(self, *, timeout_s: float = 5) -> TelemetryUnitStatus:
+        if self.statuses:
+            self.current = self.statuses.pop(0)
+        return self.current
+
+
+@dataclass
+class FakeTelemetryRuntimePort:
+    config: FakeTelemetryConfigPort
+    unit: FakeTelemetryUnitPort
+    binary_present: bool = True
+    healthy_value: bool = True
+    source: str = "portal"
+    launcher: TelemetryLauncherStatus | None = field(
+        default_factory=lambda: TelemetryLauncherStatus("default", "missing", "0" * 64, "0" * 32)
+    )
+
+    def installed(self) -> bool:
+        return self.binary_present
+
+    def launcher_status(self) -> TelemetryLauncherStatus | None:
+        return self.launcher
+
+    def healthy(self, *, timeout_s: float = 2) -> bool:
+        return self.healthy_value
+
+    def restarted(self) -> None:
+        if self.source == "unknown":
+            self.launcher = None
+        else:
+            self.launcher = TelemetryLauncherStatus(
+                "default" if self.source == "default" else "portal",
+                "invalid" if self.source == "default" else None,
+                hashlib.sha256(self.config.content or b"").hexdigest(),
+                self.unit.current.invocation_id,
+            )
+
+
+@dataclass
+class FakeTelemetryFilesPort:
+    files: dict[str, bytes] = field(default_factory=dict)
+    modified_at: dict[str, float] = field(default_factory=dict)
+    available: bool = True
+
+    def list_files(self) -> list[TelemetryFileInfo] | None:
+        if not self.available:
+            return None
+        return sorted(
+            [
+                TelemetryFileInfo(path, len(content), self.modified_at.get(path, 0))
+                for path, content in self.files.items()
+                if len(path.split("/")) <= MAX_RECORD_DEPTH
+            ],
+            key=lambda info: (-info.modified_at, info.path),
+        )[:MAX_RECORD_FILES]
+
+    def open(self, path: str) -> BinaryIO:
+        validate_record_path(path)
+        if not self.available or path not in self.files:
+            raise TelemetryFileNotFoundError()
+        return io.BytesIO(self.files[path])
+
+    def tail(self, path: str, lines: int) -> TelemetryFileTail:
+        if not 1 <= lines <= 500:
+            raise TelemetryValidationError("lines", "integer_out_of_range")
+        with self.open(path) as handle:
+            content = handle.read()
+        records = content.split(b"\n")
+        if not records[-1]:
+            records.pop()
+        result = []
+        size = 0
+        limited = False
+        for record in reversed(records[-lines:]):
+            line = TelemetryFileLine(record[:MAX_LINE_BYTES], len(record) > MAX_LINE_BYTES)
+            if size + len(line.content) > MAX_TAIL_BYTES:
+                limited = True
+                break
+            result.append(line)
+            size += len(line.content)
+        return TelemetryFileTail(tuple(result[::-1]), limited)

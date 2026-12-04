@@ -681,7 +681,7 @@ it("connects an overlapping prefix error to its input", async () => {
           error: {
             code: "validation_error",
             params: {
-              location: "destinations[0].file.path_prefix",
+              location: "destinations.0.file.path_prefix",
               reason: "overlapping_path",
             },
           },

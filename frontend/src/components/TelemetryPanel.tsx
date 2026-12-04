@@ -554,7 +554,7 @@ function TelemetryEditor({
             ) : null}
             {draft.destinations.map((destination, index) => (
               <DestinationEditor
-                path={`destinations[${index}]`}
+                path={`destinations.${index}`}
                 key={destination.key}
                 destination={destination}
                 onChange={(next) => updateDestination(destination.key, next)}
@@ -919,14 +919,14 @@ function HttpEditor({
                 {t("telemetry.headerName")}
               </Label>
               <Input
-                {...invalid(`${path}.headers[${index}].name`)}
+                {...invalid(`${path}.headers.${index}.name`)}
                 id={`${id}-${header.key}-name`}
                 required
                 maxLength={64}
                 pattern="[A-Za-z0-9-]+"
                 value={header.name}
                 aria-describedby={
-                  invalid(`${path}.headers[${index}].name`)[
+                  invalid(`${path}.headers.${index}.name`)[
                     "aria-describedby"
                   ] ??
                   (headerKept(http, header) && !header.editing
@@ -984,7 +984,7 @@ function HttpEditor({
                     {t("telemetry.headerValue")}
                   </Label>
                   <Input
-                    {...invalid(`${path}.headers[${index}].value`)}
+                    {...invalid(`${path}.headers.${index}.value`)}
                     id={`${id}-${header.key}-value`}
                     type="password"
                     autoComplete="new-password"

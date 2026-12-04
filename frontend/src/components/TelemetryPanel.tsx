@@ -17,6 +17,7 @@ import type {
   TelemetryView,
 } from "@/api/generated/models";
 import {
+  getGetTelemetryApiV1TelemetryGetQueryKey,
   getGetTelemetryFilesApiV1TelemetryFilesGetQueryKey,
   useGetTelemetryApiV1TelemetryGet,
   usePutTelemetryApiV1TelemetryPut,
@@ -178,7 +179,15 @@ export function TelemetryPanel() {
   const save = async (draft: TelemetryDraft) => {
     setSaving(true);
     const succeeded = await put.mutateAsync({ data: formToInput(draft) }).then(
-      () => true,
+      (saved) => {
+        // The next edit is built from this cache, so it must hold the saved settings even if
+        // the refresh below fails.
+        queryClient.setQueryData(
+          getGetTelemetryApiV1TelemetryGetQueryKey(),
+          saved,
+        );
+        return true;
+      },
       () => false,
     );
     if (succeeded) {

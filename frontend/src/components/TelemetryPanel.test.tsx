@@ -904,3 +904,33 @@ it("updates the file summary when limits or selected signals change", async () =
   await user.click(within(dialog).getByLabelText("Traces"));
   expect(summary).toHaveTextContent(/\b512\b/);
 });
+
+it("keeps a successful save when the refresh after it fails", async () => {
+  const { requests } = stub();
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  await user.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+  let dialog = await screen.findByRole("alertdialog", {
+    name: "Device metrics",
+  });
+  await user.click(within(dialog).getByLabelText("Collect metrics"));
+  server.use(
+    http.get("*/api/v1/telemetry", () =>
+      HttpResponse.json(
+        { error: { code: "internal_error", params: {} } },
+        { status: 500 },
+      ),
+    ),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+  );
+  dialog = await editDestination(user);
+  const name = within(dialog).getByLabelText("Name");
+  await user.clear(name);
+  await user.type(name, "Recorder");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1].host_metrics.enabled).toBe(true);
+});

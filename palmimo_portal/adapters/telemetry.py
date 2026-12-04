@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import fcntl
 import json
 import logging
@@ -15,8 +16,8 @@ from typing import Any
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
-from palmimo_portal.adapters.atomic_write import atomic_write_text, ensure_private_dir, fsync_dir
-from palmimo_portal.ports import TelemetryConfigRejectedError, TelemetryLauncherStatus
+from palmimo_portal.adapters.atomic_write import atomic_write_bytes, ensure_private_dir, fsync_dir
+from palmimo_portal.ports import TelemetryConfigRejectedError, TelemetryLauncherStatus, TelemetryPending
 
 
 logger = logging.getLogger("palmimo_portal")
@@ -110,9 +111,11 @@ class FileTelemetryConfigPort:
 
 
 class FileTelemetryStore:
-    def __init__(self, path: Path, lock_path: Path) -> None:
+    def __init__(self, path: Path, lock_path: Path, pending_path: Path | None = None) -> None:
         self.path = path
         self._lock_path = lock_path
+        self._pending_path = pending_path or path.with_name("telemetry.pending.json")
+        self._unreadable_path = path.with_name(f".{path.name}.previous")
 
     def read(self) -> bytes | None:
         try:
@@ -125,7 +128,72 @@ class FileTelemetryStore:
             self.path.unlink(missing_ok=True)
             fsync_dir(self.path.parent)
         else:
-            atomic_write_text(self.path, content.decode("utf-8"))
+            atomic_write_bytes(self.path, content)
+
+    def read_pending(self) -> TelemetryPending | None:
+        try:
+            raw = json.loads(self._pending_path.read_bytes())
+        except FileNotFoundError:
+            self._unreadable_path.unlink(missing_ok=True)
+            return None
+        if (
+            not isinstance(raw, dict)
+            or set(raw) != {"schema", "saved", "config", "saved_unreadable"}
+            or type(raw["schema"]) is not int
+            or raw["schema"] != 1
+            or type(raw["saved_unreadable"]) is not bool
+        ):
+            raise ValueError("Invalid telemetry recovery record")
+        decoded: dict[str, bytes | None] = {}
+        for key in ("saved", "config"):
+            value = raw[key]
+            if value is not None and not isinstance(value, str):
+                raise ValueError("Invalid telemetry recovery bytes")
+            decoded[key] = base64.b64decode(value, validate=True) if value is not None else None
+        return TelemetryPending(decoded["saved"], decoded["config"], raw["saved_unreadable"])
+
+    def write_pending(self, pending: TelemetryPending | None) -> None:
+        if pending is None:
+            self._pending_path.unlink(missing_ok=True)
+            fsync_dir(self._pending_path.parent)
+            self._unreadable_path.unlink(missing_ok=True)
+            if self.path.parent != self._pending_path.parent:
+                fsync_dir(self.path.parent)
+        else:
+            raw = {
+                "schema": 1,
+                "saved_unreadable": pending.saved_unreadable,
+                "saved": base64.b64encode(pending.saved).decode("ascii") if pending.saved is not None else None,
+                "config": base64.b64encode(pending.config).decode("ascii") if pending.config is not None else None,
+            }
+            atomic_write_bytes(self._pending_path, json.dumps(raw, sort_keys=True).encode())
+
+    def preserve_unreadable(self) -> None:
+        try:
+            os.replace(self.path, self._unreadable_path)
+        except FileNotFoundError:
+            return
+        fsync_dir(self.path.parent)
+
+    def restore_unreadable(self) -> None:
+        try:
+            os.replace(self._unreadable_path, self.path)
+        except FileNotFoundError:
+            return
+        fsync_dir(self.path.parent)
+
+    def is_locked(self) -> bool:
+        ensure_private_dir(self._lock_path.parent)
+        fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        finally:
+            os.close(fd)
 
     @contextmanager
     def lock(self) -> Iterator[None]:
@@ -152,21 +220,24 @@ class LocalTelemetryRuntimePort:
     def launcher_status(self) -> TelemetryLauncherStatus | None:
         try:
             raw = json.loads(self._status_path.read_bytes())
-            if not isinstance(raw, dict) or set(raw) != {"source", "reason", "sha256", "invocation_id"}:
+            if not isinstance(raw, dict) or not {"source", "reason", "sha256", "invocation_id"} <= raw.keys():
                 return None
-            if raw["source"] not in ("portal", "default") or raw["reason"] not in (
+            if raw["source"] not in ("portal", "default"):
+                return None
+            if raw["reason"] not in (
                 None,
                 "missing",
                 "unreadable",
                 "invalid",
                 "validate_timeout",
+                "unknown",
             ):
-                return None
+                raw["reason"] = "unknown"
             if not isinstance(raw["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", raw["sha256"]):
                 return None
             if not isinstance(raw["invocation_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", raw["invocation_id"]):
                 return None
-            return TelemetryLauncherStatus(**raw)
+            return TelemetryLauncherStatus(**{key: raw[key] for key in ("source", "reason", "sha256", "invocation_id")})
         except (OSError, ValueError, UnicodeError, RecursionError):
             return None
 

@@ -13,4 +13,5 @@ export const TelemetryStatusViewReason = {
   unreadable: 'unreadable',
   invalid: 'invalid',
   validate_timeout: 'validate_timeout',
+  unknown: 'unknown',
 } as const;

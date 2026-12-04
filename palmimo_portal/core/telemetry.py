@@ -137,9 +137,9 @@ def _endpoint(raw: Any, location: str) -> str:
     loopback = host.lower().rstrip(".") == "localhost"
     try:
         address = ipaddress.ip_address(host.rstrip("."))
-        loopback |= address.is_loopback
+        loopback |= address.is_loopback or address.is_unspecified
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-            loopback |= address.ipv4_mapped.is_loopback
+            loopback |= address.ipv4_mapped.is_loopback or address.ipv4_mapped.is_unspecified
     except ValueError:
         pass
     if loopback and port == 4318:

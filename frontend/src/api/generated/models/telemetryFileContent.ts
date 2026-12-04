@@ -7,6 +7,7 @@
 import type { TelemetryRecordLine } from './telemetryRecordLine';
 
 export interface TelemetryFileContent {
+  limited: boolean;
   lines: TelemetryRecordLine[];
   path: string;
 }

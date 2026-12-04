@@ -144,6 +144,7 @@ class Settings:
     otelcol_health_url: str = DEFAULT_OTELCOL_HEALTH_URL
     telemetry_settings_path: Path | None = None
     telemetry_lock_path: Path | None = None
+    telemetry_pending_path: Path | None = None
     telemetry_log_dir: Path = DEFAULT_TELEMETRY_LOG_DIR
 
 
@@ -209,6 +210,9 @@ def get_settings() -> Settings:
             os.environ.get("PALMIMO_TELEMETRY_SETTINGS_PATH", str(state_dir / "telemetry.json"))
         ),
         telemetry_lock_path=Path(os.environ.get("PALMIMO_TELEMETRY_LOCK_PATH", str(state_dir / "telemetry.lock"))),
+        telemetry_pending_path=Path(
+            os.environ.get("PALMIMO_TELEMETRY_PENDING_PATH", str(state_dir / "telemetry.pending.json"))
+        ),
         telemetry_log_dir=Path(os.environ.get("PALMIMO_TELEMETRY_LOG_DIR", str(DEFAULT_TELEMETRY_LOG_DIR))),
         state_dir=state_dir,
         port=port,

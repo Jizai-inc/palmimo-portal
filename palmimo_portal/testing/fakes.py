@@ -27,7 +27,13 @@ from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
 from palmimo_portal.core.secrets import normalize_host_owner, validate_secret_name, validate_secret_value
 from palmimo_portal.core.sshkey import fingerprint_key, parse_authorized_key
 from palmimo_portal.core.telemetry import TelemetryValidationError
-from palmimo_portal.core.telemetry_files import MAX_LINE_BYTES, validate_record_path
+from palmimo_portal.core.telemetry_files import (
+    MAX_LINE_BYTES,
+    MAX_RECORD_DEPTH,
+    MAX_RECORD_FILES,
+    MAX_TAIL_BYTES,
+    validate_record_path,
+)
 from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
@@ -100,7 +106,9 @@ from palmimo_portal.ports import (
     TelemetryFileInfo,
     TelemetryFileLine,
     TelemetryFileNotFoundError,
+    TelemetryFileTail,
     TelemetryLauncherStatus,
+    TelemetryPending,
     TelemetryUnitStatus,
     UnitStatus,
     UnknownSecretNameError,
@@ -1427,7 +1435,11 @@ class FakeTelemetryConfigPort:
 @dataclass
 class FakeTelemetryStore:
     content: bytes | None = None
-    _lock: Any = field(default_factory=threading.RLock)
+    pending: TelemetryPending | None = None
+    preserved: bytes | None = None
+    _has_preserved: bool = False
+    _lock: Any = field(default_factory=threading.Lock)
+    _owner: int | None = None
 
     def read(self) -> bytes | None:
         return self.content
@@ -1435,10 +1447,37 @@ class FakeTelemetryStore:
     def write(self, content: bytes | None) -> None:
         self.content = content
 
+    def read_pending(self) -> TelemetryPending | None:
+        return self.pending
+
+    def write_pending(self, pending: TelemetryPending | None) -> None:
+        self.pending = pending
+        if pending is None:
+            self.preserved = None
+            self._has_preserved = False
+
+    def preserve_unreadable(self) -> None:
+        self.preserved, self.content = self.content, None
+        self._has_preserved = True
+
+    def restore_unreadable(self) -> None:
+        if self._has_preserved:
+            self.content = self.preserved
+            self._has_preserved = False
+
+    def is_locked(self) -> bool:
+        return self._lock.locked()
+
     @contextlib.contextmanager
     def lock(self) -> Iterator[None]:
+        if self._owner == threading.get_ident():
+            raise RuntimeError("Telemetry lock is not reentrant")
         with self._lock:
-            yield
+            self._owner = threading.get_ident()
+            try:
+                yield
+            finally:
+                self._owner = None
 
 
 @dataclass
@@ -1517,9 +1556,10 @@ class FakeTelemetryFilesPort:
             [
                 TelemetryFileInfo(path, len(content), self.modified_at.get(path, 0))
                 for path, content in self.files.items()
+                if len(path.split("/")) <= MAX_RECORD_DEPTH
             ],
             key=lambda info: (-info.modified_at, info.path),
-        )
+        )[:MAX_RECORD_FILES]
 
     def open(self, path: str) -> BinaryIO:
         validate_record_path(path)
@@ -1527,7 +1567,7 @@ class FakeTelemetryFilesPort:
             raise TelemetryFileNotFoundError()
         return io.BytesIO(self.files[path])
 
-    def tail(self, path: str, lines: int) -> list[TelemetryFileLine]:
+    def tail(self, path: str, lines: int) -> TelemetryFileTail:
         if not 1 <= lines <= 500:
             raise TelemetryValidationError("lines", "integer_out_of_range")
         with self.open(path) as handle:
@@ -1535,4 +1575,14 @@ class FakeTelemetryFilesPort:
         records = content.split(b"\n")
         if not records[-1]:
             records.pop()
-        return [TelemetryFileLine(record[:MAX_LINE_BYTES], len(record) > MAX_LINE_BYTES) for record in records[-lines:]]
+        result = []
+        size = 0
+        limited = False
+        for record in reversed(records[-lines:]):
+            line = TelemetryFileLine(record[:MAX_LINE_BYTES], len(record) > MAX_LINE_BYTES)
+            if size + len(line.content) > MAX_TAIL_BYTES:
+                limited = True
+                break
+            result.append(line)
+            size += len(line.content)
+        return TelemetryFileTail(tuple(result[::-1]), limited)

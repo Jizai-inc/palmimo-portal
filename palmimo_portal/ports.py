@@ -1843,7 +1843,7 @@ class TelemetryUnitStatus:
 @dataclass(frozen=True)
 class TelemetryLauncherStatus:
     source: Literal["portal", "default"]
-    reason: Literal["missing", "unreadable", "invalid", "validate_timeout"] | None
+    reason: Literal["missing", "unreadable", "invalid", "validate_timeout", "unknown"] | None
     sha256: str
     invocation_id: str
 
@@ -1876,12 +1876,29 @@ class TelemetryConfigPort(Protocol):
     def cleanup(self) -> None: ...
 
 
+@dataclass(frozen=True)
+class TelemetryPending:
+    saved: bytes | None
+    config: bytes | None
+    saved_unreadable: bool = False
+
+
 class TelemetryStore(Protocol):
     def read(self) -> bytes | None: ...
 
     def write(self, content: bytes | None) -> None: ...
 
     def lock(self) -> AbstractContextManager[None]: ...
+
+    def is_locked(self) -> bool: ...
+
+    def read_pending(self) -> TelemetryPending | None: ...
+
+    def write_pending(self, pending: TelemetryPending | None) -> None: ...
+
+    def preserve_unreadable(self) -> None: ...
+
+    def restore_unreadable(self) -> None: ...
 
 
 class TelemetryRuntimePort(Protocol):
@@ -1905,6 +1922,12 @@ class TelemetryFileLine:
     truncated: bool = False
 
 
+@dataclass(frozen=True)
+class TelemetryFileTail:
+    lines: tuple[TelemetryFileLine, ...]
+    limited: bool = False
+
+
 class TelemetryFileNotFoundError(Exception):
     pass
 
@@ -1914,7 +1937,7 @@ class TelemetryFilesPort(Protocol):
         """Return None when the directory is unavailable; exclude symlinks."""
         ...
 
-    def tail(self, path: str, lines: int) -> list[TelemetryFileLine]: ...
+    def tail(self, path: str, lines: int) -> TelemetryFileTail: ...
 
     def open(self, path: str) -> BinaryIO:
         """Open a regular file without following symlinks; the caller owns the handle."""

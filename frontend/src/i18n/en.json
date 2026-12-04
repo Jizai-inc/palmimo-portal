@@ -740,7 +740,8 @@
       "missing": "No saved Collector configuration was found.",
       "unreadable": "The saved Collector configuration could not be read.",
       "invalid": "The saved Collector configuration was rejected.",
-      "validate_timeout": "Validation of the saved Collector configuration timed out."
+      "validate_timeout": "Validation of the saved Collector configuration timed out.",
+      "unknown": "The Collector reported an unknown fallback reason."
     },
     "description": "Choose where telemetry goes and view recordings on this device.",
     "unavailable": "This device platform does not include the Collector. Update the platform to configure telemetry.",
@@ -809,6 +810,9 @@
     "preview": "Last 100 lines: {{path}}",
     "download": "Download",
     "recordEmpty": "This file is empty.",
-    "truncated": "Line truncated"
+    "truncated": "Line truncated",
+    "applying": "Applying telemetry settings…",
+    "savedUnreadable": "The saved settings could not be read. Defaults are shown; save to replace them.",
+    "recordsLimited": "Only part of this file is shown because the preview size limit was reached."
   }
 }

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from palmimo_portal.core.telemetry import (
+    StoredTelemetryError,
     TelemetrySettings,
     default_settings,
     render_collector_config,
@@ -19,6 +20,7 @@ from palmimo_portal.ports import (
     PolkitDeniedError,
     TelemetryConfigPort,
     TelemetryLauncherStatus,
+    TelemetryPending,
     TelemetryRuntimePort,
     TelemetryStore,
     TelemetryUnitPort,
@@ -30,8 +32,9 @@ logger = logging.getLogger("palmimo_portal")
 
 
 class TelemetryApplyError(Exception):
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, reason: str | None = None) -> None:
         self.code = code
+        self.params = {"reason": reason} if reason is not None else {}
         super().__init__(code)
 
 
@@ -43,6 +46,15 @@ class TelemetrySnapshot:
     launcher: TelemetryLauncherStatus | None
     applied: bool
     healthy: bool
+    applying: bool = False
+    saved_unreadable: bool = False
+
+
+def _saved_settings(saved: bytes | None, unreadable: bool) -> tuple[TelemetrySettings, bool]:
+    try:
+        return (settings_from_json(saved) if saved is not None else default_settings()), unreadable
+    except (StoredTelemetryError, RecursionError):
+        return default_settings(), True
 
 
 class TelemetryService:
@@ -78,29 +90,49 @@ class TelemetryService:
     def _available(self, unit: TelemetryUnitStatus) -> bool:
         return self.runtime.installed() and unit.load_state == "loaded"
 
-    def _snapshot(self, saved: bytes | None) -> TelemetrySnapshot:
-        settings = settings_from_json(saved) if saved is not None else default_settings()
+    def _read_saved(self) -> tuple[bytes | None, bool]:
+        try:
+            return self.store.read(), False
+        except OSError:
+            return None, True
+
+    def saved_settings(self) -> tuple[TelemetrySettings, bool]:
+        return _saved_settings(*self._read_saved())
+
+    def _snapshot(self, saved: bytes | None, unreadable: bool = False, *, applying: bool = False) -> TelemetrySnapshot:
+        settings, unreadable = _saved_settings(saved, unreadable)
         unit = self._unit_status()
         available = self._available(unit)
         launcher = self.runtime.launcher_status()
-        applied = launcher is not None and (
-            (saved is None and launcher.source == "default")
-            or (
-                saved is not None
-                and launcher.source == "portal"
-                and launcher.sha256 == hashlib.sha256(render_collector_config(settings)).hexdigest()
+        applied = (
+            not applying
+            and not unreadable
+            and launcher is not None
+            and (
+                (saved is None and launcher.source == "default")
+                or (
+                    saved is not None
+                    and launcher.source == "portal"
+                    and launcher.sha256 == hashlib.sha256(render_collector_config(settings)).hexdigest()
+                )
             )
         )
-        return TelemetrySnapshot(settings, available, unit, launcher, applied, available and self.runtime.healthy())
+        return TelemetrySnapshot(
+            settings, available, unit, launcher, applied, available and self.runtime.healthy(), applying, unreadable
+        )
 
     def view(self) -> TelemetrySnapshot:
-        with self.store.lock():
-            return self._snapshot(self.store.read())
+        try:
+            applying = self.store.is_locked()
+        except OSError:
+            applying = False
+        return self._snapshot(*self._read_saved(), applying=applying)
 
     def apply(self, raw: object) -> TelemetrySnapshot:
         with self.store.lock():
-            previous = self.store.read()
-            snapshot = self._snapshot(previous)
+            self._recover()
+            previous, unreadable = self._read_saved()
+            snapshot = self._snapshot(previous, unreadable)
             if not snapshot.available:
                 raise TelemetryApplyError("telemetry_unavailable")
             settings = resolve_settings(raw, snapshot.settings)
@@ -109,37 +141,64 @@ class TelemetryService:
             old_config = self.config.read()
             if previous == saved and old_config == generated and snapshot.applied:
                 return snapshot
-            self._install(saved, generated, previous, old_config, rollback=True)
+            self._install(saved, generated, TelemetryPending(previous, old_config, unreadable), write_saved=True)
             return self._snapshot(saved)
 
-    def _install(
-        self, saved: bytes, generated: bytes, old_saved: bytes | None, old_config: bytes | None, *, rollback: bool
-    ) -> None:
+    def _restore(self, pending: TelemetryPending, *, restart: bool) -> None:
+        """Restore Collector bytes first; retain the journal until both files and restart are restored."""
+        self.config.restore(pending.config)
+        if pending.saved_unreadable:
+            self.store.restore_unreadable()
+        else:
+            self.store.write(pending.saved)
+        if restart:
+            self.unit.request_restart(timeout_s=5)
+        self.store.write_pending(None)
+
+    def _recover(self) -> None:
+        pending = self.store.read_pending()
+        if pending is not None:
+            self._restore(pending, restart=True)
+
+    def _install(self, saved: bytes, generated: bytes, pending: TelemetryPending, *, write_saved: bool) -> None:
         token = self.config.stage(generated)
         try:
-            self.store.write(saved)
-            self.config.commit(token)
-        except BaseException:
-            self.store.write(old_saved)
-            self.config.restore(old_config)
-            raise
-        finally:
-            self.config.discard(token)
-        try:
-            self._restart_and_confirm(generated)
-        except PolkitDeniedError:
-            raise
-        except (TelemetryApplyError, AdapterUnavailableError, TimeoutError) as error:
-            if rollback:
-                self.store.write(old_saved)
-                self.config.restore(old_config)
+            self.store.write_pending(pending)
+            try:
+                if pending.saved_unreadable:
+                    self.store.preserve_unreadable()
+                if write_saved:
+                    self.store.write(saved)
+                self.config.commit(token)
+                self._restart_and_confirm(generated)
+            except PolkitDeniedError:
+                self._restore(pending, restart=False)
+                raise
+            except (TelemetryApplyError, AdapterUnavailableError, TimeoutError) as error:
                 try:
-                    self.unit.request_restart(timeout_s=5)
+                    self._restore(pending, restart=True)
                 except (PolkitDeniedError, AdapterUnavailableError, TimeoutError):
                     logger.warning("Collector rollback restart could not be queued")
-            if isinstance(error, TelemetryApplyError):
+                if isinstance(error, TelemetryApplyError):
+                    raise
+                raise TelemetryApplyError("telemetry_config_failed_to_start") from None
+            except Exception:
+                self._restore(pending, restart=True)
                 raise
-            raise TelemetryApplyError("telemetry_config_failed_to_start") from None
+            else:
+                self.store.write_pending(None)
+        finally:
+            self.config.discard(token)
+
+    def _failed_start(self, before: str) -> TelemetryApplyError:
+        launcher = self.runtime.launcher_status()
+        unit = self._unit_status()
+        reason = (
+            launcher.reason
+            if launcher is not None and launcher.invocation_id == unit.invocation_id and unit.invocation_id != before
+            else None
+        )
+        return TelemetryApplyError("telemetry_config_failed_to_start", reason)
 
     def _restart_and_confirm(self, generated: bytes) -> None:
         deadline = self.clock.monotonic() + self.timeout_s
@@ -152,19 +211,26 @@ class TelemetryService:
         except TimeoutError:
             result = None
         if result is not None and result != "done":
-            raise TelemetryApplyError("telemetry_config_failed_to_start")
+            raise self._failed_start(before)
         invocation = ""
         expected = hashlib.sha256(generated).hexdigest()
         while (remaining := deadline - self.clock.monotonic()) > 0:
             unit = self._unit_status(timeout_s=min(5, remaining))
-            if unit.invocation_id and unit.invocation_id != before:
-                if invocation and invocation != unit.invocation_id:
-                    raise TelemetryApplyError("telemetry_config_failed_to_start")
-                invocation = unit.invocation_id
             launcher = self.runtime.launcher_status()
+            correlated = launcher is not None and launcher.invocation_id == unit.invocation_id
+            new_invocation = bool(unit.invocation_id) and (
+                (bool(before) and unit.invocation_id != before)
+                or (not before and unit.active_state in {"active", "activating"} and (result == "done" or correlated))
+            )
+            if new_invocation:
+                if invocation and invocation != unit.invocation_id:
+                    raise TelemetryApplyError(
+                        "telemetry_config_failed_to_start", launcher.reason if correlated and launcher else None
+                    )
+                invocation = unit.invocation_id
             if invocation and launcher is not None and launcher.invocation_id == invocation:
                 if launcher.source == "default":
-                    raise TelemetryApplyError("telemetry_config_failed_to_start")
+                    raise TelemetryApplyError("telemetry_config_failed_to_start", launcher.reason)
                 remaining = deadline - self.clock.monotonic()
                 if (
                     unit.active_state == "active"
@@ -182,13 +248,15 @@ class TelemetryService:
     def reconcile(self) -> None:
         try:
             with self.store.lock():
+                self._recover()
                 self.config.cleanup()
-                saved = self.store.read()
-                if saved is None or not self._available(self._unit_status()):
+                saved, unreadable = self._read_saved()
+                settings, unreadable = _saved_settings(saved, unreadable)
+                if saved is None or unreadable or not self._available(self._unit_status()):
                     return
-                generated = render_collector_config(settings_from_json(saved))
+                generated = render_collector_config(settings)
                 old_config = self.config.read()
                 if old_config != generated:
-                    self._install(saved, generated, saved, old_config, rollback=False)
+                    self._install(saved, generated, TelemetryPending(saved, old_config), write_saved=False)
         except Exception:
             logger.warning("Collector startup reconciliation could not finish")

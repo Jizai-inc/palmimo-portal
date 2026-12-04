@@ -10,8 +10,10 @@ import type { TelemetryUnitView } from './telemetryUnitView';
 
 export interface TelemetryStatusView {
   applied: boolean;
+  applying: boolean;
   healthy: boolean;
   reason: TelemetryStatusViewReason;
+  saved_unreadable: boolean;
   source: TelemetryStatusViewSource;
   unit: TelemetryUnitView;
 }

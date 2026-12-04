@@ -246,6 +246,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
         telemetry_store=FileTelemetryStore(
             settings.telemetry_settings_path or settings.state_dir / "telemetry.json",
             settings.telemetry_lock_path or settings.state_dir / "telemetry.lock",
+            settings.telemetry_pending_path or settings.state_dir / "telemetry.pending.json",
         ),
         telemetry_unit=SystemdTelemetryUnitPort(unit=settings.otelcol_unit),
         telemetry_runtime=LocalTelemetryRuntimePort(

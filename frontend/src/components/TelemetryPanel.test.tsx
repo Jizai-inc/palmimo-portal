@@ -65,6 +65,8 @@ function fixture(): TelemetryView {
     },
     status: {
       applied: true,
+      applying: false,
+      saved_unreadable: false,
       healthy: true,
       source: "portal",
       reason: null,
@@ -240,6 +242,7 @@ describe("TelemetryPanel", () => {
         expect(url.searchParams.get("lines")).toBe("100");
         return HttpResponse.json({
           path,
+          limited: true,
           lines: [
             {
               json: { nested: { hello: "world" } },
@@ -258,6 +261,7 @@ describe("TelemetryPanel", () => {
     );
     expect(await screen.findByText(/"hello": "world"/)).toBeVisible();
     expect(screen.getByText("partial-record")).toBeVisible();
+    expect(screen.getByText(i18n.t("telemetry.recordsLimited"))).toBeVisible();
     expect(screen.getByText(i18n.t("telemetry.truncated"))).toBeVisible();
     const link = screen.getByRole("link", { name: "Download" });
     const url = new URL(link.getAttribute("href")!, "http://localhost");
@@ -448,14 +452,10 @@ it("hides old recording rows when refreshing the file list fails", async () => {
   ).not.toBeInTheDocument();
 });
 
-it("rebases the form on persisted settings after a refused restart", async () => {
-  const { view } = stub();
+it("retains edits when a refused restart restores the previous settings", async () => {
+  stub();
   server.use(
     http.put("*/api/v1/telemetry", () => {
-      view.settings.destinations[1].id = "backend2";
-      view.settings.destinations[1].otlp_http!.endpoint =
-        "https://other.example.com";
-      view.status.applied = false;
       return HttpResponse.json(
         { error: { code: "polkit_denied", params: {} } },
         { status: 503 },
@@ -471,10 +471,10 @@ it("rebases the form on persisted settings after a refused restart", async () =>
   await user.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText(i18n.t("errors.polkit_denied"));
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled(),
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
   );
-  expect(screen.getByText(i18n.t("telemetry.notApplied"))).toBeVisible();
-  expect(screen.queryByLabelText("Header value")).not.toBeInTheDocument();
+  expect(screen.getByText(i18n.t("telemetry.applied"))).toBeVisible();
+  expect(screen.getByLabelText("Header value")).toHaveValue("new-secret");
 });
 
 it.each(["signal", "scraper"])(
@@ -510,4 +510,69 @@ it("keeps saving disabled when restoring identical defaults with a different fil
   );
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   expect(requests).toHaveLength(0);
+});
+
+it("disables editing during application and polls until it finishes", async () => {
+  const view = fixture();
+  view.status.applying = true;
+  view.status.applied = false;
+  stub(view);
+  renderWithRouter(<TelemetryPanel />);
+  expect(await screen.findByText(i18n.t("telemetry.applying"))).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(screen.getByLabelText("Collection interval (seconds)")).toBeDisabled();
+  view.status.applying = false;
+  await waitFor(
+    () =>
+      expect(
+        screen.getByLabelText("Collection interval (seconds)"),
+      ).toBeEnabled(),
+    { timeout: 2500 },
+  );
+  expect(
+    screen.queryByText(i18n.t("telemetry.applying")),
+  ).not.toBeInTheDocument();
+});
+
+it("allows unreadable settings to be repaired by saving defaults without edits", async () => {
+  const view = fixture();
+  view.status.saved_unreadable = true;
+  view.settings = structuredClone(view.defaults);
+  const { requests } = stub(view);
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  expect(
+    await screen.findByText(i18n.t("telemetry.savedUnreadable")),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].destinations[0].kind).toBe("file");
+});
+
+it("explains the launcher reason after a failed application is rolled back", async () => {
+  stub();
+  server.use(
+    http.put("*/api/v1/telemetry", () =>
+      HttpResponse.json(
+        {
+          error: {
+            code: "telemetry_config_failed_to_start",
+            params: { reason: "validate_timeout" },
+          },
+        },
+        { status: 422 },
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const interval = await screen.findByLabelText(
+    "Collection interval (seconds)",
+  );
+  await user.clear(interval);
+  await user.type(interval, "20");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(
+    await screen.findByText(i18n.t("telemetry.reasons.validate_timeout")),
+  ).toBeVisible();
 });

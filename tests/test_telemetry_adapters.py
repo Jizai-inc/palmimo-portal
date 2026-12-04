@@ -168,6 +168,7 @@ def test_telemetry_store_lock_serializes_independent_store_instances(tmp_path: P
         ("OTELCOL_HEALTH_URL", "http://localhost:1234", "otelcol_health_url"),
         ("TELEMETRY_SETTINGS_PATH", "/test/settings", "telemetry_settings_path"),
         ("TELEMETRY_LOCK_PATH", "/test/lock", "telemetry_lock_path"),
+        ("TELEMETRY_PENDING_PATH", "/test/pending", "telemetry_pending_path"),
         ("TELEMETRY_LOG_DIR", "/test/logs", "telemetry_log_dir"),
     ],
 )
@@ -206,3 +207,82 @@ def test_collector_health_reports_only_successful_local_responses(
 
     monkeypatch.setattr(runtime, "_http", SimpleNamespace(open=open_url))
     assert runtime.healthy(timeout_s=0.25) is (outcome == 200)
+
+
+@pytest.mark.parametrize("extra", [False, True])
+@pytest.mark.parametrize("reason", ["invalid", "future_reason"])
+def test_launcher_status_preserves_source_and_hash_with_future_fields(tmp_path: Path, extra: bool, reason: str) -> None:
+    path = tmp_path / "status.json"
+    raw: dict[str, Any] = {"source": "default", "reason": reason, "sha256": "a" * 64, "invocation_id": "b" * 32}
+    if extra:
+        raw["future_field"] = {"ignored": True}
+    path.write_text(json.dumps(raw))
+    status = LocalTelemetryRuntimePort(
+        otelcol_bin="unused", status_path=path, health_url="http://127.0.0.1:13133"
+    ).launcher_status()
+    assert status is not None
+    assert status.source == "default"
+    assert status.sha256 == "a" * 64
+    assert status.reason == ("invalid" if reason == "invalid" else "unknown")
+
+
+@pytest.mark.parametrize("saved", [None, b"\xfforiginal"])
+def test_pending_journal_preserves_previous_bytes_and_absence_privately(tmp_path: Path, saved: bytes | None) -> None:
+    from palmimo_portal.ports import TelemetryPending
+
+    path = tmp_path / "telemetry.json"
+    journal = tmp_path / "telemetry.pending.json"
+    store = FileTelemetryStore(path, tmp_path / "telemetry.lock")
+    pending = TelemetryPending(saved, b"old config")
+    with store.lock():
+        assert store.is_locked()
+        store.write_pending(pending)
+        assert stat.S_IMODE(journal.stat().st_mode) == 0o600
+        assert FileTelemetryStore(path, tmp_path / "telemetry.lock").read_pending() == pending
+        store.write(saved)
+        assert store.read() == saved
+        store.write_pending(None)
+        assert not journal.exists()
+    assert not store.is_locked()
+
+
+@pytest.mark.parametrize("outcome", ["success", "failed", "interrupted"])
+def test_unreadable_saved_file_can_be_replaced_without_losing_rollback_bytes(
+    app: Any, adapters: Any, tmp_path: Path, outcome: str
+) -> None:
+    from palmimo_portal.core.telemetry import default_settings, settings_to_json
+
+    original = b"unreadable original"
+    path = tmp_path / "telemetry.json"
+    path.write_bytes(original)
+    path.chmod(0)
+    store = FileTelemetryStore(path, tmp_path / "telemetry.lock")
+    app.state.telemetry_service.store = store
+    adapters.telemetry_unit.restart_result = "failed" if outcome == "failed" else "done"
+    try:
+        assert app.state.telemetry_service.view().saved_unreadable
+        raw = json.loads(settings_to_json(default_settings()))
+        raw.pop("schema")
+        if outcome == "success":
+            result = app.state.telemetry_service.apply(raw)
+            assert not result.saved_unreadable
+            assert store.read() == settings_to_json(default_settings())
+        else:
+            from palmimo_portal.core.telemetry_apply import TelemetryApplyError
+
+            def crash() -> None:
+                raise SystemExit()
+
+            if outcome == "interrupted":
+                adapters.telemetry_unit.on_restart = crash
+            with pytest.raises(SystemExit if outcome == "interrupted" else TelemetryApplyError):
+                app.state.telemetry_service.apply(raw)
+            if outcome == "interrupted":
+                adapters.telemetry_unit.on_restart = adapters.telemetry_runtime.restarted
+                app.state.telemetry_service.reconcile()
+                assert stat.S_IMODE(path.stat().st_mode) == 0
+            path.chmod(0o600)
+            assert store.read() == original
+        assert store.read_pending() is None
+    finally:
+        path.chmod(0o600)

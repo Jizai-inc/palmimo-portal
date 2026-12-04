@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Literal
 
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from palmimo_portal.adapters.telemetry_files import DirectoryTelemetryFilesPort
 from palmimo_portal.core.telemetry import (
     default_settings,
     render_collector_config,
@@ -69,6 +71,8 @@ def test_telemetry_get_returns_defaults_and_availability(
         "reason": reason,
         "applied": True,
         "healthy": available,
+        "applying": False,
+        "saved_unreadable": False,
     }
 
 
@@ -183,15 +187,15 @@ def test_telemetry_same_applied_content_does_not_restart(client: TestClient, ada
     assert adapters.telemetry_unit.restart_calls == [True, True]
 
 
-def test_telemetry_polkit_refusal_keeps_new_settings_unapplied(client: TestClient, adapters: FakeAdapterBundle) -> None:
+def test_telemetry_polkit_refusal_restores_previous_files(client: TestClient, adapters: FakeAdapterBundle) -> None:
     _login(client, adapters)
     adapters.telemetry_unit.restart_error = PolkitDeniedError("palmimo-otelcol.service", "restart")
     response = client.put(URL, json=_settings(), headers=CSRF_HEADERS)
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "polkit_denied"
-    assert adapters.telemetry_store.content is not None
-    assert adapters.telemetry_config.content is not None
-    assert client.get(URL).json()["status"]["applied"] is False
+    assert adapters.telemetry_store.content is None
+    assert adapters.telemetry_config.content is None
+    assert adapters.telemetry_store.read_pending() is None
     assert adapters.telemetry_unit.restart_calls == [True]
 
 
@@ -278,7 +282,7 @@ def test_telemetry_routes_enforce_provisioning_authentication_full_session_and_c
 
 
 @pytest.mark.parametrize("state", ["different", "same", "missing", "invalid", "failed", "unavailable"])
-def test_startup_reconciliation_repairs_only_different_saved_config_and_never_rolls_back(
+def test_startup_reconciliation_restores_previous_config_when_confirmation_fails(
     app: FastAPI, adapters: FakeAdapterBundle, state: str
 ) -> None:
     service = app.state.telemetry_service
@@ -290,9 +294,12 @@ def test_startup_reconciliation_repairs_only_different_saved_config_and_never_ro
     adapters.telemetry_unit.restart_result = "failed" if state == "failed" else "done"
     adapters.telemetry_runtime.binary_present = state != "unavailable"
     service.reconcile()
-    if state in {"different", "failed"}:
+    if state == "different":
         assert adapters.telemetry_config.content == generated
         assert adapters.telemetry_unit.restart_calls == [True]
+    elif state == "failed":
+        assert adapters.telemetry_config.content == b"old config"
+        assert adapters.telemetry_unit.restart_calls == [True, False]
     else:
         assert adapters.telemetry_config.content == (generated if state == "same" else b"old config")
         assert adapters.telemetry_unit.restart_calls == []
@@ -478,21 +485,28 @@ def test_record_listing_is_unavailable_when_log_directory_is_missing(
     ids=["json_values", "text", "invalid_utf8", "non_finite", "surrogate", "oversized"],
 )
 def test_record_content_returns_json_or_text_and_truncation_marks(
-    client: TestClient, adapters: FakeAdapterBundle, content: bytes, expected: list[dict[str, Any]]
+    app: FastAPI,
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    tmp_path: Path,
+    content: bytes,
+    expected: list[dict[str, Any]],
 ) -> None:
     _login(client, adapters)
-    adapters.telemetry_files.files["metrics.jsonl"] = content
+    (tmp_path / "metrics.jsonl").write_bytes(content)
+    app.state.adapters = replace(app.state.adapters, telemetry_files=DirectoryTelemetryFilesPort(tmp_path))
     response = client.get(f"{URL}/files/content", params={"path": "metrics.jsonl"})
     assert response.status_code == 200
-    assert response.json() == {"path": "metrics.jsonl", "lines": expected}
+    assert response.json() == {"path": "metrics.jsonl", "lines": expected, "limited": False}
 
 
 @pytest.mark.parametrize("count", [None, 0, 1, 500, 501])
 def test_record_content_limits_line_count_and_defaults_to_one_hundred(
-    client: TestClient, adapters: FakeAdapterBundle, count: int | None
+    app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, tmp_path: Path, count: int | None
 ) -> None:
     _login(client, adapters)
-    adapters.telemetry_files.files["logs.jsonl"] = b"".join(f"{i}\n".encode() for i in range(501))
+    (tmp_path / "logs.jsonl").write_bytes(b"".join(f"{i}\n".encode() for i in range(501)))
+    app.state.adapters = replace(app.state.adapters, telemetry_files=DirectoryTelemetryFilesPort(tmp_path))
     params: dict[str, str | int] = {"path": "logs.jsonl"}
     if count is not None:
         params["lines"] = count
@@ -577,3 +591,82 @@ def test_record_routes_require_authenticated_session(
     response = client.get(f"{URL}/files{endpoint}")
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "not_authenticated"
+
+
+@pytest.mark.parametrize("reason", ["invalid", "validate_timeout", "unknown"])
+def test_failed_apply_reports_the_correlated_launcher_reason(
+    client: TestClient, adapters: FakeAdapterBundle, reason: Literal["invalid", "validate_timeout", "unknown"]
+) -> None:
+    _login(client, adapters)
+
+    def restarted() -> None:
+        adapters.telemetry_runtime.source = "default"
+        adapters.telemetry_runtime.restarted()
+        launcher = adapters.telemetry_runtime.launcher
+        assert launcher is not None
+        adapters.telemetry_runtime.launcher = replace(launcher, reason=reason)
+
+    adapters.telemetry_unit.on_restart = restarted
+    response = client.put(URL, json=_settings(), headers=CSRF_HEADERS)
+    assert response.status_code == 422
+    assert response.json()["error"]["params"]["reason"] == reason
+
+
+@pytest.mark.parametrize("payload", [b"broken", b"\xff", b'{"schema":5}'])
+def test_corrupt_saved_settings_fall_back_to_defaults_and_can_be_replaced(
+    client: TestClient, adapters: FakeAdapterBundle, payload: bytes
+) -> None:
+    _login(client, adapters)
+    adapters.telemetry_store.content = payload
+    response = client.get(URL)
+    assert response.status_code == 200
+    assert response.json()["settings"] == response.json()["defaults"]
+    assert response.json()["status"]["saved_unreadable"] is True
+    assert client.get(f"{URL}/files").status_code == 200
+    response = client.put(URL, json=_settings(), headers=CSRF_HEADERS)
+    assert response.status_code == 200
+    assert response.json()["status"]["saved_unreadable"] is False
+    assert adapters.telemetry_store.content == settings_to_json(default_settings())
+
+
+def test_reads_finish_without_waiting_for_an_apply_lock(client: TestClient, adapters: FakeAdapterBundle) -> None:
+    _login(client, adapters)
+    adapters.telemetry_files.files["logs.jsonl"] = b"{}\n"
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=4) as executor, adapters.telemetry_store.lock():
+        futures = [
+            executor.submit(client.get, path, params={"path": "logs.jsonl"})
+            for path in (URL, f"{URL}/files", f"{URL}/files/content", f"{URL}/files/download")
+        ]
+        responses = [future.result(timeout=2) for future in futures]
+        assert all(response.status_code == 200 for response in responses)
+        assert responses[0].json()["status"]["applying"] is True
+        assert responses[3].content == b"{}\n"
+    assert client.get(URL).json()["status"]["applying"] is False
+
+
+@pytest.mark.parametrize("count", [1, 500])
+@pytest.mark.parametrize("encoding", ["ascii", "invalid_utf8"])
+def test_record_content_caps_total_bytes_and_keeps_newest_lines(
+    app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, tmp_path: Path, count: int, encoding: str
+) -> None:
+    _login(client, adapters)
+    from palmimo_portal.core.telemetry_files import MAX_TAIL_BYTES
+
+    line = (b"x" if encoding == "ascii" else b"\xff") * 700_000 + b"\n"
+    path = tmp_path / "large.jsonl"
+    with path.open("wb") as handle:
+        for index in range(12):
+            handle.write(f"{index}:".encode() + line)
+        handle.write(b'{"newest":true}\n')
+    app.state.adapters = replace(app.state.adapters, telemetry_files=DirectoryTelemetryFilesPort(tmp_path))
+    response = client.get(f"{URL}/files/content", params={"path": path.name, "lines": count})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["limited"] is (count == 500)
+    assert body["lines"][-1]["json"] == {"newest": True}
+    assert len(response.content) <= MAX_TAIL_BYTES
+    if count == 500:
+        assert body["lines"][0]["text"].startswith("7:" if encoding == "ascii" else "11:")
+    assert sum(len(line["text"].encode()) for line in body["lines"] if line["text"] is not None) <= MAX_TAIL_BYTES

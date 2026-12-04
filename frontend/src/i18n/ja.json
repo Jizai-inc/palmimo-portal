@@ -740,7 +740,8 @@
       "missing": "保存された Collector の設定が見つかりませんでした。",
       "unreadable": "保存された Collector の設定を読み込めませんでした。",
       "invalid": "保存された Collector の設定が受け付けられませんでした。",
-      "validate_timeout": "保存された Collector の設定の検証が時間切れになりました。"
+      "validate_timeout": "保存された Collector の設定の検証が時間切れになりました。",
+      "unknown": "Collector が報告した切り替えの理由は不明です。"
     },
     "description": "テレメトリの送り先を設定し、実機に残った記録を確認します。",
     "unavailable": "この実機の基盤には Collector がありません。基盤を更新してください。",
@@ -809,6 +810,9 @@
     "preview": "末尾 100 行: {{path}}",
     "download": "ダウンロード",
     "recordEmpty": "このファイルは空です。",
-    "truncated": "長い行を省略しています"
+    "truncated": "長い行を省略しています",
+    "applying": "テレメトリの設定を反映中です…",
+    "savedUnreadable": "保存した設定が読めません。既定の設定を表示しています。保存すると置き換えられます。",
+    "recordsLimited": "表示量の上限に達したため、一部だけ表示しています。"
   }
 }

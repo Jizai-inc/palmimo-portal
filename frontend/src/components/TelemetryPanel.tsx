@@ -40,7 +40,12 @@ import {
 export function TelemetryPanel() {
   const { t } = useTranslation();
   const query = useGetTelemetryApiV1TelemetryGet({
-    query: { refetchOnWindowFocus: false, refetchOnReconnect: false },
+    query: {
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      refetchInterval: (query) =>
+        query.state.data?.status.applying ? 1000 : false,
+    },
   });
   const reload = async () => {
     const result = await query.refetch({ throwOnError: true });
@@ -77,12 +82,36 @@ export function TelemetryPanel() {
       ) : (
         <>
           <TelemetryStatus view={query.data} />
-          <TelemetryEditor view={query.data} onRefresh={reload} />
+          <TelemetryEditor
+            key={query.data.status.applying ? "applying" : "ready"}
+            view={query.data}
+            onRefresh={reload}
+          />
           <TelemetryRecords />
         </>
       )}
     </div>
   );
+}
+
+function launcherReason(
+  t: ReturnType<typeof useTranslation>["t"],
+  reason: unknown,
+) {
+  switch (reason) {
+    case "missing":
+      return t("telemetry.reasons.missing");
+    case "unreadable":
+      return t("telemetry.reasons.unreadable");
+    case "invalid":
+      return t("telemetry.reasons.invalid");
+    case "validate_timeout":
+      return t("telemetry.reasons.validate_timeout");
+    case "unknown":
+      return t("telemetry.reasons.unknown");
+    default:
+      return null;
+  }
 }
 
 function TelemetryStatus({ view }: { view: TelemetryView }) {
@@ -94,19 +123,20 @@ function TelemetryStatus({ view }: { view: TelemetryView }) {
       : status.source === "default"
         ? t("telemetry.sourceDefault")
         : t("telemetry.sourceUnknown");
-  const reason =
-    status.reason === "missing"
-      ? t("telemetry.reasons.missing")
-      : status.reason === "unreadable"
-        ? t("telemetry.reasons.unreadable")
-        : status.reason === "invalid"
-          ? t("telemetry.reasons.invalid")
-          : status.reason === "validate_timeout"
-            ? t("telemetry.reasons.validate_timeout")
-            : null;
+  const reason = launcherReason(t, status.reason);
   return (
     <section className="flex flex-col gap-3.5">
       <SectionHeader title={t("telemetry.status")} />
+      {status.applying ? (
+        <Alert>
+          <AlertDescription>{t("telemetry.applying")}</AlertDescription>
+        </Alert>
+      ) : null}
+      {status.saved_unreadable ? (
+        <Alert variant="destructive">
+          <AlertDescription>{t("telemetry.savedUnreadable")}</AlertDescription>
+        </Alert>
+      ) : null}
       <Alert variant={status.applied ? "default" : "destructive"}>
         <AlertDescription>
           {source}
@@ -151,7 +181,8 @@ function TelemetryEditor({
       destination.http.headers.some((header) => !header.keep && !header.value),
   );
   const canSave =
-    dirty &&
+    (dirty || view.status.saved_unreadable) &&
+    !view.status.applying &&
     !saving &&
     !missingHeaders &&
     budget <= 2048 &&
@@ -228,6 +259,11 @@ function TelemetryEditor({
       queryKey: getGetTelemetryFilesApiV1TelemetryFilesGetQueryKey(),
     });
   };
+  const failureReason =
+    put.error instanceof PortalApiError &&
+    put.error.code === "telemetry_config_failed_to_start"
+      ? launcherReason(t, put.error.params.reason)
+      : null;
   const location =
     put.error instanceof PortalApiError &&
     put.error.code === "validation_error" &&
@@ -242,7 +278,10 @@ function TelemetryEditor({
         if (canSave) void save();
       }}
     >
-      <fieldset disabled={saving} className="flex min-w-0 flex-col gap-8">
+      <fieldset
+        disabled={saving || view.status.applying}
+        className="flex min-w-0 flex-col gap-8"
+      >
         <section className="flex flex-col gap-3.5">
           <SectionHeader title={t("telemetry.hostMetrics")} />
           <label className="flex items-center gap-2 text-sm">
@@ -380,6 +419,9 @@ function TelemetryEditor({
             })}
           </p>
           <ApiErrorAlert error={put.error ?? refreshError} />
+          {failureReason ? (
+            <p className="text-sm text-destructive">{failureReason}</p>
+          ) : null}
           {location ? (
             <p className="text-sm text-destructive">
               {t("telemetry.invalidField", { location })}

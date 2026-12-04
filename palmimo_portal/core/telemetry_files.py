@@ -15,6 +15,9 @@ from palmimo_portal.ports import TelemetryFileLine
 
 
 MAX_LINE_BYTES = 1024 * 1024
+MAX_TAIL_BYTES = 4 * 1024 * 1024
+MAX_RECORD_FILES = 1000
+MAX_RECORD_DEPTH = 3
 
 
 @dataclass(frozen=True)
@@ -25,6 +28,10 @@ class ParsedTelemetryLine:
 
 
 def validate_record_path(path: str) -> None:
+    try:
+        path.encode("utf-8")
+    except UnicodeError:
+        raise TelemetryValidationError("path", "invalid_relative_path") from None
     if (
         not path
         or path.startswith("/")

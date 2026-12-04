@@ -127,12 +127,19 @@ function RecordPreview({ path }: { path: string }) {
         </Button>
       </div>
       <ApiErrorAlert error={query.error} />
+      {query.data?.limited && !query.error ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("telemetry.recordsLimited")}
+        </p>
+      ) : null}
       {query.error ? null : !query.data ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : query.data.lines.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {t("telemetry.recordEmpty")}
-        </p>
+        query.data.limited ? null : (
+          <p className="text-sm text-muted-foreground">
+            {t("telemetry.recordEmpty")}
+          </p>
+        )
       ) : (
         <ol className="max-h-[32rem] overflow-auto rounded-xl border border-border bg-subtle">
           {query.data.lines.map((line, index) => (

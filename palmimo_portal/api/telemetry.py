@@ -17,11 +17,10 @@ from palmimo_portal.core.telemetry import (
     TelemetrySettings,
     TelemetryValidationError,
     default_settings,
-    settings_from_json,
     settings_to_json,
 )
 from palmimo_portal.core.telemetry_apply import TelemetryApplyError, TelemetryService, TelemetrySnapshot
-from palmimo_portal.core.telemetry_files import active_record_paths, parse_record_line, record_signal
+from palmimo_portal.core.telemetry_files import MAX_TAIL_BYTES, active_record_paths, parse_record_line, record_signal
 from palmimo_portal.ports import (
     PolkitDeniedError,
     TelemetryConfigRejectedError,
@@ -115,9 +114,11 @@ class TelemetryUnitView(TelemetryModel):
 class TelemetryStatusView(TelemetryModel):
     unit: TelemetryUnitView
     source: Literal["portal", "default", "unknown"]
-    reason: Literal["missing", "unreadable", "invalid", "validate_timeout"] | None
+    reason: Literal["missing", "unreadable", "invalid", "validate_timeout", "unknown"] | None
     applied: bool
     healthy: bool
+    applying: bool
+    saved_unreadable: bool
 
 
 class TelemetryView(TelemetryModel):
@@ -149,6 +150,7 @@ class TelemetryRecordLine(TelemetryModel):
 class TelemetryFileContent(TelemetryModel):
     path: str
     lines: list[TelemetryRecordLine]
+    limited: bool
 
 
 def get_telemetry_service(request: Request) -> TelemetryService:
@@ -181,6 +183,8 @@ def _view(snapshot: TelemetrySnapshot) -> TelemetryView:
             reason=snapshot.launcher.reason if snapshot.launcher else None,
             applied=snapshot.applied,
             healthy=snapshot.healthy,
+            applying=snapshot.applying,
+            saved_unreadable=snapshot.saved_unreadable,
         ),
     )
 
@@ -211,7 +215,7 @@ def put_telemetry(
             raise PortalError(503, "telemetry_unavailable") from None
         if error.code == "telemetry_apply_timeout":
             raise PortalError(503, "telemetry_apply_timeout") from None
-        raise PortalError(422, "telemetry_config_failed_to_start") from None
+        raise PortalError(422, "telemetry_config_failed_to_start", **error.params) from None
 
 
 @router.get("/files", response_model=TelemetryFilesView)
@@ -223,9 +227,7 @@ def get_telemetry_files(
     records = files.list_files()
     if records is None:
         return TelemetryFilesView(available=False, files=[])
-    with service.store.lock():
-        saved = service.store.read()
-        settings = settings_from_json(saved) if saved is not None else default_settings()
+    settings, _ = service.saved_settings()
     active = active_record_paths(settings, str(request.app.state.settings.telemetry_log_dir))
     return TelemetryFilesView(
         available=True,
@@ -255,11 +257,19 @@ def get_telemetry_file_content(
         raise PortalError(422, "validation_error", **error.params) from None
     except TelemetryFileNotFoundError:
         raise PortalError(404, "telemetry_file_not_found") from None
-    parsed = [parse_record_line(record) for record in records]
-    return TelemetryFileContent(
-        path=path,
-        lines=[TelemetryRecordLine(json=line.json_value, text=line.text, truncated=line.truncated) for line in parsed],
-    )
+    parsed: list[TelemetryRecordLine] = []
+    size = len(TelemetryFileContent(path=path, lines=[], limited=False).model_dump_json().encode("utf-8"))
+    limited = records.limited
+    for record in reversed(records.lines):
+        line = parse_record_line(record)
+        value = TelemetryRecordLine(json=line.json_value, text=line.text, truncated=line.truncated)
+        line_size = len(value.model_dump_json(by_alias=True).encode("utf-8")) + bool(parsed)
+        if size + line_size > MAX_TAIL_BYTES:
+            limited = True
+            break
+        parsed.append(value)
+        size += line_size
+    return TelemetryFileContent(path=path, lines=parsed[::-1], limited=limited)
 
 
 def _record_chunks(handle: BinaryIO) -> Iterator[bytes]:

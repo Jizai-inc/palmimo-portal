@@ -74,7 +74,7 @@ def test_record_tail_returns_oldest_first_and_marks_oversized_lines(
     tmp_path: Path, content: bytes, count: int, expected: list[bytes], truncated: list[bool]
 ) -> None:
     (tmp_path / "file").write_bytes(content)
-    lines = DirectoryTelemetryFilesPort(tmp_path).tail("file", count)
+    lines = DirectoryTelemetryFilesPort(tmp_path).tail("file", count).lines
     assert [line.content for line in lines] == expected
     assert [line.truncated for line in lines] == truncated
 
@@ -109,7 +109,7 @@ def test_record_tail_reads_only_the_end_of_large_files(tmp_path: Path, monkeypat
             return data
 
     monkeypatch.setattr(port, "open", lambda name: Measured(original(name)))
-    assert [line.content for line in port.tail("large", 2)] == [b"first", b"second"]
+    assert [line.content for line in port.tail("large", 2).lines] == [b"first", b"second"]
     assert read_bytes <= MAX_LINE_BYTES
 
 
@@ -146,3 +146,36 @@ def test_record_listing_is_unavailable_when_root_cannot_be_read(tmp_path: Path, 
     finally:
         if root.is_dir():
             root.chmod(0o700)
+
+
+def test_record_listing_skips_invalid_utf8_limits_depth_and_keeps_newest_thousand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+    from itertools import chain
+    from types import SimpleNamespace
+
+    for index in range(1002):
+        path = tmp_path / f"{index:04}.jsonl"
+        path.touch()
+        os.utime(path, (index, index))
+    (tmp_path / "a" / "b" / "c").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "c" / "too-deep.jsonl").write_text("deep")
+    allowed = tmp_path / "a" / "b" / "allowed.jsonl"
+    allowed.touch()
+    os.utime(allowed, (2000, 2000))
+    original = os.scandir
+
+    @contextmanager
+    def entries(path: Any) -> Iterator[Any]:
+        with original(path) as actual:
+            yield chain(actual, [SimpleNamespace(name="\udcff")])
+
+    monkeypatch.setattr(os, "scandir", entries)
+    files = DirectoryTelemetryFilesPort(tmp_path).list_files()
+    assert files is not None
+    assert len(files) == 1000
+    assert files[0].path == "a/b/allowed.jsonl"
+    assert files[1].path == "1001.jsonl"
+    assert files[-1].path == "0003.jsonl"

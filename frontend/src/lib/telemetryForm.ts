@@ -21,6 +21,49 @@ export const SCRAPERS = [
   "temperature",
 ] as const;
 
+/** Metric names each scraper emits with the bundled Collector (palmimo-image platform/otelcol-inventory.json). */
+export const SCRAPER_METRICS: Record<
+  (typeof SCRAPERS)[number],
+  readonly string[]
+> = {
+  cpu: ["system.cpu.time", "system.cpu.logical.count"],
+  memory: ["system.memory.usage"],
+  load: [
+    "system.cpu.load_average.1m",
+    "system.cpu.load_average.5m",
+    "system.cpu.load_average.15m",
+  ],
+  filesystem: ["system.filesystem.usage", "system.filesystem.inodes.usage"],
+  network: [
+    "system.network.io",
+    "system.network.packets",
+    "system.network.errors",
+    "system.network.dropped",
+    "system.network.connections",
+  ],
+  paging: [
+    "system.paging.usage",
+    "system.paging.operations",
+    "system.paging.faults",
+  ],
+  processes: ["system.processes.count", "system.processes.created"],
+  system: ["system.uptime"],
+  temperature: ["hw.temperature"],
+};
+
+/** The first name in full, the rest without the first name's parent prefix when they share it. */
+export function abbreviatedMetricNames(names: readonly string[]): string[] {
+  const [first, ...rest] = names;
+  if (first === undefined) return [];
+  const parent = first.slice(0, first.lastIndexOf("."));
+  return [
+    first,
+    ...rest.map((name) =>
+      name.startsWith(`${parent}.`) ? name.slice(parent.length) : name,
+    ),
+  ];
+}
+
 export interface HeaderDraft {
   key: number;
   name: string;

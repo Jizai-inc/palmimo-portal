@@ -41,6 +41,8 @@ import {
   headerKept,
   SIGNALS,
   SCRAPERS,
+  SCRAPER_METRICS,
+  abbreviatedMetricNames,
   diskBudget,
   formFromView,
   formToInput,
@@ -750,12 +752,19 @@ function TelemetryEditDialog({
                                 />
                                 {scraperLabel(t, scraper)}
                               </label>
-                              <p
+                              <div
                                 id={`${scraperDescriptionId}-${scraper}`}
-                                className="min-w-0 pl-6 text-[13px] text-muted-foreground sm:flex-1 sm:pl-0"
+                                className="flex min-w-0 flex-col gap-1 pl-6 text-[13px] text-muted-foreground sm:flex-1 sm:pl-0"
                               >
-                                {scraperDescription(t, scraper)}
-                              </p>
+                                <p>{scraperDescription(t, scraper)}</p>
+                                <p className="flex flex-wrap gap-x-2 gap-y-0.5 font-mono text-xs">
+                                  {abbreviatedMetricNames(
+                                    SCRAPER_METRICS[scraper],
+                                  ).map((name) => (
+                                    <code key={name}>{name}</code>
+                                  ))}
+                                </p>
+                              </div>
                             </div>
                           ))}
                         </div>

@@ -36,8 +36,11 @@ from palmimo_portal.adapters.systemd import (
     SystemdComitupServicePort,
     SystemdSyncUnitPort,
     SystemdSystemPort,
+    SystemdTelemetryUnitPort,
     SystemdWifiQrUnitPort,
 )
+from palmimo_portal.adapters.telemetry import FileTelemetryConfigPort, FileTelemetryStore, LocalTelemetryRuntimePort
+from palmimo_portal.adapters.telemetry_files import DirectoryTelemetryFilesPort
 from palmimo_portal.adapters.uv_port import SubprocessUvPort
 from palmimo_portal.adapters.wifi_qr_socket import WifiQrSocketClient
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager, connect_legacy
@@ -62,6 +65,11 @@ from palmimo_portal.ports import (
     StateStore,
     SyncUnitPort,
     SystemPort,
+    TelemetryConfigPort,
+    TelemetryFilesPort,
+    TelemetryRuntimePort,
+    TelemetryStore,
+    TelemetryUnitPort,
     Updater,
     UvPort,
     WifiProfilePort,
@@ -90,6 +98,11 @@ from palmimo_portal.testing.fakes import (
     FakeStateStore,
     FakeSyncUnitPort,
     FakeSystemPort,
+    FakeTelemetryConfigPort,
+    FakeTelemetryFilesPort,
+    FakeTelemetryRuntimePort,
+    FakeTelemetryStore,
+    FakeTelemetryUnitPort,
     FakeUpdater,
     FakeUvPort,
     FakeWifiProfilePort,
@@ -132,6 +145,11 @@ class AdapterBundle:
     platform_releases: ReleaseSource
     clock: ClockPort
     public_catalog: PublicCatalogSource
+    telemetry_config: TelemetryConfigPort
+    telemetry_store: TelemetryStore
+    telemetry_unit: TelemetryUnitPort
+    telemetry_runtime: TelemetryRuntimePort
+    telemetry_files: TelemetryFilesPort
 
 
 def build_adapters(settings: Settings) -> AdapterBundle:
@@ -150,6 +168,10 @@ def build_adapters(settings: Settings) -> AdapterBundle:
     repair_static_dir(settings.static_dir)
     edit_lock = threading.RLock()
     if settings.adapters == "fake":
+        telemetry_config = FakeTelemetryConfigPort()
+        telemetry_unit = FakeTelemetryUnitPort()
+        telemetry_runtime = FakeTelemetryRuntimePort(telemetry_config, telemetry_unit)
+        telemetry_unit.on_restart = telemetry_runtime.restarted
         fake_state = FakeStateStore()
         fake_profiles = FakeWifiProfilePort()
         fake_network = FakeNetworkPort(
@@ -168,6 +190,11 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             legacy_status=fake_network.get_status,
         )
         return AdapterBundle(
+            telemetry_config=telemetry_config,
+            telemetry_store=FakeTelemetryStore(),
+            telemetry_unit=telemetry_unit,
+            telemetry_runtime=telemetry_runtime,
+            telemetry_files=FakeTelemetryFilesPort(),
             network=fake_network,
             local_addresses=FakeLocalAddressPort(),
             saved_networks=fake_saved,
@@ -214,6 +241,19 @@ def build_adapters(settings: Settings) -> AdapterBundle:
         legacy_status=network.get_status,
     )
     return AdapterBundle(
+        telemetry_config=FileTelemetryConfigPort(settings.otelcol_config_path, otelcol_bin=settings.otelcol_bin),
+        telemetry_files=DirectoryTelemetryFilesPort(settings.telemetry_log_dir),
+        telemetry_store=FileTelemetryStore(
+            settings.telemetry_settings_path or settings.state_dir / "telemetry.json",
+            settings.telemetry_lock_path or settings.state_dir / "telemetry.lock",
+            settings.telemetry_pending_path or settings.state_dir / "telemetry.pending.json",
+        ),
+        telemetry_unit=SystemdTelemetryUnitPort(unit=settings.otelcol_unit),
+        telemetry_runtime=LocalTelemetryRuntimePort(
+            otelcol_bin=settings.otelcol_bin,
+            status_path=settings.otelcol_status_path,
+            health_url=settings.otelcol_health_url,
+        ),
         network=network,
         local_addresses=SocketLocalAddressPort(),
         saved_networks=saved_networks,

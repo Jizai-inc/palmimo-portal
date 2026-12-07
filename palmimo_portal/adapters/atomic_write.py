@@ -60,12 +60,17 @@ def atomic_write_text(path: Path, text: str) -> None:
         OSError: directory creation, the temp-file write, or the rename
             failed. The temp file is cleaned up before the error propagates.
     """
+    atomic_write_bytes(path, text.encode("utf-8"))
+
+
+def atomic_write_bytes(path: Path, content: bytes) -> None:
+    """Preserve arbitrary bytes with the durability and 0600 mode of atomic_write_text."""
     ensure_private_dir(path.parent)
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, path)

@@ -1065,6 +1065,35 @@
         "title": "EnvSpecInfo",
         "type": "object"
       },
+      "FileDestinationSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "max_backups": {
+            "title": "Max Backups",
+            "type": "integer"
+          },
+          "max_days": {
+            "title": "Max Days",
+            "type": "integer"
+          },
+          "max_megabytes": {
+            "title": "Max Megabytes",
+            "type": "integer"
+          },
+          "path_prefix": {
+            "title": "Path Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path_prefix",
+          "max_megabytes",
+          "max_backups",
+          "max_days"
+        ],
+        "title": "FileDestinationSettings",
+        "type": "object"
+      },
       "ForgetResponse": {
         "properties": {
           "status": {
@@ -1140,6 +1169,33 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HostMetricsSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval_seconds": {
+            "title": "Interval Seconds",
+            "type": "integer"
+          },
+          "scrapers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scrapers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval_seconds",
+          "scrapers"
+        ],
+        "title": "HostMetricsSettings",
         "type": "object"
       },
       "InstalledInfo": {
@@ -1390,6 +1446,70 @@
           "ssids"
         ],
         "title": "OrderRequest",
+        "type": "object"
+      },
+      "OtlpHttpSettingsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "compression": {
+            "title": "Compression",
+            "type": "string"
+          },
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "headers": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryHeaderInput"
+            },
+            "title": "Headers",
+            "type": "array"
+          },
+          "queue_megabytes": {
+            "title": "Queue Megabytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "endpoint",
+          "headers",
+          "compression",
+          "queue_megabytes"
+        ],
+        "title": "OtlpHttpSettingsInput",
+        "type": "object"
+      },
+      "OtlpHttpSettingsView": {
+        "additionalProperties": false,
+        "properties": {
+          "compression": {
+            "title": "Compression",
+            "type": "string"
+          },
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "headers": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryHeaderView"
+            },
+            "title": "Headers",
+            "type": "array"
+          },
+          "queue_megabytes": {
+            "title": "Queue Megabytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "endpoint",
+          "headers",
+          "compression",
+          "queue_megabytes"
+        ],
+        "title": "OtlpHttpSettingsView",
         "type": "object"
       },
       "ParamSpecInfo": {
@@ -2508,6 +2628,453 @@
           "disk_free_bytes"
         ],
         "title": "SystemStatus",
+        "type": "object"
+      },
+      "TelemetryDestinationInput": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileDestinationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "otlp_http"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "otlp_http": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OtlpHttpSettingsInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "signals"
+        ],
+        "title": "TelemetryDestinationInput",
+        "type": "object"
+      },
+      "TelemetryDestinationView": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileDestinationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "otlp_http"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "otlp_http": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OtlpHttpSettingsView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "signals"
+        ],
+        "title": "TelemetryDestinationView",
+        "type": "object"
+      },
+      "TelemetryFileContent": {
+        "additionalProperties": false,
+        "properties": {
+          "limited": {
+            "title": "Limited",
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryRecordLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "lines",
+          "limited"
+        ],
+        "title": "TelemetryFileContent",
+        "type": "object"
+      },
+      "TelemetryFileView": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "modified_at": {
+            "title": "Modified At",
+            "type": "number"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "signal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "traces",
+                  "logs",
+                  "metrics"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "modified_at",
+          "signal",
+          "active"
+        ],
+        "title": "TelemetryFileView",
+        "type": "object"
+      },
+      "TelemetryFilesView": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryFileView"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "files"
+        ],
+        "title": "TelemetryFilesView",
+        "type": "object"
+      },
+      "TelemetryHeaderInput": {
+        "additionalProperties": false,
+        "properties": {
+          "keep": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "TelemetryHeaderInput",
+        "type": "object"
+      },
+      "TelemetryHeaderView": {
+        "additionalProperties": false,
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "has_value"
+        ],
+        "title": "TelemetryHeaderView",
+        "type": "object"
+      },
+      "TelemetryRecordLine": {
+        "additionalProperties": false,
+        "properties": {
+          "json": {
+            "title": "Json"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "json",
+          "text",
+          "truncated"
+        ],
+        "title": "TelemetryRecordLine",
+        "type": "object"
+      },
+      "TelemetrySettingsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "destinations": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryDestinationInput"
+            },
+            "title": "Destinations",
+            "type": "array"
+          },
+          "host_metrics": {
+            "$ref": "#/components/schemas/HostMetricsSettings"
+          }
+        },
+        "required": [
+          "host_metrics",
+          "destinations"
+        ],
+        "title": "TelemetrySettingsInput",
+        "type": "object"
+      },
+      "TelemetrySettingsView": {
+        "additionalProperties": false,
+        "properties": {
+          "destinations": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryDestinationView"
+            },
+            "title": "Destinations",
+            "type": "array"
+          },
+          "host_metrics": {
+            "$ref": "#/components/schemas/HostMetricsSettings"
+          }
+        },
+        "required": [
+          "host_metrics",
+          "destinations"
+        ],
+        "title": "TelemetrySettingsView",
+        "type": "object"
+      },
+      "TelemetryStatusView": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "applying": {
+            "title": "Applying",
+            "type": "boolean"
+          },
+          "healthy": {
+            "title": "Healthy",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing",
+                  "unreadable",
+                  "invalid",
+                  "validate_timeout",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "saved_unreadable": {
+            "title": "Saved Unreadable",
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "portal",
+              "default",
+              "unknown"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/TelemetryUnitView"
+          }
+        },
+        "required": [
+          "unit",
+          "source",
+          "reason",
+          "applied",
+          "healthy",
+          "applying",
+          "saved_unreadable"
+        ],
+        "title": "TelemetryStatusView",
+        "type": "object"
+      },
+      "TelemetryUnitView": {
+        "additionalProperties": false,
+        "properties": {
+          "active_state": {
+            "title": "Active State",
+            "type": "string"
+          },
+          "sub_state": {
+            "title": "Sub State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active_state",
+          "sub_state"
+        ],
+        "title": "TelemetryUnitView",
+        "type": "object"
+      },
+      "TelemetryView": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/TelemetrySettingsView"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/TelemetrySettingsView"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TelemetryStatusView"
+          }
+        },
+        "required": [
+          "available",
+          "settings",
+          "defaults",
+          "status"
+        ],
+        "title": "TelemetryView",
         "type": "object"
       },
       "UpdateCheckResponse": {
@@ -4640,6 +5207,182 @@
         "summary": "Get Status",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/api/v1/telemetry": {
+      "get": {
+        "description": "Return saved telemetry settings with header values concealed.",
+        "operationId": "get_telemetry_api_v1_telemetry_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Telemetry",
+        "tags": [
+          "telemetry"
+        ]
+      },
+      "put": {
+        "description": "Apply settings; failed starts restore the previous configuration.",
+        "operationId": "put_telemetry_api_v1_telemetry_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelemetrySettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Telemetry",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
+    "/api/v1/telemetry/files": {
+      "get": {
+        "operationId": "get_telemetry_files_api_v1_telemetry_files_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryFilesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Telemetry Files",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
+    "/api/v1/telemetry/files/content": {
+      "get": {
+        "description": "Return the last lines oldest first; oversized lines contain only their first MiB.",
+        "operationId": "get_telemetry_file_content_api_v1_telemetry_files_content_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lines",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Lines",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryFileContent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Telemetry File Content",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
+    "/api/v1/telemetry/files/download": {
+      "get": {
+        "operationId": "download_telemetry_file_api_v1_telemetry_files_download_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Telemetry File",
+        "tags": [
+          "telemetry"
         ]
       }
     },

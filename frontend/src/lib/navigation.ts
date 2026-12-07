@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Cpu, Download, House, KeyRound, Package, Settings, SquareTerminal, Wifi } from "lucide-react";
+import { Activity, Cpu, Download, House, KeyRound, Package, Settings, SquareTerminal, Wifi } from "lucide-react";
 
 /** One entry in a navigation list (sidebar, drawer). */
 export interface NavItem {
@@ -16,6 +16,7 @@ export const SETTINGS_ITEMS: readonly NavItem[] = [
   { to: "/settings/secrets", icon: KeyRound, labelKey: "nav.secrets", descriptionKey: "nav.secretsDescription" },
   { to: "/settings/update", icon: Download, labelKey: "nav.softwareUpdate", descriptionKey: "nav.softwareUpdateDescription" },
   { to: "/settings/device", icon: Cpu, labelKey: "nav.device", descriptionKey: "nav.deviceDescription" },
+  { to: "/settings/telemetry", icon: Activity, labelKey: "nav.telemetry", descriptionKey: "telemetry.description" },
   { to: "/settings/developer", icon: SquareTerminal, labelKey: "nav.developer", descriptionKey: "nav.developerDescription" },
 ] as const;
 

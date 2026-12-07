@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from palmimo_portal.core.telemetry import TELEMETRY_LOG_ROOT
+
 
 logger = logging.getLogger("palmimo_portal")
 
@@ -41,6 +43,12 @@ DEFAULT_PUBLIC_CATALOG_URL = "https://apps.palmimo.dev/v1/catalog.json"
 DEFAULT_REQUIRED_PLATFORM_VERSION = 1
 DEFAULT_SUDO_BIN = "sudo"
 DEFAULT_PLATFORM_DIR = Path("/var/lib/palmimo/platform")
+DEFAULT_OTELCOL_BIN = "/usr/local/bin/otelcol-k8s"
+DEFAULT_OTELCOL_UNIT = "palmimo-otelcol.service"
+DEFAULT_OTELCOL_CONFIG_PATH = Path("/var/lib/palmimo/otelcol/config.yaml")
+DEFAULT_OTELCOL_STATUS_PATH = Path("/run/palmimo-otelcol/status.json")
+DEFAULT_OTELCOL_HEALTH_URL = "http://127.0.0.1:13133"
+DEFAULT_TELEMETRY_LOG_DIR = Path(TELEMETRY_LOG_ROOT)
 
 AdapterMode = Literal["fake", "real"]
 UpdateChannel = Literal["stable", "prerelease"]
@@ -129,6 +137,15 @@ class Settings:
     periodic_enabled: bool = True
     #: None starts on real adapters; fake sessions can opt in or drive tick() directly.
     wifi_setup_enabled: bool | None = None
+    otelcol_bin: str = DEFAULT_OTELCOL_BIN
+    otelcol_unit: str = DEFAULT_OTELCOL_UNIT
+    otelcol_config_path: Path = DEFAULT_OTELCOL_CONFIG_PATH
+    otelcol_status_path: Path = DEFAULT_OTELCOL_STATUS_PATH
+    otelcol_health_url: str = DEFAULT_OTELCOL_HEALTH_URL
+    telemetry_settings_path: Path | None = None
+    telemetry_lock_path: Path | None = None
+    telemetry_pending_path: Path | None = None
+    telemetry_log_dir: Path = DEFAULT_TELEMETRY_LOG_DIR
 
 
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
@@ -184,6 +201,19 @@ def get_settings() -> Settings:
     sudo_bin = os.environ.get("PALMIMO_SUDO_BIN", DEFAULT_SUDO_BIN)
     platform_dir = Path(os.environ.get("PALMIMO_PLATFORM_DIR", str(DEFAULT_PLATFORM_DIR)))
     return Settings(
+        otelcol_bin=os.environ.get("PALMIMO_OTELCOL_BIN", DEFAULT_OTELCOL_BIN),
+        otelcol_unit=os.environ.get("PALMIMO_OTELCOL_UNIT", DEFAULT_OTELCOL_UNIT),
+        otelcol_config_path=Path(os.environ.get("PALMIMO_OTELCOL_CONFIG_PATH", str(DEFAULT_OTELCOL_CONFIG_PATH))),
+        otelcol_status_path=Path(os.environ.get("PALMIMO_OTELCOL_STATUS_PATH", str(DEFAULT_OTELCOL_STATUS_PATH))),
+        otelcol_health_url=os.environ.get("PALMIMO_OTELCOL_HEALTH_URL", DEFAULT_OTELCOL_HEALTH_URL),
+        telemetry_settings_path=Path(
+            os.environ.get("PALMIMO_TELEMETRY_SETTINGS_PATH", str(state_dir / "telemetry.json"))
+        ),
+        telemetry_lock_path=Path(os.environ.get("PALMIMO_TELEMETRY_LOCK_PATH", str(state_dir / "telemetry.lock"))),
+        telemetry_pending_path=Path(
+            os.environ.get("PALMIMO_TELEMETRY_PENDING_PATH", str(state_dir / "telemetry.pending.json"))
+        ),
+        telemetry_log_dir=Path(os.environ.get("PALMIMO_TELEMETRY_LOG_DIR", str(DEFAULT_TELEMETRY_LOG_DIR))),
         state_dir=state_dir,
         port=port,
         identity_file=identity_file,

@@ -91,3 +91,28 @@ jobs:
       - run: npm ci --prefix frontend
       - run: make check
       - run: npm test --prefix frontend
+
+  # Renders Collector configurations and runs them with the Collector the
+  # platform bundle installs (keep the version and checksum in step with
+  # palmimo-image's platform/manifest.json).
+  collector:
+    runs-on: ubuntu-24.04
+    env:
+      OTELCOL_VERSION: "0.166.0"
+      OTELCOL_SHA256: e07a857b3e6db1d08c909741e28db7f2e3e0657736e30c67e31432d8d535f508
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Fetch the pinned Collector
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="otelcol-k8s_${OTELCOL_VERSION}_linux_amd64.tar.gz"
+          curl -fLsS "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_VERSION}/${archive}" -o "$RUNNER_TEMP/$archive"
+          echo "${OTELCOL_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" otelcol-k8s
+          echo "PALMIMO_TEST_OTELCOL_BIN=$RUNNER_TEMP/otelcol-k8s" >> "$GITHUB_ENV"
+      - run: uv sync --dev --python 3.12
+      - run: uv run --python 3.12 pytest tests/test_telemetry_collector.py

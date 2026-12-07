@@ -204,11 +204,11 @@ it.each([false, true])(
     renderWithRouter(<TelemetryPanel />);
     const dialog = await editDestination(user, "Backend");
     expect(
-      within(dialog).getByLabelText("Header name"),
+      within(dialog).getByLabelText("Key"),
     ).toHaveAccessibleDescription(i18n.t("telemetry.headerConfigured"));
     expect(
       within(dialog).getByRole("button", {
-        name: "Remove header Authorization",
+        name: "Remove Authorization",
       }),
     ).toBeVisible();
     await user.type(within(dialog).getByLabelText("Name"), " updated");
@@ -219,12 +219,12 @@ it.each([false, true])(
         }),
       );
       await user.type(
-        within(dialog).getByLabelText("Header value"),
+        within(dialog).getByLabelText("Value"),
         "new-secret",
       );
     } else
       expect(
-        within(dialog).queryByLabelText("Header value"),
+        within(dialog).queryByLabelText("Value"),
       ).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
@@ -254,7 +254,7 @@ it.each([false, true])(
     ).toBeVisible();
     if (entered)
       await user.type(
-        within(dialog).getByLabelText("Header value"),
+        within(dialog).getByLabelText("Value"),
         "new-secret",
       );
     await user.clear(endpoint);
@@ -263,7 +263,7 @@ it.each([false, true])(
       entered ? "https://fixed.example.com" : "https://example.com",
     );
     if (entered)
-      expect(within(dialog).getByLabelText("Header value")).toHaveValue(
+      expect(within(dialog).getByLabelText("Value")).toHaveValue(
         "new-secret",
       );
     else {
@@ -351,7 +351,7 @@ it.each([
       name: "Change value for Authorization",
     }),
   );
-  await user.type(within(dialog).getByLabelText("Header value"), "new-secret");
+  await user.type(within(dialog).getByLabelText("Value"), "new-secret");
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   expect(
     await within(dialog).findByText(i18n.t(`errors.${code}`)),
@@ -359,7 +359,7 @@ it.each([
   await waitFor(() =>
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled(),
   );
-  expect(within(dialog).getByLabelText("Header value")).toHaveValue(
+  expect(within(dialog).getByLabelText("Value")).toHaveValue(
     "new-secret",
   );
   if (code === "telemetry_config_failed_to_start")
@@ -399,7 +399,7 @@ it.each(["error", "applying"])(
     await user.clear(endpoint);
     await user.type(endpoint, "https://other.example.com");
     await user.type(
-      within(dialog).getByLabelText("Header value"),
+      within(dialog).getByLabelText("Value"),
       "new-secret",
     );
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -413,7 +413,7 @@ it.each(["error", "applying"])(
         ),
       ).toBeVisible();
     else await waitFor(() => expect(endpoint).toBeDisabled());
-    expect(within(dialog).getByLabelText("Header value")).toHaveValue(
+    expect(within(dialog).getByLabelText("Value")).toHaveValue(
       "new-secret",
     );
     finished = true;
@@ -423,7 +423,7 @@ it.each(["error", "applying"])(
       }),
     );
     await waitFor(() => expect(endpoint).toBeEnabled());
-    expect(within(dialog).getByLabelText("Header value")).toHaveValue(
+    expect(within(dialog).getByLabelText("Value")).toHaveValue(
       "new-secret",
     );
     expect(

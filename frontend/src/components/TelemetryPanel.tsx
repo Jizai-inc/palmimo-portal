@@ -39,6 +39,8 @@ import {
 import {
   TELEMETRY_LOG_ROOT,
   headerKept,
+  httpEndpointHasSignalPath,
+  httpSignalEndpoints,
   SIGNALS,
   SCRAPERS,
   SCRAPER_METRICS,
@@ -527,11 +529,15 @@ const TelemetryValidation = createContext<(path: string) => FieldAccessibility>(
   () => ({}),
 );
 
+type EndpointError = { id: string; message: string };
+
 function validationReason(
   t: ReturnType<typeof useTranslation>["t"],
   reason: unknown,
 ) {
   switch (reason) {
+    case "signal_path_in_endpoint":
+      return t("telemetry.validation.signal_path_in_endpoint");
     case "overlapping_path":
       return t("telemetry.validation.overlapping_path");
     case "metrics_destination_required":
@@ -576,9 +582,6 @@ function TelemetryEditDialog({
   const destination = draft.destinations.find(
     (item) => item.key === session.key,
   );
-  const index = draft.destinations.findIndex(
-    (item) => item.key === session.key,
-  );
   const previous = session.base.destinations.find(
     (item) => item.id === destination?.id,
   );
@@ -597,6 +600,9 @@ function TelemetryEditDialog({
           ),
         }
       : draft;
+  const index = submitted.destinations.findIndex(
+    (item) => item.key === session.key,
+  );
   const dirty =
     JSON.stringify(formToInput(submitted)) !==
     JSON.stringify(formToInput(formFromView(session.base)));
@@ -635,6 +641,18 @@ function TelemetryEditDialog({
       path.startsWith(`${location}.`))
       ? { "aria-invalid": true, "aria-describedby": invalidId }
       : {};
+  const endpointError =
+    mode === "destination" &&
+    destination?.kind === "otlp_http" &&
+    location === `destinations.${index}.otlp_http.endpoint`
+      ? {
+          id: invalidId,
+          message: validationReason(
+            t,
+            error instanceof PortalApiError ? error.params.reason : null,
+          ),
+        }
+      : undefined;
   const title =
     mode === "metrics"
       ? t("telemetry.hostMetrics")
@@ -781,6 +799,7 @@ function TelemetryEditDialog({
                 <DestinationEditor
                   path={`destinations.${index}`}
                   destination={destination}
+                  endpointError={endpointError}
                   onChange={(next) =>
                     onChange({
                       ...draft,
@@ -802,7 +821,7 @@ function TelemetryEditDialog({
                 {notice}
               </p>
             ) : null}
-            <ApiErrorAlert error={error} />
+            <ApiErrorAlert error={endpointError ? null : error} />
             <ApiErrorAlert error={refreshError} />
             {error instanceof PortalApiError &&
             error.code === "telemetry_config_failed_to_start" ? (
@@ -810,7 +829,7 @@ function TelemetryEditDialog({
                 {launcherReason(t, error.params.reason)}
               </p>
             ) : null}
-            {location ? (
+            {location && !endpointError ? (
               <p id={invalidId} className="text-sm text-destructive">
                 {t("telemetry.invalidField", { location })}{" "}
                 {validationReason(
@@ -943,10 +962,12 @@ function NumberField({
 function DestinationEditor({
   path,
   destination,
+  endpointError,
   onChange,
 }: {
   path: string;
   destination: DestinationDraft;
+  endpointError?: EndpointError;
   onChange: (value: DestinationDraft) => void;
 }) {
   const { t } = useTranslation();
@@ -1099,6 +1120,7 @@ function DestinationEditor({
         <HttpEditor
           path={`${path}.otlp_http`}
           destination={destination}
+          endpointError={endpointError}
           onChange={onChange}
         />
       )}
@@ -1109,16 +1131,25 @@ function DestinationEditor({
 function HttpEditor({
   path,
   destination,
+  endpointError,
   onChange,
 }: {
   path: string;
   destination: Extract<DestinationDraft, { kind: "otlp_http" }>;
+  endpointError?: EndpointError;
   onChange: (value: DestinationDraft) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
   const invalid = useContext(TelemetryValidation);
   const { http } = destination;
+  const endpointMessage =
+    endpointError?.message ??
+    (httpEndpointHasSignalPath(http.endpoint)
+      ? validationReason(t, "signal_path_in_endpoint")
+      : undefined);
+  const endpointErrorId = endpointError?.id ?? `${id}-endpoint-error`;
+  const endpoints = httpSignalEndpoints(http.endpoint, destination.signals);
   const changeHeaders = (headers: typeof http.headers) =>
     onChange({ ...destination, http: { ...http, headers } });
   const needsReentry =
@@ -1136,6 +1167,17 @@ function HttpEditor({
         <Label htmlFor={`${id}-endpoint`}>{t("telemetry.endpoint")}</Label>
         <Input
           {...invalid(`${path}.endpoint`)}
+          aria-invalid={
+            endpointMessage ? true : invalid(`${path}.endpoint`)["aria-invalid"]
+          }
+          aria-describedby={[
+            endpointMessage
+              ? endpointErrorId
+              : invalid(`${path}.endpoint`)["aria-describedby"],
+            `${id}-endpoint-hint`,
+          ]
+            .filter(Boolean)
+            .join(" ")}
           id={`${id}-endpoint`}
           type="url"
           required
@@ -1152,6 +1194,23 @@ function HttpEditor({
             })
           }
         />
+        {endpointMessage ? (
+          <p id={endpointErrorId} role="alert" className="text-sm text-destructive">
+            {endpointMessage}
+          </p>
+        ) : null}
+        <p id={`${id}-endpoint-hint`} className="text-xs text-muted-foreground">
+          {t("telemetry.endpointHint")}
+        </p>
+        {endpoints.length ? (
+          <ul className="text-xs text-muted-foreground">
+            {endpoints.map((endpoint) => (
+              <li key={endpoint} className="break-all">
+                {endpoint}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
       <fieldset className="flex min-w-0 flex-col gap-3">
         <legend className="mb-2 text-sm font-medium">

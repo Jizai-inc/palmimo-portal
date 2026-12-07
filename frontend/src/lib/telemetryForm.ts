@@ -207,6 +207,37 @@ export function diskBudget(
   );
 }
 
+export function httpEndpointHasSignalPath(endpoint: string): boolean {
+  try {
+    return /\/v1\/(traces|metrics|logs)\/*$/.test(new URL(endpoint).pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function httpSignalEndpoints(
+  endpoint: string,
+  signals: string[],
+): string[] {
+  try {
+    const url = new URL(endpoint);
+    if (
+      !/^https?:\/\/[^/]/i.test(endpoint) ||
+      !url.hostname ||
+      url.username ||
+      url.password ||
+      httpEndpointHasSignalPath(endpoint) ||
+      /[\s?#]/.test(endpoint)
+    ) {
+      return [];
+    }
+    const base = endpoint.replace(/\/+$/, "");
+    return signals.map((signal) => `${base}/v1/${signal}`);
+  } catch {
+    return [];
+  }
+}
+
 export function toggleItem(
   items: string[],
   item: string,

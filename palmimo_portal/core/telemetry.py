@@ -17,6 +17,7 @@ TELEMETRY_LOG_ROOT = "/var/log/palmimo/telemetry"
 SCRAPERS = ("cpu", "memory", "load", "filesystem", "network", "paging", "processes", "system", "temperature")
 _PREFIX = re.compile(r"(?:[a-z0-9][a-z0-9_-]{0,31}/){0,2}(?:[a-z0-9][a-z0-9_-]{0,31})?")
 _ID = re.compile(r"(?:local|[a-z0-9]{8})")
+_SIGNAL_PATH = re.compile(r"/v1/(?:traces|metrics|logs)/*$")
 
 
 class TelemetryValidationError(ValueError):
@@ -253,6 +254,8 @@ def _parse(
         else:
             spec = _object(common[kind], f"{path}.otlp_http", {"endpoint", "headers", "compression", "queue_megabytes"})
             endpoint = _endpoint(spec["endpoint"], f"{path}.otlp_http.endpoint")
+            if not stored and _SIGNAL_PATH.search(urlsplit(endpoint).path):
+                _fail(f"{path}.otlp_http.endpoint", "signal_path_in_endpoint")
             prior_http = prior.otlp_http if prior else None
             changed = prior_http is not None and prior_http.endpoint != endpoint
             headers = _headers(
@@ -380,8 +383,9 @@ def render_collector_config(settings: TelemetrySettings) -> bytes:
             if not destination.signals:
                 continue
             name = f"otlp_http/{destination.id}"
+            endpoint = urlsplit(http.endpoint)
             exporters[name] = {
-                "endpoint": http.endpoint,
+                "endpoint": endpoint._replace(path=_SIGNAL_PATH.sub("", endpoint.path)).geturl(),
                 "headers": {h.name: h.value for h in http.headers},
                 "compression": http.compression,
                 "retry_on_failure": {"max_elapsed_time": 0},

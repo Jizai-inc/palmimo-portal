@@ -146,7 +146,9 @@ it("reveals metrics controls only when enabled and applies just that change", as
   );
   await user.clear(interval);
   await user.type(interval, "20");
-  await user.click(within(dialog).getByLabelText("Paging"));
+  await user.click(
+    within(dialog).getByRole("checkbox", { name: "Swap" }),
+  );
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),

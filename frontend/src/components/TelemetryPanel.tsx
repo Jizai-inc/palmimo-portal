@@ -569,6 +569,7 @@ function TelemetryEditDialog({
   const { t } = useTranslation();
   const invalidId = useId();
   const blockedId = useId();
+  const scraperDescriptionId = useId();
   const { draft, mode } = session;
   const destination = draft.destinations.find(
     (item) => item.key === session.key,
@@ -707,39 +708,57 @@ function TelemetryEditDialog({
                           })
                         }
                       />
-                      <fieldset className="flex flex-wrap gap-x-5 gap-y-2">
+                      <fieldset className="min-w-0">
                         <legend className="mb-2 text-sm font-medium">
                           {t("telemetry.scrapers")}
                         </legend>
-                        {SCRAPERS.map((scraper) => (
-                          <label
-                            key={scraper}
-                            className="flex items-center gap-2 text-sm"
-                          >
-                            <input
-                              type="checkbox"
-                              className="size-4 accent-primary"
-                              {...invalid("host_metrics.scrapers")}
-                              checked={draft.host_metrics.scrapers.includes(
-                                scraper,
-                              )}
-                              onChange={(event) =>
-                                onChange({
-                                  ...draft,
-                                  host_metrics: {
-                                    ...draft.host_metrics,
-                                    scrapers: toggleItem(
-                                      draft.host_metrics.scrapers,
-                                      scraper,
-                                      event.target.checked,
-                                    ),
-                                  },
-                                })
-                              }
-                            />
-                            {scraperLabel(t, scraper)}
-                          </label>
-                        ))}
+                        <div className="overflow-hidden rounded-xl border border-border bg-card">
+                          {SCRAPERS.map((scraper) => (
+                            <div
+                              key={scraper}
+                              className="flex flex-col gap-1 border-t border-border px-5 py-4.5 first:border-t-0 sm:flex-row sm:items-start sm:gap-4"
+                            >
+                              <label className="flex shrink-0 items-center gap-2 text-sm sm:w-40">
+                                <input
+                                  type="checkbox"
+                                  className="size-4 accent-primary"
+                                  {...invalid("host_metrics.scrapers")}
+                                  aria-describedby={[
+                                    invalid("host_metrics.scrapers")[
+                                      "aria-describedby"
+                                    ],
+                                    `${scraperDescriptionId}-${scraper}`,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" ")}
+                                  checked={draft.host_metrics.scrapers.includes(
+                                    scraper,
+                                  )}
+                                  onChange={(event) =>
+                                    onChange({
+                                      ...draft,
+                                      host_metrics: {
+                                        ...draft.host_metrics,
+                                        scrapers: toggleItem(
+                                          draft.host_metrics.scrapers,
+                                          scraper,
+                                          event.target.checked,
+                                        ),
+                                      },
+                                    })
+                                  }
+                                />
+                                {scraperLabel(t, scraper)}
+                              </label>
+                              <p
+                                id={`${scraperDescriptionId}-${scraper}`}
+                                className="min-w-0 pl-6 text-[13px] text-muted-foreground sm:flex-1 sm:pl-0"
+                              >
+                                {scraperDescription(t, scraper)}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
                       </fieldset>
                     </>
                   ) : null}
@@ -829,6 +848,24 @@ function scraperLabel(
     temperature: t("telemetry.scraperTemperature"),
   };
   return labels[scraper];
+}
+
+function scraperDescription(
+  t: ReturnType<typeof useTranslation>["t"],
+  scraper: (typeof SCRAPERS)[number],
+) {
+  const descriptions = {
+    cpu: t("telemetry.scraperCpuDescription"),
+    memory: t("telemetry.scraperMemoryDescription"),
+    load: t("telemetry.scraperLoadDescription"),
+    filesystem: t("telemetry.scraperFilesystemDescription"),
+    network: t("telemetry.scraperNetworkDescription"),
+    paging: t("telemetry.scraperPagingDescription"),
+    processes: t("telemetry.scraperProcessesDescription"),
+    system: t("telemetry.scraperSystemDescription"),
+    temperature: t("telemetry.scraperTemperatureDescription"),
+  };
+  return descriptions[scraper];
 }
 
 function signalLabel(

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Activity, Plus } from "lucide-react";
+import { Activity, Plus, X } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -1170,10 +1170,13 @@ function HttpEditor({
         {http.headers.map((header, index) => (
           <div
             key={header.key}
-            className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+            className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2"
           >
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <Label htmlFor={`${id}-${header.key}-name`}>
+              <Label
+                htmlFor={`${id}-${header.key}-name`}
+                className={index ? "sr-only" : undefined}
+              >
                 {t("telemetry.headerName")}
               </Label>
               <Input
@@ -1238,7 +1241,10 @@ function HttpEditor({
                 </>
               ) : (
                 <>
-                  <Label htmlFor={`${id}-${header.key}-value`}>
+                  <Label
+                    htmlFor={`${id}-${header.key}-value`}
+                    className={index ? "sr-only" : undefined}
+                  >
                     {t("telemetry.headerValue")}
                   </Label>
                   <Input
@@ -1265,6 +1271,7 @@ function HttpEditor({
             <Button
               type="button"
               variant="dangerGhost"
+              size="icon"
               aria-label={t("telemetry.removeNamedHeader", {
                 name:
                   header.name ||
@@ -1276,7 +1283,7 @@ function HttpEditor({
                 )
               }
             >
-              {t("telemetry.removeHeader")}
+              <X className="size-4" aria-hidden />
             </Button>
           </div>
         ))}

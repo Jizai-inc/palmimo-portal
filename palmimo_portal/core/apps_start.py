@@ -273,6 +273,7 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
         value = _bound_value(request_name)
         if value is not None:
             env[request_name] = value
+    env["PALMIMO_SERVICE_NAME"] = record.id
 
     devices = sorted(manifest.devices)
     return _StartPlan(

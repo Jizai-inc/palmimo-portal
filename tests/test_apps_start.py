@@ -348,12 +348,23 @@ def test_start_app_removes_run_dir_when_start_raises(deps: StartDeps, apps_dir: 
     assert "app" not in _run_dir(deps).written
 
 
-def test_start_app_writes_exactly_the_bound_env_keys_and_nothing_else(deps: StartDeps, apps_dir: Path) -> None:
+@pytest.mark.parametrize("app_id", ["zip.app", "github-owner.app-2"])
+def test_start_app_passes_app_id_as_service_name(deps: StartDeps, apps_dir: Path, app_id: str) -> None:
+    record = _install(deps, apps_dir, app_id)
+    _state(deps).write_apps_state(AppsState(apps={app_id: dataclasses.replace(record, name="app")}))
+    deps.apps_job_ctx.secrets.write_bindings(app_id, {"API_KEY": "MY_KEY"})
+
+    start_app(deps, app_id, host="host")
+
+    assert _run_dir(deps).written[app_id]["env"]["PALMIMO_SERVICE_NAME"] == app_id
+
+
+def test_start_app_writes_bound_env_keys_and_service_name(deps: StartDeps, apps_dir: Path) -> None:
     _install(deps, apps_dir, "app")
     # OPTIONAL_KEY is declared but never bound -- must be absent from the written env, not empty-valued.
     start_app(deps, "app", host="host")
 
-    assert _run_dir(deps).written["app"]["env"] == {"API_KEY": "sekrit"}
+    assert _run_dir(deps).written["app"]["env"] == {"API_KEY": "sekrit", "PALMIMO_SERVICE_NAME": "app"}
 
 
 def test_start_app_includes_a_bound_optional_env_var(deps: StartDeps, apps_dir: Path) -> None:
@@ -363,7 +374,11 @@ def test_start_app_includes_a_bound_optional_env_var(deps: StartDeps, apps_dir: 
 
     start_app(deps, "app", host="host")
 
-    assert _run_dir(deps).written["app"]["env"] == {"API_KEY": "sekrit", "OPTIONAL_KEY": "opt-value"}
+    assert _run_dir(deps).written["app"]["env"] == {
+        "API_KEY": "sekrit",
+        "OPTIONAL_KEY": "opt-value",
+        "PALMIMO_SERVICE_NAME": "app",
+    }
 
 
 def test_start_app_never_logs_a_bound_secret_value(

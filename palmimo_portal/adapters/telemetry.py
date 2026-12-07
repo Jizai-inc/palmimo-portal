@@ -30,20 +30,30 @@ class FileTelemetryConfigPort:
         self._runner = runner
 
     def sync_portal_version(self, version: str) -> bool:
-        path = self.path.with_name("versions.env")
         content = f"PALMIMO_PORTAL_VERSION={version}\n".encode()
-        try:
-            if path.read_bytes() == content:
-                return False
-        except FileNotFoundError:
-            pass
-        token = self._stage(content, path=path)
-        try:
-            os.replace(token, path)
-            fsync_dir(path.parent)
-        finally:
-            self.discard(token)
+        if self.read_portal_version() == content:
+            return False
+        self.restore_portal_version(content)
         return True
+
+    def read_portal_version(self) -> bytes | None:
+        try:
+            return self.path.with_name("versions.env").read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def restore_portal_version(self, content: bytes | None) -> None:
+        path = self.path.with_name("versions.env")
+        if content is None:
+            path.unlink(missing_ok=True)
+            fsync_dir(path.parent)
+        else:
+            token = self._stage(content, path=path)
+            try:
+                os.replace(token, path)
+                fsync_dir(path.parent)
+            finally:
+                self.discard(token)
 
     def _stage(self, content: bytes, *, path: Path | None = None) -> str:
         path = path if path is not None else self.path
@@ -123,8 +133,9 @@ class FileTelemetryConfigPort:
                 self.discard(token)
 
     def cleanup(self) -> None:
-        for path in self.path.parent.glob(f".{self.path.name}.*"):
-            path.unlink(missing_ok=True)
+        for name in (self.path.name, "versions.env"):
+            for path in self.path.parent.glob(f".{name}.*"):
+                path.unlink(missing_ok=True)
 
 
 class FileTelemetryStore:

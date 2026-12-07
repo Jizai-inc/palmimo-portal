@@ -1861,6 +1861,12 @@ class TelemetryUnitPort(Protocol):
 
 
 class TelemetryConfigPort(Protocol):
+    def read_portal_version(self) -> bytes | None: ...
+
+    def restore_portal_version(self, content: bytes | None) -> None:
+        """Restore exact versions.env bytes atomically as 0640, or remove it for None."""
+        ...
+
     def sync_portal_version(self, version: str) -> bool:
         """Atomically persist the version as 0640; return whether its bytes changed."""
         ...

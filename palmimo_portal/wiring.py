@@ -183,7 +183,8 @@ def build_adapters(settings: Settings) -> AdapterBundle:
     edit_lock = threading.RLock()
     if settings.adapters == "fake":
         fake_updater = FakeUpdater()
-        telemetry_config = FakeTelemetryConfigPort(portal_version=telemetry_portal_version(fake_updater))
+        telemetry_config = FakeTelemetryConfigPort()
+        telemetry_config.sync_portal_version(telemetry_portal_version(fake_updater))
         telemetry_unit = FakeTelemetryUnitPort()
         telemetry_runtime = FakeTelemetryRuntimePort(telemetry_config, telemetry_unit)
         telemetry_unit.on_restart = telemetry_runtime.restarted

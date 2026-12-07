@@ -278,11 +278,14 @@ class TelemetryService:
                 if not self._available(self._unit_status()):
                     return
                 try:
-                    if (
-                        self.config.sync_portal_version(self.version())
-                        and self.unit.restart(timeout_s=self.job_timeout_s) != "done"
-                    ):
-                        raise TelemetryApplyError("telemetry_config_failed_to_start")
+                    previous_version = self.config.read_portal_version()
+                    if self.config.sync_portal_version(self.version()):
+                        try:
+                            if self.unit.restart(timeout_s=self.job_timeout_s) != "done":
+                                raise TelemetryApplyError("telemetry_config_failed_to_start")
+                        except Exception:
+                            self.config.restore_portal_version(previous_version)
+                            raise
                 except Exception:
                     logger.warning("Collector Portal version reconciliation could not finish", exc_info=True)
                 saved, unreadable = self._read_saved()

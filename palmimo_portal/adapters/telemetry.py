@@ -29,8 +29,25 @@ class FileTelemetryConfigPort:
         self._otelcol_bin = otelcol_bin
         self._runner = runner
 
-    def _stage(self, content: bytes) -> str:
-        fd, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.")
+    def sync_portal_version(self, version: str) -> bool:
+        path = self.path.with_name("versions.env")
+        content = f"PALMIMO_PORTAL_VERSION={version}\n".encode()
+        try:
+            if path.read_bytes() == content:
+                return False
+        except FileNotFoundError:
+            pass
+        token = self._stage(content, path=path)
+        try:
+            os.replace(token, path)
+            fsync_dir(path.parent)
+        finally:
+            self.discard(token)
+        return True
+
+    def _stage(self, content: bytes, *, path: Path | None = None) -> str:
+        path = path if path is not None else self.path
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
         try:
             with os.fdopen(fd, "wb") as handle:
                 os.fchmod(handle.fileno(), 0o640)

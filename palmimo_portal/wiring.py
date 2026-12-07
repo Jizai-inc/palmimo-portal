@@ -10,6 +10,7 @@ this keeps.
 
 from __future__ import annotations
 
+import re
 import threading
 from dataclasses import dataclass
 from functools import partial
@@ -109,6 +110,19 @@ from palmimo_portal.testing.fakes import (
     FakeWifiQrClientFactory,
     FakeWifiQrUnitPort,
 )
+from palmimo_portal.version import portal_version
+
+
+def telemetry_portal_version(updater: Updater) -> str:
+    installed = updater.installed()
+    base = portal_version()
+    candidates = (
+        installed.tag.removeprefix("v") if installed.tag else "",
+        f"{base}+{installed.commit}" if installed.commit else "",
+        base,
+        "0.0.0",
+    )
+    return next(value for value in candidates if re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", value))
 
 
 # GitHub exposes one releases/latest per repository; devkit mixes SDK and examples releases.
@@ -168,7 +182,8 @@ def build_adapters(settings: Settings) -> AdapterBundle:
     repair_static_dir(settings.static_dir)
     edit_lock = threading.RLock()
     if settings.adapters == "fake":
-        telemetry_config = FakeTelemetryConfigPort()
+        fake_updater = FakeUpdater()
+        telemetry_config = FakeTelemetryConfigPort(portal_version=telemetry_portal_version(fake_updater))
         telemetry_unit = FakeTelemetryUnitPort()
         telemetry_runtime = FakeTelemetryRuntimePort(telemetry_config, telemetry_unit)
         telemetry_unit.on_restart = telemetry_runtime.restarted
@@ -208,7 +223,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             state=fake_state,
             identity=FakeIdentityStore(),
             releases=FakeReleaseSource(),
-            updater=FakeUpdater(),
+            updater=fake_updater,
             secrets=FakeSecretsStore(),
             git=FakeGitPort(),
             uv=FakeUvPort(),

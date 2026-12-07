@@ -1861,6 +1861,10 @@ class TelemetryUnitPort(Protocol):
 
 
 class TelemetryConfigPort(Protocol):
+    def sync_portal_version(self, version: str) -> bool:
+        """Atomically persist the version as 0640; return whether its bytes changed."""
+        ...
+
     def stage(self, content: bytes) -> str:
         """Validate a durable 0640 candidate; return its opaque token or raise TelemetryConfigRejectedError."""
         ...

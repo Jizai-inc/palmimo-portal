@@ -33,6 +33,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -104,7 +105,7 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.settings import Settings, get_settings
 from palmimo_portal.version import portal_version
-from palmimo_portal.wiring import AdapterBundle, build_adapters
+from palmimo_portal.wiring import AdapterBundle, build_adapters, telemetry_portal_version
 
 
 # The prefix every API router registers under. The SPA fallback route below
@@ -681,6 +682,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         adapters.telemetry_unit,
         adapters.telemetry_runtime,
         adapters.clock,
+        version=partial(telemetry_portal_version, adapters.updater),
     )
     app.state.rate_limiter = LoginRateLimiter()
     app.state.reset_rate_limiter = ResetRateLimiter()

@@ -1408,6 +1408,12 @@ class FakeTelemetryConfigPort:
     content: bytes | None = None
     reject: bool = False
     candidates: dict[str, bytes] = field(default_factory=dict)
+    portal_version: str | None = None
+
+    def sync_portal_version(self, version: str) -> bool:
+        changed = self.portal_version != version
+        self.portal_version = version
+        return changed
 
     def stage(self, content: bytes) -> str:
         if self.reject:

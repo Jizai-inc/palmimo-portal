@@ -757,11 +757,16 @@ function TelemetryEditDialog({
                                 className="flex min-w-0 flex-col gap-1 pl-6 text-[13px] text-muted-foreground sm:flex-1 sm:pl-0"
                               >
                                 <p>{scraperDescription(t, scraper)}</p>
-                                <p className="flex flex-wrap gap-x-2 gap-y-0.5 font-mono text-xs">
+                                <p className="flex flex-wrap gap-1.5 font-mono text-xs">
                                   {abbreviatedMetricNames(
                                     SCRAPER_METRICS[scraper],
                                   ).map((name) => (
-                                    <code key={name}>{name}</code>
+                                    <code
+                                      key={name}
+                                      className="rounded-md border border-input bg-muted px-1.5 py-0.5 text-foreground"
+                                    >
+                                      {name}
+                                    </code>
                                   ))}
                                 </p>
                               </div>

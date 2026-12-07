@@ -1408,6 +1408,19 @@ class FakeTelemetryConfigPort:
     content: bytes | None = None
     reject: bool = False
     candidates: dict[str, bytes] = field(default_factory=dict)
+    portal_version: bytes | None = None
+
+    def sync_portal_version(self, version: str) -> bool:
+        content = f"PALMIMO_PORTAL_VERSION={version}\n".encode()
+        changed = self.portal_version != content
+        self.portal_version = content
+        return changed
+
+    def read_portal_version(self) -> bytes | None:
+        return self.portal_version
+
+    def restore_portal_version(self, content: bytes | None) -> None:
+        self.portal_version = content
 
     def stage(self, content: bytes) -> str:
         if self.reject:

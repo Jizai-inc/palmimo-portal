@@ -66,6 +66,7 @@ class TelemetryService:
         runtime: TelemetryRuntimePort,
         clock: ClockPort,
         *,
+        version: Callable[[], str],
         sleep: Callable[[float], None] | None = None,
         timeout_s: float = 90,
         job_timeout_s: float = 45,
@@ -76,6 +77,7 @@ class TelemetryService:
         self.unit = unit
         self.runtime = runtime
         self.clock = clock
+        self.version = version
         self.sleep = sleep if sleep is not None else clock.sleep
         self.timeout_s = timeout_s
         self.job_timeout_s = job_timeout_s
@@ -273,9 +275,22 @@ class TelemetryService:
             with self.store.lock():
                 self._recover()
                 self.config.cleanup()
+                if not self._available(self._unit_status()):
+                    return
+                try:
+                    previous_version = self.config.read_portal_version()
+                    if self.config.sync_portal_version(self.version()):
+                        try:
+                            if self.unit.restart(timeout_s=self.job_timeout_s) != "done":
+                                raise TelemetryApplyError("telemetry_config_failed_to_start")
+                        except Exception:
+                            self.config.restore_portal_version(previous_version)
+                            raise
+                except Exception:
+                    logger.warning("Collector Portal version reconciliation could not finish", exc_info=True)
                 saved, unreadable = self._read_saved()
                 settings, unreadable = _saved_settings(saved, unreadable)
-                if saved is None or unreadable or not self._available(self._unit_status()):
+                if saved is None or unreadable:
                     return
                 generated = render_collector_config(settings)
                 old_config = self.config.read()

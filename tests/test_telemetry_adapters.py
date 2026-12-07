@@ -70,16 +70,20 @@ def test_validation_failure_conceals_header_values_and_preserves_live_config(
     assert list(tmp_path.glob(".config.yaml.*")) == []
 
 
-def test_reconciliation_cleanup_removes_abandoned_candidates_only(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["config.yaml", "versions.env"])
+def test_reconciliation_cleanup_removes_abandoned_candidates_only(tmp_path: Path, name: str) -> None:
     path = tmp_path / "config.yaml"
     path.write_bytes(b"active")
-    candidate = tmp_path / ".config.yaml.abandoned"
+    versions = tmp_path / "versions.env"
+    versions.write_bytes(b"PALMIMO_PORTAL_VERSION=old\n")
+    candidate = tmp_path / f".{name}.abandoned"
     candidate.write_bytes(b"candidate")
     other = tmp_path / "other"
     other.write_bytes(b"unrelated")
     FileTelemetryConfigPort(path, otelcol_bin="fake").cleanup()
     assert not candidate.exists()
     assert path.read_bytes() == b"active"
+    assert versions.read_bytes() == b"PALMIMO_PORTAL_VERSION=old\n"
     assert other.read_bytes() == b"unrelated"
 
 

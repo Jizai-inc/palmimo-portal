@@ -793,7 +793,8 @@
     "fileSize": "1 ファイルの上限（MB）",
     "backups": "古いファイルを残す数",
     "retention": "古いファイルを残す日数",
-    "endpoint": "送り先 URL",
+    "endpoint": "送り先のベース URL",
+    "endpointHint": "この URL の後ろに /v1/traces・/v1/metrics・/v1/logs を付けて送ります。",
     "headers": "ヘッダー",
     "headerName": "key",
     "headerValue": "value",
@@ -829,6 +830,7 @@
     "changeHeaderValue": "{{name}} の値を変える",
     "removeNamedHeader": "{{name}} を削除",
     "validation": {
+      "signal_path_in_endpoint": "末尾の /v1/traces・/v1/metrics・/v1/logs は不要です。Portal が自動で付けます。",
       "overlapping_path": "ファイルのパスの接頭辞が重ならないようにしてください。",
       "metrics_destination_required": "ホストの値を集めるには「メトリクス」を選んだ送り先が必要です。",
       "signal_required": "送り先の信号を 1 つ以上選んでください。",

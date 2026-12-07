@@ -117,6 +117,119 @@ async function editDestination(
   return screen.findByRole("alertdialog");
 }
 
+it("previews HTTP URLs for the selected signals as the base URL changes", async () => {
+  stub();
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const dialog = await editDestination(user, "Backend");
+  const endpoint = within(dialog).getByLabelText("Base URL");
+  await user.clear(endpoint);
+  await user.type(endpoint, "https://");
+  expect(within(dialog).queryByText(/https:\/\/.*\/v1\//)).not.toBeInTheDocument();
+  await user.type(endpoint, "h/otlp/");
+  for (const signal of ["traces", "logs", "metrics"]) {
+    expect(within(dialog).getByText(`https://h/otlp/v1/${signal}`)).toBeVisible();
+  }
+  await user.click(within(dialog).getByRole("checkbox", { name: "Logs" }));
+  expect(within(dialog).queryByText("https://h/otlp/v1/logs")).not.toBeInTheDocument();
+  expect(within(dialog).getByText("https://h/otlp/v1/traces")).toBeVisible();
+  expect(within(dialog).getByText("https://h/otlp/v1/metrics")).toBeVisible();
+});
+
+it.each(["new", "existing"])(
+  "associates a rejected HTTP endpoint with its field (%s destination)",
+  async (mode) => {
+    const view = fixture();
+    view.settings.destinations[1].otlp_http!.headers = [];
+    if (mode === "new") view.settings = structuredClone(view.defaults);
+    stub(view);
+    let rejected = false;
+    server.use(
+      http.put("*/api/v1/telemetry", async ({ request }) => {
+        const input = (await request.json()) as TelemetrySettingsInput;
+        const index = input.destinations.findIndex(
+          (destination) => destination.otlp_http?.endpoint === "https://h/otlp",
+        );
+        expect(index).toBe(1);
+        if (mode === "new")
+          expect(input.destinations[index]).not.toHaveProperty("id");
+        rejected = true;
+        return HttpResponse.json(
+          {
+            error: {
+              code: "validation_error",
+              params: {
+                location: `destinations.${index}.otlp_http.endpoint`,
+                reason: "signal_path_in_endpoint",
+              },
+            },
+          },
+          { status: 422 },
+        );
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithRouter(<TelemetryPanel />);
+    if (mode === "new") {
+      await user.click(
+        await screen.findByRole("button", { name: "Add destination" }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "HTTP (OTLP/HTTP)" }),
+      );
+    } else {
+      await editDestination(user, "Backend");
+    }
+    const dialog = screen.getByRole("alertdialog");
+    const endpoint = within(dialog).getByLabelText("Base URL");
+    await user.clear(endpoint);
+    await user.type(endpoint, "https://h/otlp");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(rejected).toBe(true));
+    await waitFor(() => expect(endpoint).toHaveAttribute("aria-invalid", "true"));
+    const descriptions = endpoint.getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)!);
+    const reason = descriptions.find(
+      (element) => element.getAttribute("role") === "alert",
+    );
+    expect(reason).toBeVisible();
+    expect(reason).toHaveTextContent(/\S/);
+    expect(endpoint.parentElement).toContainElement(reason!);
+  },
+);
+
+it("shows a signal path error and hides HTTP previews while typing", async () => {
+  const view = fixture();
+  view.settings.destinations[1].otlp_http!.headers = [];
+  stub(view);
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  const dialog = await editDestination(user, "Backend");
+  const endpoint = within(dialog).getByLabelText("Base URL");
+  await user.clear(endpoint);
+  await user.type(endpoint, "https://h/otlp");
+  expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+  expect(within(dialog).getByText("https://h/otlp/v1/traces")).toBeVisible();
+  for (const signal of ["traces", "metrics", "logs"]) {
+    await user.clear(endpoint);
+    await user.type(endpoint, `https://h/otlp/v1/${signal}/`);
+    const reason = within(dialog).getByRole("alert");
+    expect(reason).toBeVisible();
+    expect(reason).toHaveTextContent(/\S/);
+    expect(endpoint).toHaveAttribute("aria-invalid", "true");
+    expect(endpoint.getAttribute("aria-describedby")!.split(" ")).toContain(
+      reason.id,
+    );
+    expect(within(dialog).queryByRole("list")).not.toBeInTheDocument();
+  }
+  await user.clear(endpoint);
+  await user.type(endpoint, "https://h/otlp");
+  expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+  expect(endpoint).not.toHaveAttribute("aria-invalid", "true");
+  expect(within(dialog).getByText("https://h/otlp/v1/traces")).toBeVisible();
+});
+
 it("offers only platform update when the Collector is absent", async () => {
   stub({ ...fixture(), available: false });
   renderWithRouter(<TelemetryPanel />);
@@ -245,7 +358,7 @@ it.each([false, true])(
     const user = userEvent.setup();
     renderWithRouter(<TelemetryPanel />);
     const dialog = await editDestination(user, "Backend");
-    const endpoint = within(dialog).getByLabelText("Endpoint URL");
+    const endpoint = within(dialog).getByLabelText("Base URL");
     await user.clear(endpoint);
     await user.type(endpoint, "https://typo.example.com");
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
@@ -305,12 +418,12 @@ it.each(["Local files", "HTTP (OTLP/HTTP)"])(
     });
     expect(
       within(dialog).getByLabelText(
-        kind === "Local files" ? "File location" : "Endpoint URL",
+        kind === "Local files" ? "File location" : "Base URL",
       ),
     ).toBeVisible();
     await user.type(
       within(dialog).getByLabelText(
-        kind === "Local files" ? "File location" : "Endpoint URL",
+        kind === "Local files" ? "File location" : "Base URL",
       ),
       kind === "Local files" ? "expo/" : "https://new.example.com",
     );
@@ -395,7 +508,7 @@ it.each(["error", "applying"])(
     const user = userEvent.setup();
     const { queryClient } = renderWithRouter(<TelemetryPanel />);
     const dialog = await editDestination(user, "Backend");
-    const endpoint = within(dialog).getByLabelText("Endpoint URL");
+    const endpoint = within(dialog).getByLabelText("Base URL");
     await user.clear(endpoint);
     await user.type(endpoint, "https://other.example.com");
     await user.type(

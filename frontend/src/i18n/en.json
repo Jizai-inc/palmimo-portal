@@ -793,7 +793,8 @@
     "fileSize": "Max file size (MB)",
     "backups": "Old files to keep",
     "retention": "Days to keep old files",
-    "endpoint": "Endpoint URL",
+    "endpoint": "Base URL",
+    "endpointHint": "Sends to this URL with /v1/traces, /v1/metrics, or /v1/logs appended.",
     "headers": "Headers",
     "headerName": "Key",
     "headerValue": "Value",
@@ -829,6 +830,7 @@
     "changeHeaderValue": "Change value for {{name}}",
     "removeNamedHeader": "Remove {{name}}",
     "validation": {
+      "signal_path_in_endpoint": "Remove the trailing /v1/traces, /v1/metrics, or /v1/logs. Portal adds it automatically.",
       "overlapping_path": "File path prefixes must not overlap.",
       "metrics_destination_required": "Host metrics require a destination with Metrics selected.",
       "signal_required": "Select at least one signal for a destination.",

@@ -255,6 +255,47 @@ def test_telemetry_validation_reports_the_violating_field(client: TestClient, ad
     assert adapters.telemetry_store.content is None
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "status"),
+    [
+        ("https://h/v1/logs", 422),
+        ("https://h/v1/traces/", 422),
+        ("https://h/otlp/v1/metrics", 422),
+        ("https://h/otlp", 200),
+    ],
+)
+def test_telemetry_put_rejects_signal_paths_in_http_endpoints(
+    client: TestClient, adapters: FakeAdapterBundle, endpoint: str, status: int
+) -> None:
+    _login(client, adapters)
+    raw = _settings(http=True)
+    raw["destinations"][1]["otlp_http"]["endpoint"] = endpoint
+    response = client.put(URL, json=raw, headers=CSRF_HEADERS)
+    assert response.status_code == status
+    if status == 422:
+        assert response.json()["error"] == {
+            "code": "validation_error",
+            "params": {"location": "destinations.1.otlp_http.endpoint", "reason": "signal_path_in_endpoint"},
+        }
+        assert adapters.telemetry_store.content is None
+
+
+def test_telemetry_saved_signal_path_remains_readable_and_renders_as_base_url(
+    client: TestClient, adapters: FakeAdapterBundle
+) -> None:
+    _login(client, adapters)
+    raw = _settings(http=True)
+    raw["destinations"][1]["id"] = "backend1"
+    raw["destinations"][1]["otlp_http"]["endpoint"] = "https://h/otlp/v1/logs/"
+    adapters.telemetry_store.content = json.dumps({"schema": 1, **raw}).encode()
+    response = client.get(URL)
+    assert response.status_code == 200
+    assert response.json()["status"]["saved_unreadable"] is False
+    assert response.json()["settings"]["destinations"][1]["otlp_http"]["endpoint"] == "https://h/otlp/v1/logs/"
+    config = json.loads(render_collector_config(settings_from_json(adapters.telemetry_store.content)))
+    assert config["exporters"]["otlp_http/backend1"]["endpoint"] == "https://h/otlp"
+
+
 @pytest.mark.parametrize("gate", ["provisioning", "authentication", "initial", "csrf"])
 @pytest.mark.parametrize("method", ["GET", "PUT"])
 def test_telemetry_routes_enforce_provisioning_authentication_full_session_and_csrf(

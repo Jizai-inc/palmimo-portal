@@ -16,7 +16,7 @@ from palmimo_portal.core.telemetry import (
     settings_from_json,
     settings_to_json,
 )
-from palmimo_portal.ports import Identity, PolkitDeniedError
+from palmimo_portal.ports import Identity, PlatformInstalled, PolkitDeniedError
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 
 
@@ -66,6 +66,7 @@ def test_telemetry_get_returns_defaults_and_availability(
     assert body["available"] is available
     assert body["settings"] == body["defaults"] == _settings()
     assert body["status"] == {
+        "journald_readable": None,
         "unit": {"active_state": "active", "sub_state": "running"},
         "source": "default",
         "reason": reason,
@@ -758,3 +759,78 @@ def test_recovery_failures_return_typed_errors(
         "telemetry_apply_timeout" if failure == "restart_timeout" else "telemetry_storage_failed"
     )
     assert adapters.telemetry_store.pending is not None
+
+
+@pytest.mark.parametrize("platform_version", [None, 12, 13, 14])
+def test_power_capability_and_applied_config_follow_installed_platform(
+    client: TestClient, adapters: FakeAdapterBundle, platform_version: int | None
+) -> None:
+    _login(client, adapters)
+    adapters.platform.installed = (
+        PlatformInstalled(platform_version, "2026-01-01T00:00:00Z", "0" * 64) if platform_version is not None else None
+    )
+    supported = platform_version is not None and platform_version >= 13
+    assert client.get(URL).json()["power_available"] is supported
+    raw = _settings()
+    raw["host_metrics"].update(enabled=True, scrapers=["cpu", "power"])
+    response = client.put(URL, json=raw, headers=CSRF_HEADERS)
+    if not supported:
+        assert response.status_code == 422
+        assert response.json()["error"]["params"]["reason"] == "power_unavailable"
+        assert adapters.telemetry_store.content is None
+        return
+    assert response.status_code == 200
+    assert response.json()["status"]["applied"]
+    config = json.loads(adapters.telemetry_config.content or b"{}")
+    assert ("journald/power" in config["receivers"]) is supported
+
+
+@pytest.mark.parametrize("scrapers", [["power"], ["cpu", "power"]])
+def test_power_save_requires_a_log_destination(
+    client: TestClient, adapters: FakeAdapterBundle, scrapers: list[str]
+) -> None:
+    _login(client, adapters)
+    adapters.platform.installed = PlatformInstalled(13, "", "")
+    raw = _settings()
+    raw["host_metrics"].update(enabled=True, scrapers=scrapers)
+    raw["destinations"][0]["signals"] = ["metrics"]
+    response = client.put(URL, json=raw, headers=CSRF_HEADERS)
+    assert response.status_code == 422
+    assert response.json()["error"]["params"] == {
+        "location": "host_metrics.scrapers",
+        "reason": "logs_destination_required",
+    }
+    assert adapters.telemetry_store.content is None
+
+
+@pytest.mark.parametrize("platform_version", [None, 12])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_unsupported_power_is_rejected_before_requiring_logs(
+    client: TestClient, adapters: FakeAdapterBundle, platform_version: int | None, enabled: bool
+) -> None:
+    _login(client, adapters)
+    adapters.platform.installed = PlatformInstalled(platform_version, "", "") if platform_version is not None else None
+    raw = _settings()
+    raw["host_metrics"].update(enabled=enabled, scrapers=["cpu", "power"])
+    raw["destinations"][0]["signals"] = ["metrics"]
+    response = client.put(URL, json=raw, headers=CSRF_HEADERS)
+    assert response.status_code == 422
+    assert response.json()["error"]["params"]["reason"] == "power_unavailable"
+    assert adapters.telemetry_store.content is None
+
+
+@pytest.mark.parametrize(("readable", "current"), [(True, True), (False, True), (None, True), (False, False)])
+def test_telemetry_reports_journal_readability_for_the_current_invocation(
+    client: TestClient, adapters: FakeAdapterBundle, readable: bool | None, current: bool
+) -> None:
+    _login(client, adapters)
+    launcher = adapters.telemetry_runtime.launcher
+    assert launcher is not None
+    adapters.telemetry_runtime.launcher = replace(
+        launcher,
+        journald_readable=readable,
+        invocation_id=adapters.telemetry_unit.current.invocation_id if current else "f" * 32,
+    )
+    response = client.get(URL)
+    assert response.status_code == 200
+    assert response.json()["status"]["journald_readable"] is (readable if current else None)

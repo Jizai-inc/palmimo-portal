@@ -282,7 +282,11 @@ class LocalTelemetryRuntimePort:
                 return None
             if not isinstance(raw["invocation_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", raw["invocation_id"]):
                 return None
-            return TelemetryLauncherStatus(**{key: raw[key] for key in ("source", "reason", "sha256", "invocation_id")})
+            readable = raw.get("journald_readable")
+            return TelemetryLauncherStatus(
+                **{key: raw[key] for key in ("source", "reason", "sha256", "invocation_id")},
+                journald_readable=readable if type(readable) is bool else None,
+            )
         except (OSError, ValueError, UnicodeError, RecursionError):
             return None
 

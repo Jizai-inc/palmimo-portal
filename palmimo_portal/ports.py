@@ -1846,6 +1846,7 @@ class TelemetryLauncherStatus:
     reason: Literal["missing", "unreadable", "invalid", "validate_timeout", "unknown"] | None
     sha256: str
     invocation_id: str
+    journald_readable: bool | None = None
 
 
 class TelemetryConfigRejectedError(Exception):

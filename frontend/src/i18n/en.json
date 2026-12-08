@@ -778,6 +778,8 @@
     "scraperSystemDescription": "Time since boot",
     "scraperPower": "Power",
     "scraperPowerDescription": "Records when the supply voltage drops",
+    "powerRemovedOnSave": "This device’s platform does not support power records. Saving will remove Power.",
+    "noScrapers": "No items selected",
     "powerUnreadable": "Power records could not be read",
     "powerUpdateRequired": "A platform update is required",
     "scraperTemperature": "Temperature",
@@ -834,6 +836,7 @@
     "changeHeaderValue": "Change value for {{name}}",
     "removeNamedHeader": "Remove {{name}}",
     "validation": {
+      "scraper_required": "Select at least one item to collect.",
       "signal_path_in_endpoint": "Remove the trailing /v1/traces, /v1/metrics, or /v1/logs. Portal adds it automatically.",
       "overlapping_path": "File path prefixes must not overlap.",
       "logs_destination_required": "Power records require a destination with Logs selected.",

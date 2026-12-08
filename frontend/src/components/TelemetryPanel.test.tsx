@@ -1111,10 +1111,11 @@ it.each([
   [true, true, true, false, true],
   [true, true, true, true, false],
   [true, true, true, null, false],
-  [false, true, true, false, false],
+  [false, true, true, false, true],
   [true, false, true, false, false],
   [true, true, false, false, false],
-] as const)("shows unreadable power status only for active power records (%s, %s, %s, %s)",
+] as const)(
+  "shows power warnings for unavailable or unreadable power records (%s, %s, %s, %s)",
   async (supported, enabled, selected, readable, warns) => {
     const view = fixture();
     view.power_available = supported;
@@ -1124,8 +1125,61 @@ it.each([
     stub(view);
     renderWithRouter(<TelemetryPanel />);
     await screen.findAllByRole("button", { name: "Edit" });
-    const section = screen.getByRole("heading", { name: "Device metrics" }).closest("section")!;
+    const section = screen
+      .getByRole("heading", { name: "Device metrics" })
+      .closest("section")!;
     if (warns) expect(within(section).getByRole("status")).toBeVisible();
     else expect(within(section).queryByRole("status")).not.toBeInTheDocument();
+  },
+);
+
+it.each([
+  ["edit", false],
+  ["reapply", false],
+  ["edit", true],
+] as const)(
+  "blocks saving when no available host items remain (%s, %s)",
+  async (entry, supported) => {
+    const view = fixture();
+    view.power_available = supported;
+    view.settings.host_metrics.enabled = true;
+    view.settings.host_metrics.scrapers = supported ? ["cpu"] : ["power"];
+    view.status.applied = false;
+    const { requests } = stub(view);
+    const user = userEvent.setup();
+    renderWithRouter(<TelemetryPanel />);
+    await screen.findAllByRole("button", { name: "Edit" });
+    if (!supported) {
+      const section = screen
+        .getByRole("heading", { name: "Device metrics" })
+        .closest("section")!;
+      expect(within(section).getByRole("status")).toBeVisible();
+    }
+    if (entry === "reapply")
+      await user.click(screen.getByRole("button", { name: "Apply again" }));
+    else await user.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    const dialog = await screen.findByRole("alertdialog");
+    if (supported)
+      await user.click(within(dialog).getByRole("checkbox", { name: "CPU" }));
+    else {
+      expect(within(dialog).getByRole("status")).toBeVisible();
+      expect(
+        within(dialog).getByRole("checkbox", { name: "Power" }),
+      ).not.toBeChecked();
+    }
+    const interval = within(dialog).getByLabelText(
+      "Collection interval (seconds)",
+    );
+    await user.clear(interval);
+    await user.type(interval, "31");
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription();
+    await user.click(save);
+    expect(requests).toHaveLength(0);
+    await user.click(within(dialog).getByRole("checkbox", { name: "CPU" }));
+    await user.click(save);
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].host_metrics.scrapers).toEqual(["cpu"]);
   },
 );

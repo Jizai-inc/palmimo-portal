@@ -314,9 +314,11 @@ def test_shared_lock_probes_do_not_report_each_other_as_an_apply(
         assert [future.result(timeout=3) for future in futures] == [False, False]
 
 
-@pytest.mark.parametrize("readable", [True, False, None, "false", 0])
+@pytest.mark.parametrize(
+    ("readable", "expected"), [(True, True), (False, False), (None, None), ("false", None), (0, None)]
+)
 def test_launcher_status_reports_journal_readability_without_rejecting_older_status(
-    tmp_path: Path, readable: object
+    tmp_path: Path, readable: object, expected: bool | None
 ) -> None:
     path = tmp_path / "status.json"
     raw: dict[str, Any] = {"source": "portal", "reason": None, "sha256": "a" * 64, "invocation_id": "b" * 32}
@@ -327,4 +329,4 @@ def test_launcher_status_reports_journal_readability_without_rejecting_older_sta
         otelcol_bin="/nonexistent/otelcol", status_path=path, health_url="http://127.0.0.1:13133"
     ).launcher_status()
     assert status is not None
-    assert status.journald_readable is (readable if type(readable) is bool else None)
+    assert status.journald_readable is expected

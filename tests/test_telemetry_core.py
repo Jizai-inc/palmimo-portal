@@ -296,11 +296,13 @@ def test_corrupt_saved_json_raises_storage_error(payload: bytes) -> None:
         settings_from_json(payload)
 
 
-@pytest.mark.parametrize("change", ["id", "keep", "range", "extra", "host_type", "signals_type"])
+@pytest.mark.parametrize("change", ["id", "reserved_id", "keep", "range", "extra", "host_type", "signals_type"])
 def test_saved_json_validates_shape_and_ranges(change: str) -> None:
     raw = json.loads(settings_to_json(default_settings()))
     if change == "id":
         raw["destinations"][0]["id"] = "../escape"
+    elif change == "reserved_id":
+        raw["destinations"][0]["id"] = "journald"
     elif change == "keep":
         raw = request(http=True)
         raw["schema"] = 1

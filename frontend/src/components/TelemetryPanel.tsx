@@ -136,6 +136,10 @@ export function TelemetryPanel() {
     wasApplying.current = false;
   }, [view, query.error, saving, session, t]);
   const busy = saving || !!view?.status.applying;
+  const visibleScrapers =
+    view?.settings.host_metrics.scrapers.filter(
+      (scraper) => view.power_available || scraper !== "power",
+    ) ?? [];
   const open = (
     mode: EditSession["mode"],
     key?: number,
@@ -238,15 +242,19 @@ export function TelemetryPanel() {
           <TelemetryStatus
             view={view}
             busy={busy}
-            onReapply={() =>
-              void save(
-                formFromView(
-                  view.settings,
-                  view.settings,
-                  view.power_available,
-                ),
+            onReapply={() => {
+              const draft = formFromView(
+                view.settings,
+                view.settings,
+                view.power_available,
+              );
+              if (
+                draft.host_metrics.enabled &&
+                !draft.host_metrics.scrapers.length
               )
-            }
+                open("metrics");
+              else void save(draft);
+            }}
           />
           {notice ? (
             <p role="status" className="text-sm text-muted-foreground">
@@ -267,18 +275,16 @@ export function TelemetryPanel() {
             <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-3.5 text-sm">
               <span>
                 {view.settings.host_metrics.enabled
-                  ? t("telemetry.metricsSummary", {
-                      seconds: view.settings.host_metrics.interval_seconds,
-                      items: view.settings.host_metrics.scrapers
-                        .filter(
-                          (scraper) =>
-                            view.power_available || scraper !== "power",
-                        )
-                        .map((item) =>
-                          scraperLabel(t, item as (typeof SCRAPERS)[number]),
-                        )
-                        .join(" · "),
-                    })
+                  ? visibleScrapers.length
+                    ? t("telemetry.metricsSummary", {
+                        seconds: view.settings.host_metrics.interval_seconds,
+                        items: visibleScrapers
+                          .map((item) =>
+                            scraperLabel(t, item as (typeof SCRAPERS)[number]),
+                          )
+                          .join(" · "),
+                      })
+                    : t("telemetry.noScrapers")
                   : t("telemetry.off")}
               </span>
               <Button
@@ -290,13 +296,20 @@ export function TelemetryPanel() {
                 {t("common.edit")}
               </Button>
             </div>
-            {view.power_available && view.settings.host_metrics.enabled &&
-              view.settings.host_metrics.scrapers.includes("power") &&
-              view.status.journald_readable === false ? (
-                <p role="status" className="text-sm text-warning-foreground">
-                  {t("telemetry.powerUnreadable")}
-                </p>
-              ) : null}
+            {!view.power_available &&
+            view.settings.host_metrics.scrapers.includes("power") ? (
+              <p role="status" className="text-sm text-warning-foreground">
+                {t("telemetry.powerRemovedOnSave")}
+              </p>
+            ) : null}
+            {view.power_available &&
+            view.settings.host_metrics.enabled &&
+            view.settings.host_metrics.scrapers.includes("power") &&
+            view.status.journald_readable === false ? (
+              <p role="status" className="text-sm text-warning-foreground">
+                {t("telemetry.powerUnreadable")}
+              </p>
+            ) : null}
           </section>
           <section className="flex min-w-0 flex-col gap-3.5">
             <SectionHeader
@@ -567,6 +580,8 @@ function validationReason(
       return t("telemetry.validation.signal_path_in_endpoint");
     case "overlapping_path":
       return t("telemetry.validation.overlapping_path");
+    case "scraper_required":
+      return t("telemetry.validation.scraper_required");
     case "power_unavailable":
       return t("telemetry.powerUpdateRequired");
     case "logs_destination_required":
@@ -612,6 +627,7 @@ function TelemetryEditDialog({
   const blockedId = useId();
   const scraperDescriptionId = useId();
   const { draft, mode } = session;
+  const removingPower = !powerAvailable && session.base.host_metrics.scrapers.includes("power");
   const destination = draft.destinations.find(
     (item) => item.key === session.key,
   );
@@ -652,29 +668,31 @@ function TelemetryEditDialog({
       ),
   );
   const blocked =
-    diskBudget(submitted) > 2048
-      ? t("telemetry.validation.disk_budget_exceeded")
-      : !submitted.destinations.length
-        ? t("telemetry.noDestinations")
-        : missingHeaders
-          ? t("telemetry.missingHeaderValue")
-          : !submitted.destinations.some((item) => item.signals.length)
-            ? t("telemetry.validation.signal_required")
-            : submitted.host_metrics.enabled &&
-                submitted.host_metrics.scrapers.includes("power") &&
-                !submitted.destinations.some((item) =>
-                  item.signals.includes("logs"),
-                )
-              ? t("telemetry.validation.logs_destination_required")
+    submitted.host_metrics.enabled && !submitted.host_metrics.scrapers.length
+      ? t("telemetry.validation.scraper_required")
+      : diskBudget(submitted) > 2048
+        ? t("telemetry.validation.disk_budget_exceeded")
+        : !submitted.destinations.length
+          ? t("telemetry.noDestinations")
+          : missingHeaders
+            ? t("telemetry.missingHeaderValue")
+            : !submitted.destinations.some((item) => item.signals.length)
+              ? t("telemetry.validation.signal_required")
               : submitted.host_metrics.enabled &&
-                  submitted.host_metrics.scrapers.some(
-                    (scraper) => scraper !== "power",
-                  ) &&
+                  submitted.host_metrics.scrapers.includes("power") &&
                   !submitted.destinations.some((item) =>
-                    item.signals.includes("metrics"),
+                    item.signals.includes("logs"),
                   )
-                ? t("telemetry.validation.metrics_destination_required")
-                : null;
+                ? t("telemetry.validation.logs_destination_required")
+                : submitted.host_metrics.enabled &&
+                    submitted.host_metrics.scrapers.some(
+                      (scraper) => scraper !== "power",
+                    ) &&
+                    !submitted.destinations.some((item) =>
+                      item.signals.includes("metrics"),
+                    )
+                  ? t("telemetry.validation.metrics_destination_required")
+                  : null;
   const location =
     error instanceof PortalApiError &&
     error.code === "validation_error" &&
@@ -826,7 +844,11 @@ function TelemetryEditDialog({
                               >
                                 <p>{scraperDescription(t, scraper)}</p>
                                 {scraper === "power" && !powerAvailable ? (
-                                  <p>{t("telemetry.powerUpdateRequired")}</p>
+                                  <p role={removingPower ? "status" : undefined}>
+                                    {t(removingPower
+                                      ? "telemetry.powerRemovedOnSave"
+                                      : "telemetry.powerUpdateRequired")}
+                                  </p>
                                 ) : null}
                                 <p className="flex flex-wrap gap-1.5 font-mono text-xs">
                                   {abbreviatedMetricNames(

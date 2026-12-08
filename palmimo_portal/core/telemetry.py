@@ -18,6 +18,7 @@ POWER_MIN_PLATFORM_VERSION = 13
 TELEMETRY_LOG_ROOT = "/var/log/palmimo/telemetry"
 SCRAPERS = ("cpu", "memory", "load", "filesystem", "network", "paging", "processes", "system", "temperature", "power")
 _PREFIX = re.compile(r"(?:[a-z0-9][a-z0-9_-]{0,31}/){0,2}(?:[a-z0-9][a-z0-9_-]{0,31})?")
+_RESERVED_IDS = frozenset({"journald"})
 _ID = re.compile(r"(?:local|[a-z0-9]{8})")
 _SIGNAL_PATH = re.compile(r"/v1/(?:traces|metrics|logs)/*$")
 
@@ -203,7 +204,7 @@ def _parse(
     if not stored and not power_available and "power" in host_metrics.scrapers:
         _fail("host_metrics.scrapers", "power_unavailable")
     old = {d.id: d for d in previous.destinations} if previous else {}
-    reserved = set(old)
+    reserved = set(old) | _RESERVED_IDS
     seen: set[str] = set()
     paths: set[str] = set()
     destinations = []
@@ -222,7 +223,11 @@ def _parse(
         destination_id = common.get("id")
         prior = None
         if "id" in common:
-            if not isinstance(destination_id, str) or not _ID.fullmatch(destination_id):
+            if (
+                not isinstance(destination_id, str)
+                or not _ID.fullmatch(destination_id)
+                or destination_id in _RESERVED_IDS
+            ):
                 _fail(f"{path}.id", "invalid_id")
             if destination_id in seen:
                 _fail(f"{path}.id", "duplicate_id")

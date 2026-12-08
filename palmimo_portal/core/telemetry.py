@@ -386,7 +386,10 @@ def render_collector_config(settings: TelemetrySettings, *, platform_version: in
             "storage": "file_storage/journald",
             "convert_to_semantic_conventions": True,
         }
-        extensions["file_storage/journald"] = {"directory": "/var/lib/palmimo/otelcol-state/queue/journald"}
+        extensions["file_storage/journald"] = {
+            "directory": "/var/lib/palmimo/otelcol-state/queue/journald",
+            "create_directory": True,
+        }
     exporters: dict[str, Any] = {}
     routes: dict[str, list[str]] = {signal: [] for signal in SIGNALS}
     for destination in settings.destinations:

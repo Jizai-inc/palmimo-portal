@@ -398,7 +398,8 @@ def test_power_renders_canonical_journal_and_log_routes(platform_version: int, l
         "convert_to_semantic_conventions": True,
     }
     assert config["extensions"]["file_storage/journald"] == {
-        "directory": "/var/lib/palmimo/otelcol-state/queue/journald"
+        "directory": "/var/lib/palmimo/otelcol-state/queue/journald",
+        "create_directory": True,
     }
     assert "file_storage/journald" in config["service"]["extensions"]
     pipelines = config["service"]["pipelines"]

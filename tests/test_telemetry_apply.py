@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 
 from palmimo_portal.adapters.telemetry import FileTelemetryConfigPort
-from palmimo_portal.core.telemetry import default_settings, render_collector_config, settings_to_json
+from palmimo_portal.core.telemetry import default_settings, render_collector_config, resolve_settings, settings_to_json
 from palmimo_portal.core.telemetry_apply import TelemetryApplyError
 from palmimo_portal.ports import AdapterUnavailableError, PlatformInstalled
 from palmimo_portal.testing.fakes import FakeAdapterBundle
@@ -292,8 +292,11 @@ def test_startup_reconciles_power_receiver_after_platform_changes(
     adapters.platform.installed = PlatformInstalled(before, "", "") if before is not None else None
     raw = changed_settings()
     raw["host_metrics"].update(enabled=True, scrapers=["power"])
-    app.state.telemetry_service.apply(raw)
-    saved = adapters.telemetry_store.content
+    settings = resolve_settings(raw, default_settings())
+    saved = settings_to_json(settings)
+    adapters.telemetry_store.content = saved
+    adapters.telemetry_config.content = render_collector_config(settings, platform_version=before)
+    adapters.telemetry_runtime.restarted()
     adapters.platform.installed = PlatformInstalled(after, "", "") if after is not None else None
     app.state.telemetry_service.reconcile()
     config = json.loads(adapters.telemetry_config.content or b"{}")

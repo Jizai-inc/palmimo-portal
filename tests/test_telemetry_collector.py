@@ -60,11 +60,13 @@ def _render(tmp_path: Path, *, full: bool, power: bool = False) -> Path:
         raw["host_metrics"].update(enabled=True, scrapers=["power"])
     settings = resolve_settings(raw, default_settings(), id_factory=lambda: next(ids))
     text = render_collector_config(settings, platform_version=13 if power else None).decode()
-    # The launcher creates file parents on the device; the queue directory is created by the Collector.
+    # The image launcher creates file parents and journal storage before validation.
     text = text.replace("/var/log/palmimo/telemetry", str(tmp_path / "log"))
     text = text.replace("/var/lib/palmimo/otelcol-state/queue", str(tmp_path / "queue"))
     for parent in {Path(e["path"]).parent for e in json.loads(text)["exporters"].values() if "path" in e}:
         parent.mkdir(parents=True, exist_ok=True)
+    if power:
+        (tmp_path / "queue" / "journald").mkdir(parents=True, exist_ok=True)
     config = tmp_path / "config.yaml"
     config.write_text(text)
     return config

@@ -778,6 +778,7 @@
     "scraperSystemDescription": "Time since boot",
     "scraperPower": "Power",
     "scraperPowerDescription": "Records when the supply voltage drops",
+    "powerUnreadable": "Power records could not be read",
     "powerUpdateRequired": "A platform update is required",
     "scraperTemperature": "Temperature",
     "scraperTemperatureDescription": "Board temperature",

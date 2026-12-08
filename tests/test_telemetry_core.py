@@ -439,8 +439,8 @@ def test_power_only_omits_empty_host_metrics_receiver(platform_version: int | No
     assert all("host_metrics" not in p["receivers"] for p in config["service"]["pipelines"].values())
 
 
-def test_new_defaults_include_power_without_changing_saved_scrapers() -> None:
-    assert "power" in default_settings().host_metrics.scrapers
+def test_new_defaults_exclude_power_without_changing_saved_scrapers() -> None:
+    assert "power" not in default_settings().host_metrics.scrapers
     raw = request()
     raw["host_metrics"]["scrapers"] = ["cpu", "temperature"]
     assert settings_from_json(settings_to_json(resolved(raw))).host_metrics.scrapers == ("cpu", "temperature")

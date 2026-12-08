@@ -112,6 +112,7 @@ class TelemetryUnitView(TelemetryModel):
 
 
 class TelemetryStatusView(TelemetryModel):
+    journald_readable: bool | None
     unit: TelemetryUnitView
     source: Literal["portal", "default", "unknown"]
     reason: Literal["missing", "unreadable", "invalid", "validate_timeout", "unknown"] | None
@@ -180,6 +181,11 @@ def _view(snapshot: TelemetrySnapshot) -> TelemetryView:
         settings=_public_settings(snapshot.settings),
         defaults=_public_settings(default_settings()),
         status=TelemetryStatusView(
+            journald_readable=(
+                snapshot.launcher.journald_readable
+                if snapshot.launcher and snapshot.launcher.invocation_id == snapshot.unit.invocation_id
+                else None
+            ),
             unit=TelemetryUnitView(active_state=snapshot.unit.active_state, sub_state=snapshot.unit.sub_state),
             source=snapshot.launcher.source if snapshot.launcher else "unknown",
             reason=snapshot.launcher.reason if snapshot.launcher else None,

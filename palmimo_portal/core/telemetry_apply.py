@@ -158,7 +158,7 @@ class TelemetryService:
             snapshot = self._snapshot(previous, unreadable)
             if not snapshot.available:
                 raise TelemetryApplyError("telemetry_unavailable")
-            settings = resolve_settings(raw, snapshot.settings)
+            settings = resolve_settings(raw, snapshot.settings, power_available=snapshot.power_available)
             saved = settings_to_json(settings)
             generated = self._render_config(settings)
             old_config = self.config.read()

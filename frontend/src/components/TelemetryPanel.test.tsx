@@ -66,6 +66,7 @@ function fixture(): TelemetryView {
       ],
     },
     status: {
+      journald_readable: null,
       applied: true,
       applying: false,
       saved_unreadable: false,
@@ -1052,15 +1053,13 @@ it("keeps a successful save when the refresh after it fails", async () => {
 });
 
 it.each([false, true])(
-  "gates Power selection on platform capability (%s)",
+  "gates Power selection and saved content on platform capability (%s)",
   async (supported) => {
     const view = fixture();
     view.power_available = supported;
     view.settings.host_metrics.enabled = true;
-    view.settings.host_metrics.scrapers = [];
-    view.settings.destinations.forEach((destination) => {
-      destination.signals = ["logs"];
-    });
+    view.settings.host_metrics.scrapers = supported ? ["cpu"] : ["cpu", "power"];
+    if (!supported) view.settings.destinations.forEach((destination) => { destination.signals = ["metrics"]; });
     const { requests } = stub(view);
     const user = userEvent.setup();
     renderWithRouter(<TelemetryPanel />);
@@ -1069,17 +1068,22 @@ it.each([false, true])(
     );
     const dialog = await screen.findByRole("alertdialog");
     const power = within(dialog).getByRole("checkbox", { name: "Power" });
-    if (supported) expect(power).toBeEnabled();
-    else {
+    expect(power).not.toBeChecked();
+    if (supported) {
+      expect(power).toBeEnabled();
+      await user.click(power);
+    } else {
       expect(power).toBeDisabled();
       expect(power).toHaveAccessibleDescription();
     }
-    await user.click(power);
-    if (supported) {
-      await user.click(within(dialog).getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(requests).toHaveLength(1));
-      expect(requests[0].host_metrics.scrapers).toContain("power");
-    } else expect(requests).toHaveLength(0);
+    const interval = within(dialog).getByLabelText(
+      "Collection interval (seconds)",
+    );
+    await user.clear(interval);
+    await user.type(interval, "31");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].host_metrics.scrapers.includes("power")).toBe(supported);
   },
 );
 
@@ -1101,3 +1105,27 @@ it("blocks saving power when no destination receives logs", async () => {
   ).toHaveAccessibleDescription();
   expect(requests).toHaveLength(0);
 });
+
+
+it.each([
+  [true, true, true, false, true],
+  [true, true, true, true, false],
+  [true, true, true, null, false],
+  [false, true, true, false, false],
+  [true, false, true, false, false],
+  [true, true, false, false, false],
+] as const)("shows unreadable power status only for active power records (%s, %s, %s, %s)",
+  async (supported, enabled, selected, readable, warns) => {
+    const view = fixture();
+    view.power_available = supported;
+    view.settings.host_metrics.enabled = enabled;
+    view.settings.host_metrics.scrapers = selected ? ["cpu", "power"] : ["cpu"];
+    view.status.journald_readable = readable;
+    stub(view);
+    renderWithRouter(<TelemetryPanel />);
+    await screen.findAllByRole("button", { name: "Edit" });
+    const section = screen.getByRole("heading", { name: "Device metrics" }).closest("section")!;
+    if (warns) expect(within(section).getByRole("status")).toBeVisible();
+    else expect(within(section).queryByRole("status")).not.toBeInTheDocument();
+  },
+);

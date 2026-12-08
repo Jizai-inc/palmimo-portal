@@ -312,3 +312,19 @@ def test_shared_lock_probes_do_not_report_each_other_as_an_apply(
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(store.is_locked) for _ in range(2)]
         assert [future.result(timeout=3) for future in futures] == [False, False]
+
+
+@pytest.mark.parametrize("readable", [True, False, None, "false", 0])
+def test_launcher_status_reports_journal_readability_without_rejecting_older_status(
+    tmp_path: Path, readable: object
+) -> None:
+    path = tmp_path / "status.json"
+    raw: dict[str, Any] = {"source": "portal", "reason": None, "sha256": "a" * 64, "invocation_id": "b" * 32}
+    if readable is not None:
+        raw["journald_readable"] = readable
+    path.write_text(json.dumps(raw))
+    status = LocalTelemetryRuntimePort(
+        otelcol_bin="/nonexistent/otelcol", status_path=path, health_url="http://127.0.0.1:13133"
+    ).launcher_status()
+    assert status is not None
+    assert status.journald_readable is (readable if type(readable) is bool else None)

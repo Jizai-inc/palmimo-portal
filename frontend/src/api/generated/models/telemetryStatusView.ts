@@ -12,6 +12,7 @@ export interface TelemetryStatusView {
   applied: boolean;
   applying: boolean;
   healthy: boolean;
+  journald_readable: boolean | null;
   reason: TelemetryStatusViewReason;
   saved_unreadable: boolean;
   source: TelemetryStatusViewSource;

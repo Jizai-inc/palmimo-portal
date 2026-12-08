@@ -103,11 +103,14 @@ export interface TelemetryDraft {
 export function formFromView(
   settings: TelemetrySettingsView,
   saved: TelemetrySettingsView = settings,
+  powerAvailable = true,
 ): TelemetryDraft {
   return {
     host_metrics: {
       ...settings.host_metrics,
-      scrapers: [...settings.host_metrics.scrapers],
+      scrapers: settings.host_metrics.scrapers.filter(
+        (scraper) => powerAvailable || scraper !== "power",
+      ),
     },
     destinations: settings.destinations.map((destination, key) => {
       const existing =
@@ -165,11 +168,14 @@ export function headerKept(
   );
 }
 
-export function formToInput(draft: TelemetryDraft): TelemetrySettingsInput {
+export function formToInput(
+  draft: TelemetryDraft,
+  powerAvailable = true,
+): TelemetrySettingsInput {
   return {
     host_metrics: {
       ...draft.host_metrics,
-      scrapers: [...draft.host_metrics.scrapers].sort(),
+      scrapers: draft.host_metrics.scrapers.filter((scraper) => powerAvailable || scraper !== "power").sort(),
     },
     destinations: draft.destinations.map((destination) => ({
       ...(destination.id ? { id: destination.id } : {}),

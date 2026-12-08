@@ -2985,6 +2985,17 @@
             "title": "Healthy",
             "type": "boolean"
           },
+          "journald_readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journald Readable"
+          },
           "reason": {
             "anyOf": [
               {
@@ -3021,6 +3032,7 @@
           }
         },
         "required": [
+          "journald_readable",
           "unit",
           "source",
           "reason",

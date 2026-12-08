@@ -48,7 +48,7 @@ class TelemetryHeader:
 class HostMetrics:
     enabled: bool = False
     interval_seconds: int = 30
-    scrapers: tuple[str, ...] = ("cpu", "memory", "load", "filesystem", "network", "temperature", "power")
+    scrapers: tuple[str, ...] = ("cpu", "memory", "load", "filesystem", "network", "temperature")
 
 
 @dataclass(frozen=True)
@@ -189,6 +189,7 @@ def _parse(
     *,
     stored: bool,
     id_factory: Callable[[], str],
+    power_available: bool = True,
 ) -> TelemetrySettings:
     root = _object(raw, "settings", {"host_metrics", "destinations"})
     host = _object(root["host_metrics"], "host_metrics", {"enabled", "interval_seconds", "scrapers"})
@@ -199,6 +200,8 @@ def _parse(
         _integer(host["interval_seconds"], "host_metrics.interval_seconds", 10, 3600),
         _subset(host["scrapers"], "host_metrics.scrapers", SCRAPERS),
     )
+    if not stored and not power_available and "power" in host_metrics.scrapers:
+        _fail("host_metrics.scrapers", "power_unavailable")
     old = {d.id: d for d in previous.destinations} if previous else {}
     reserved = set(old)
     seen: set[str] = set()
@@ -305,10 +308,14 @@ def _parse(
 
 
 def resolve_settings(
-    raw: object, previous: TelemetrySettings, *, id_factory: Callable[[], str] = _random_id
+    raw: object,
+    previous: TelemetrySettings,
+    *,
+    id_factory: Callable[[], str] = _random_id,
+    power_available: bool = True,
 ) -> TelemetrySettings:
     """Resolve request IDs and header keeps against the saved settings."""
-    return _parse(raw, previous, stored=False, id_factory=id_factory)
+    return _parse(raw, previous, stored=False, id_factory=id_factory, power_available=power_available)
 
 
 def _settings_dict(settings: TelemetrySettings) -> dict[str, Any]:

@@ -19,6 +19,7 @@ export const SCRAPERS = [
   "processes",
   "system",
   "temperature",
+  "power",
 ] as const;
 
 /** Metric names each scraper emits with the bundled Collector (palmimo-image platform/otelcol-inventory.json). */
@@ -49,6 +50,7 @@ export const SCRAPER_METRICS: Record<
   processes: ["system.processes.count", "system.processes.created"],
   system: ["system.uptime"],
   temperature: ["hw.temperature"],
+  power: [],
 };
 
 /** The first name in full, the rest without the first name's parent prefix when they share it. */

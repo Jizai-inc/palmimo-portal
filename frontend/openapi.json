@@ -3061,6 +3061,10 @@
           "defaults": {
             "$ref": "#/components/schemas/TelemetrySettingsView"
           },
+          "power_available": {
+            "title": "Power Available",
+            "type": "boolean"
+          },
           "settings": {
             "$ref": "#/components/schemas/TelemetrySettingsView"
           },
@@ -3070,6 +3074,7 @@
         },
         "required": [
           "available",
+          "power_available",
           "settings",
           "defaults",
           "status"

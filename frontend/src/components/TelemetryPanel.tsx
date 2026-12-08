@@ -415,6 +415,7 @@ export function TelemetryPanel() {
           {session ? (
             <TelemetryEditDialog
               session={session}
+              powerAvailable={view.power_available}
               busy={busy}
               error={put.error}
               refreshError={query.error}
@@ -540,6 +541,8 @@ function validationReason(
       return t("telemetry.validation.signal_path_in_endpoint");
     case "overlapping_path":
       return t("telemetry.validation.overlapping_path");
+    case "logs_destination_required":
+      return t("telemetry.validation.logs_destination_required");
     case "metrics_destination_required":
       return t("telemetry.validation.metrics_destination_required");
     case "signal_required":
@@ -557,6 +560,7 @@ function validationReason(
 
 function TelemetryEditDialog({
   session,
+  powerAvailable,
   busy,
   error,
   refreshError,
@@ -566,6 +570,7 @@ function TelemetryEditDialog({
   onSave,
 }: {
   session: EditSession;
+  powerAvailable: boolean;
   busy: boolean;
   error: unknown;
   refreshError: unknown;
@@ -623,11 +628,20 @@ function TelemetryEditDialog({
           : !submitted.destinations.some((item) => item.signals.length)
             ? t("telemetry.validation.signal_required")
             : submitted.host_metrics.enabled &&
+                submitted.host_metrics.scrapers.includes("power") &&
                 !submitted.destinations.some((item) =>
-                  item.signals.includes("metrics"),
+                  item.signals.includes("logs"),
                 )
-              ? t("telemetry.validation.metrics_destination_required")
-              : null;
+              ? t("telemetry.validation.logs_destination_required")
+              : submitted.host_metrics.enabled &&
+                  submitted.host_metrics.scrapers.some(
+                    (scraper) => scraper !== "power",
+                  ) &&
+                  !submitted.destinations.some((item) =>
+                    item.signals.includes("metrics"),
+                  )
+                ? t("telemetry.validation.metrics_destination_required")
+                : null;
   const location =
     error instanceof PortalApiError &&
     error.code === "validation_error" &&
@@ -742,6 +756,9 @@ function TelemetryEditDialog({
                                 <input
                                   type="checkbox"
                                   className="size-4 accent-primary"
+                                  disabled={
+                                    scraper === "power" && !powerAvailable
+                                  }
                                   {...invalid("host_metrics.scrapers")}
                                   aria-describedby={[
                                     invalid("host_metrics.scrapers")[
@@ -775,6 +792,9 @@ function TelemetryEditDialog({
                                 className="flex min-w-0 flex-col gap-1 pl-6 text-[13px] text-muted-foreground sm:flex-1 sm:pl-0"
                               >
                                 <p>{scraperDescription(t, scraper)}</p>
+                                {scraper === "power" && !powerAvailable ? (
+                                  <p>{t("telemetry.powerUpdateRequired")}</p>
+                                ) : null}
                                 <p className="flex flex-wrap gap-1.5 font-mono text-xs">
                                   {abbreviatedMetricNames(
                                     SCRAPER_METRICS[scraper],
@@ -879,6 +899,7 @@ function scraperLabel(
     processes: t("telemetry.scraperProcesses"),
     system: t("telemetry.scraperSystem"),
     temperature: t("telemetry.scraperTemperature"),
+    power: t("telemetry.scraperPower"),
   };
   return labels[scraper];
 }
@@ -897,6 +918,7 @@ function scraperDescription(
     processes: t("telemetry.scraperProcessesDescription"),
     system: t("telemetry.scraperSystemDescription"),
     temperature: t("telemetry.scraperTemperatureDescription"),
+    power: t("telemetry.scraperPowerDescription"),
   };
   return descriptions[scraper];
 }

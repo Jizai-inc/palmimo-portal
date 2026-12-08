@@ -776,6 +776,9 @@
     "scraperProcessesDescription": "プロセスの数",
     "scraperSystem": "システム",
     "scraperSystemDescription": "起動からの経過時間",
+    "scraperPower": "電源",
+    "scraperPowerDescription": "電源の電圧が下がったときの記録",
+    "powerUpdateRequired": "基盤の更新が必要です",
     "scraperTemperature": "温度",
     "scraperTemperatureDescription": "基板の温度",
     "destinations": "送り先",
@@ -832,6 +835,7 @@
     "validation": {
       "signal_path_in_endpoint": "末尾の /v1/traces・/v1/metrics・/v1/logs は不要です。Portal が自動で付けます。",
       "overlapping_path": "ファイルのパスの接頭辞が重ならないようにしてください。",
+      "logs_destination_required": "電源の記録には、ログを受け取る送り先が必要です",
       "metrics_destination_required": "ホストの値を集めるには「メトリクス」を選んだ送り先が必要です。",
       "signal_required": "送り先の信号を 1 つ以上選んでください。",
       "disk_budget_exceeded": "ディスク使用量の上限を 2,048 MiB 以下にしてください。",

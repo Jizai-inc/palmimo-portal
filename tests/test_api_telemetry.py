@@ -16,7 +16,7 @@ from palmimo_portal.core.telemetry import (
     settings_from_json,
     settings_to_json,
 )
-from palmimo_portal.ports import Identity, PolkitDeniedError
+from palmimo_portal.ports import Identity, PlatformInstalled, PolkitDeniedError
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 
 
@@ -758,3 +758,39 @@ def test_recovery_failures_return_typed_errors(
         "telemetry_apply_timeout" if failure == "restart_timeout" else "telemetry_storage_failed"
     )
     assert adapters.telemetry_store.pending is not None
+
+
+@pytest.mark.parametrize("platform_version", [None, 12, 13, 14])
+def test_power_capability_and_applied_config_follow_installed_platform(
+    client: TestClient, adapters: FakeAdapterBundle, platform_version: int | None
+) -> None:
+    _login(client, adapters)
+    adapters.platform.installed = (
+        PlatformInstalled(platform_version, "2026-01-01T00:00:00Z", "0" * 64) if platform_version is not None else None
+    )
+    supported = platform_version is not None and platform_version >= 13
+    assert client.get(URL).json()["power_available"] is supported
+    raw = _settings()
+    raw["host_metrics"].update(enabled=True, scrapers=["power"])
+    response = client.put(URL, json=raw, headers=CSRF_HEADERS)
+    assert response.status_code == 200
+    assert response.json()["status"]["applied"]
+    config = json.loads(adapters.telemetry_config.content or b"{}")
+    assert ("journald/power" in config["receivers"]) is supported
+
+
+@pytest.mark.parametrize("scrapers", [["power"], ["cpu", "power"]])
+def test_power_save_requires_a_log_destination(
+    client: TestClient, adapters: FakeAdapterBundle, scrapers: list[str]
+) -> None:
+    _login(client, adapters)
+    raw = _settings()
+    raw["host_metrics"].update(enabled=True, scrapers=scrapers)
+    raw["destinations"][0]["signals"] = ["metrics"]
+    response = client.put(URL, json=raw, headers=CSRF_HEADERS)
+    assert response.status_code == 422
+    assert response.json()["error"]["params"] == {
+        "location": "host_metrics.scrapers",
+        "reason": "logs_destination_required",
+    }
+    assert adapters.telemetry_store.content is None

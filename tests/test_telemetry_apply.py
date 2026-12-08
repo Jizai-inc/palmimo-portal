@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from palmimo_portal.adapters.telemetry import FileTelemetryConfigPort
 from palmimo_portal.core.telemetry import default_settings, render_collector_config, settings_to_json
 from palmimo_portal.core.telemetry_apply import TelemetryApplyError
-from palmimo_portal.ports import AdapterUnavailableError
+from palmimo_portal.ports import AdapterUnavailableError, PlatformInstalled
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 
 
@@ -283,3 +283,20 @@ def test_startup_version_failure_restores_previous_bytes_and_continues_config_re
         app.state.telemetry_service.reconcile()
         assert path.read_bytes() == b"PALMIMO_PORTAL_VERSION=0.3.4-rc5\n"
         assert len(adapters.telemetry_unit.restart_calls) == restarts + 1
+
+
+@pytest.mark.parametrize(("before", "after"), [(12, 13), (13, 12), (None, 13), (13, None)])
+def test_startup_reconciles_power_receiver_after_platform_changes(
+    app: FastAPI, adapters: FakeAdapterBundle, before: int | None, after: int | None
+) -> None:
+    adapters.platform.installed = PlatformInstalled(before, "", "") if before is not None else None
+    raw = changed_settings()
+    raw["host_metrics"].update(enabled=True, scrapers=["power"])
+    app.state.telemetry_service.apply(raw)
+    saved = adapters.telemetry_store.content
+    adapters.platform.installed = PlatformInstalled(after, "", "") if after is not None else None
+    app.state.telemetry_service.reconcile()
+    config = json.loads(adapters.telemetry_config.content or b"{}")
+    assert ("journald/power" in config["receivers"]) is (after is not None and after >= 13)
+    assert adapters.telemetry_store.content == saved
+    assert app.state.telemetry_service.view().applied

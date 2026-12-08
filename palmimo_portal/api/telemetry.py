@@ -123,6 +123,7 @@ class TelemetryStatusView(TelemetryModel):
 
 class TelemetryView(TelemetryModel):
     available: bool
+    power_available: bool
     settings: TelemetrySettingsView
     defaults: TelemetrySettingsView
     status: TelemetryStatusView
@@ -175,6 +176,7 @@ def _public_settings(settings: TelemetrySettings) -> TelemetrySettingsView:
 def _view(snapshot: TelemetrySnapshot) -> TelemetryView:
     return TelemetryView(
         available=snapshot.available,
+        power_available=snapshot.power_available,
         settings=_public_settings(snapshot.settings),
         defaults=_public_settings(default_settings()),
         status=TelemetryStatusView(

@@ -13,8 +13,10 @@ from urllib.parse import urlsplit
 
 
 SIGNALS = ("traces", "logs", "metrics")
+# Older launchers discard the entire configuration when they encounter journald.
+POWER_MIN_PLATFORM_VERSION = 13
 TELEMETRY_LOG_ROOT = "/var/log/palmimo/telemetry"
-SCRAPERS = ("cpu", "memory", "load", "filesystem", "network", "paging", "processes", "system", "temperature")
+SCRAPERS = ("cpu", "memory", "load", "filesystem", "network", "paging", "processes", "system", "temperature", "power")
 _PREFIX = re.compile(r"(?:[a-z0-9][a-z0-9_-]{0,31}/){0,2}(?:[a-z0-9][a-z0-9_-]{0,31})?")
 _ID = re.compile(r"(?:local|[a-z0-9]{8})")
 _SIGNAL_PATH = re.compile(r"/v1/(?:traces|metrics|logs)/*$")
@@ -46,7 +48,7 @@ class TelemetryHeader:
 class HostMetrics:
     enabled: bool = False
     interval_seconds: int = 30
-    scrapers: tuple[str, ...] = ("cpu", "memory", "load", "filesystem", "network", "temperature")
+    scrapers: tuple[str, ...] = ("cpu", "memory", "load", "filesystem", "network", "temperature", "power")
 
 
 @dataclass(frozen=True)
@@ -274,8 +276,10 @@ def _parse(
     if host_metrics.enabled:
         if not host_metrics.scrapers:
             _fail("host_metrics.scrapers", "scraper_required")
-        if not any("metrics" in d.signals for d in destinations):
+        if any(s != "power" for s in host_metrics.scrapers) and not any("metrics" in d.signals for d in destinations):
             _fail("host_metrics.enabled", "metrics_destination_required")
+        if "power" in host_metrics.scrapers and not any("logs" in d.signals for d in destinations):
+            _fail("host_metrics.scrapers", "logs_destination_required")
     if disk_mb > 2048:
         _fail("destinations", "disk_budget_exceeded")
     assigned = []
@@ -340,15 +344,20 @@ def settings_from_json(payload: str | bytes) -> TelemetrySettings:
         raise StoredTelemetryError("Invalid saved telemetry settings") from exc
 
 
-def render_collector_config(settings: TelemetrySettings) -> bytes:
+def render_collector_config(settings: TelemetrySettings, *, platform_version: int | None = None) -> bytes:
     validate_settings(settings)
     receivers: dict[str, Any] = {"otlp": {"protocols": {"http": {"endpoint": "127.0.0.1:4318"}}}}
-    if settings.host_metrics.enabled:
+    scrapers = [s for s in settings.host_metrics.scrapers if s != "power"] if settings.host_metrics.enabled else []
+    power = (
+        settings.host_metrics.enabled
+        and "power" in settings.host_metrics.scrapers
+        and platform_version is not None
+        and platform_version >= POWER_MIN_PLATFORM_VERSION
+    )
+    if scrapers:
         receivers["host_metrics"] = {
             "collection_interval": f"{settings.host_metrics.interval_seconds}s",
-            "scrapers": {
-                "hardware" if scraper == "temperature" else scraper: {} for scraper in settings.host_metrics.scrapers
-            },
+            "scrapers": {"hardware" if scraper == "temperature" else scraper: {} for scraper in scrapers},
         }
     processors = {
         "memory_limiter": {"check_interval": "1s", "limit_mib": 96, "spike_limit_mib": 24},
@@ -357,6 +366,15 @@ def render_collector_config(settings: TelemetrySettings) -> bytes:
         "batch": {"timeout": "5s", "send_batch_size": 512, "send_batch_max_size": 1024},
     }
     extensions: dict[str, Any] = {"health_check": {"endpoint": "127.0.0.1:13133"}}
+    if power:
+        receivers["journald/power"] = {
+            "matches": [{"_TRANSPORT": "kernel"}],
+            "grep": "Undervoltage detected|Voltage normalised",
+            "start_at": "beginning",
+            "storage": "file_storage/journald",
+            "convert_to_semantic_conventions": True,
+        }
+        extensions["file_storage/journald"] = {"directory": "/var/lib/palmimo/otelcol-state/queue/journald"}
     exporters: dict[str, Any] = {}
     routes: dict[str, list[str]] = {signal: [] for signal in SIGNALS}
     for destination in settings.destinations:
@@ -399,13 +417,19 @@ def render_collector_config(settings: TelemetrySettings) -> bytes:
                 routes[signal].append(name)
     pipelines = {
         signal: {
-            "receivers": ["otlp"] + (["host_metrics"] if signal == "metrics" and settings.host_metrics.enabled else []),
+            "receivers": ["otlp"] + (["host_metrics"] if signal == "metrics" and scrapers else []),
             "processors": list(processors),
             "exporters": names,
         }
         for signal, names in routes.items()
         if names
     }
+    if power:
+        pipelines["logs/power"] = {
+            "receivers": ["journald/power"],
+            "processors": list(processors),
+            "exporters": routes["logs"],
+        }
     config = {
         "receivers": receivers,
         "processors": processors,

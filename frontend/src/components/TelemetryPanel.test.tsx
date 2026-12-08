@@ -45,6 +45,7 @@ function fixture(): TelemetryView {
   };
   return {
     available: true,
+    power_available: true,
     defaults,
     settings: {
       ...structuredClone(defaults),
@@ -1048,4 +1049,55 @@ it("keeps a successful save when the refresh after it fails", async () => {
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(requests[1].host_metrics.enabled).toBe(true);
+});
+
+it.each([false, true])(
+  "gates Power selection on platform capability (%s)",
+  async (supported) => {
+    const view = fixture();
+    view.power_available = supported;
+    view.settings.host_metrics.enabled = true;
+    view.settings.host_metrics.scrapers = [];
+    view.settings.destinations.forEach((destination) => {
+      destination.signals = ["logs"];
+    });
+    const { requests } = stub(view);
+    const user = userEvent.setup();
+    renderWithRouter(<TelemetryPanel />);
+    await user.click(
+      (await screen.findAllByRole("button", { name: "Edit" }))[0],
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    const power = within(dialog).getByRole("checkbox", { name: "Power" });
+    if (supported) expect(power).toBeEnabled();
+    else {
+      expect(power).toBeDisabled();
+      expect(power).toHaveAccessibleDescription();
+    }
+    await user.click(power);
+    if (supported) {
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(requests[0].host_metrics.scrapers).toContain("power");
+    } else expect(requests).toHaveLength(0);
+  },
+);
+
+it("blocks saving power when no destination receives logs", async () => {
+  const view = fixture();
+  view.settings.host_metrics.enabled = true;
+  view.settings.destinations.forEach((destination) => {
+    destination.signals = ["metrics"];
+  });
+  const { requests } = stub(view);
+  const user = userEvent.setup();
+  renderWithRouter(<TelemetryPanel />);
+  await user.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(within(dialog).getByRole("checkbox", { name: "Power" }));
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(
+    within(dialog).getByRole("button", { name: "Save" }),
+  ).toHaveAccessibleDescription();
+  expect(requests).toHaveLength(0);
 });

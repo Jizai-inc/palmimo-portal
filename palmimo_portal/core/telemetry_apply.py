@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from palmimo_portal.core.telemetry import (
+    POWER_MIN_PLATFORM_VERSION,
     StoredTelemetryError,
     TelemetrySettings,
     default_settings,
@@ -17,6 +18,7 @@ from palmimo_portal.core.telemetry import (
 from palmimo_portal.ports import (
     AdapterUnavailableError,
     ClockPort,
+    PlatformPort,
     PolkitDeniedError,
     TelemetryConfigPort,
     TelemetryLauncherStatus,
@@ -48,6 +50,7 @@ class TelemetrySnapshot:
     healthy: bool
     applying: bool = False
     saved_unreadable: bool = False
+    power_available: bool = False
 
 
 def _saved_settings(saved: bytes | None, unreadable: bool) -> tuple[TelemetrySettings, bool]:
@@ -67,6 +70,7 @@ class TelemetryService:
         clock: ClockPort,
         *,
         version: Callable[[], str],
+        platform: PlatformPort,
         sleep: Callable[[float], None] | None = None,
         timeout_s: float = 90,
         job_timeout_s: float = 45,
@@ -78,10 +82,18 @@ class TelemetryService:
         self.runtime = runtime
         self.clock = clock
         self.version = version
+        self.platform = platform
         self.sleep = sleep if sleep is not None else clock.sleep
         self.timeout_s = timeout_s
         self.job_timeout_s = job_timeout_s
         self.poll_interval_s = poll_interval_s
+
+    def _platform_version(self) -> int | None:
+        installed = self.platform.read_installed()
+        return installed.version if installed else None
+
+    def _render_config(self, settings: TelemetrySettings) -> bytes:
+        return render_collector_config(settings, platform_version=self._platform_version())
 
     def _unit_status(self, *, timeout_s: float = 5) -> TelemetryUnitStatus:
         try:
@@ -115,12 +127,21 @@ class TelemetryService:
                 or (
                     saved is not None
                     and launcher.source == "portal"
-                    and launcher.sha256 == hashlib.sha256(render_collector_config(settings)).hexdigest()
+                    and launcher.sha256 == hashlib.sha256(self._render_config(settings)).hexdigest()
                 )
             )
         )
+        platform_version = self._platform_version()
         return TelemetrySnapshot(
-            settings, available, unit, launcher, applied, available and self.runtime.healthy(), applying, unreadable
+            settings,
+            available,
+            unit,
+            launcher,
+            applied,
+            available and self.runtime.healthy(),
+            applying,
+            unreadable,
+            platform_version is not None and platform_version >= POWER_MIN_PLATFORM_VERSION,
         )
 
     def view(self) -> TelemetrySnapshot:
@@ -139,7 +160,7 @@ class TelemetryService:
                 raise TelemetryApplyError("telemetry_unavailable")
             settings = resolve_settings(raw, snapshot.settings)
             saved = settings_to_json(settings)
-            generated = render_collector_config(settings)
+            generated = self._render_config(settings)
             old_config = self.config.read()
             if previous == saved and old_config == generated and snapshot.applied:
                 return snapshot
@@ -292,7 +313,7 @@ class TelemetryService:
                 settings, unreadable = _saved_settings(saved, unreadable)
                 if saved is None or unreadable:
                     return
-                generated = render_collector_config(settings)
+                generated = self._render_config(settings)
                 old_config = self.config.read()
                 if old_config != generated:
                     self._install(saved, generated, TelemetryPending(saved, old_config), write_saved=False)

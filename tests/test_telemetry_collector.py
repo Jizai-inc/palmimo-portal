@@ -53,10 +53,13 @@ def _request(*, full: bool) -> dict[str, Any]:
     return raw
 
 
-def _render(tmp_path: Path, *, full: bool) -> Path:
+def _render(tmp_path: Path, *, full: bool, power: bool = False) -> Path:
     ids = iter(["abcd1234", "efgh5678"])
-    settings = resolve_settings(_request(full=full), default_settings(), id_factory=lambda: next(ids))
-    text = render_collector_config(settings).decode()
+    raw = _request(full=full)
+    if power and not full:
+        raw["host_metrics"].update(enabled=True, scrapers=["power"])
+    settings = resolve_settings(raw, default_settings(), id_factory=lambda: next(ids))
+    text = render_collector_config(settings, platform_version=13 if power else None).decode()
     # The launcher creates file parents on the device; the queue directory is created by the Collector.
     text = text.replace("/var/log/palmimo/telemetry", str(tmp_path / "log"))
     text = text.replace("/var/lib/palmimo/otelcol-state/queue", str(tmp_path / "queue"))
@@ -67,9 +70,13 @@ def _render(tmp_path: Path, *, full: bool) -> Path:
     return config
 
 
-@pytest.mark.parametrize("full", [False, True], ids=["default", "full"])
-def test_rendered_config_passes_collector_validation(tmp_path: Path, full: bool) -> None:
-    config = _render(tmp_path, full=full)
+@pytest.mark.parametrize(
+    ("full", "power"),
+    [(False, False), (True, False), (False, True), (True, True)],
+    ids=["default", "full", "power-only", "full-with-power"],
+)
+def test_rendered_config_passes_collector_validation(tmp_path: Path, full: bool, power: bool) -> None:
+    config = _render(tmp_path, full=full, power=power)
 
     result = subprocess.run(
         [COLLECTOR or "", "validate", f"--config={config}"], capture_output=True, text=True, timeout=60

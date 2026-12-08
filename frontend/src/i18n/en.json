@@ -776,6 +776,9 @@
     "scraperProcessesDescription": "Number of processes",
     "scraperSystem": "System",
     "scraperSystemDescription": "Time since boot",
+    "scraperPower": "Power",
+    "scraperPowerDescription": "Records when the supply voltage drops",
+    "powerUpdateRequired": "A platform update is required",
     "scraperTemperature": "Temperature",
     "scraperTemperatureDescription": "Board temperature",
     "destinations": "Destinations",
@@ -832,6 +835,7 @@
     "validation": {
       "signal_path_in_endpoint": "Remove the trailing /v1/traces, /v1/metrics, or /v1/logs. Portal adds it automatically.",
       "overlapping_path": "File path prefixes must not overlap.",
+      "logs_destination_required": "Power records require a destination with Logs selected.",
       "metrics_destination_required": "Host metrics require a destination with Metrics selected.",
       "signal_required": "Select at least one signal for a destination.",
       "disk_budget_exceeded": "Reduce the disk budget to 2,048 MiB or less.",

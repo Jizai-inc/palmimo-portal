@@ -39,6 +39,23 @@ function isSelfContainedAsset(value: unknown): value is LottieAsset {
     /^data:image\/(png|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(asset.p);
 }
 
+// Same marker rules as the converter in palmimo-image/doc/display-assets.md.
+function playbackMarker({ markers, ip, op }: { markers?: unknown; ip: number; op: number }): number | "once" | undefined {
+  if (!Array.isArray(markers)) return;
+  let selected: number | "once" | undefined;
+  for (const marker of markers) {
+    if (!marker || typeof marker !== "object" || Array.isArray(marker) || typeof marker.cm !== "string") return;
+    if (marker.cm !== "loop" && marker.cm !== "once") continue;
+    if (selected !== undefined) return;
+    if (marker.cm === "once") selected = "once";
+    else {
+      if (typeof marker.tm !== "number" || !Number.isFinite(marker.tm) || !(ip <= marker.tm && marker.tm < op)) return;
+      selected = marker.tm;
+    }
+  }
+  return selected;
+}
+
 export function DisplayAssetPreview({ src, label, retryBusy = true }: PreviewProps) {
   return <Preview key={src} src={src} label={label} retryBusy={retryBusy} />;
 }
@@ -104,10 +121,17 @@ function Preview({ src, label, retryBusy = true }: PreviewProps) {
         }
         const { default: lottie } = await import("lottie-web/build/player/lottie_light");
         if (controller.signal.aborted || !container.current) return;
-        const config = { container: container.current, renderer: "svg" as const, loop: true, autoplay: true, autoloadSegments: false, animationData: data };
+        const marker = playbackMarker(data);
+        const config = { container: container.current, renderer: "svg" as const, loop: marker !== "once", autoplay: true, autoloadSegments: false, animationData: { ...data, markers: [] } };
         animation = lottie.loadAnimation(config);
         animation.addEventListener("data_failed", fail);
         animation.addEventListener("error", fail);
+        if (typeof marker === "number") {
+          // DOMLoaded follows initialization and autoplay in lottie-web 5.13.
+          animation.addEventListener("DOMLoaded", () => {
+            if (!controller.signal.aborted) animation?.playSegments([[data.ip, data.op], [marker, data.op]], true);
+          });
+        }
         setState("lottie");
       } else if (["image/png", "image/jpeg", "image/gif"].includes(mediaType ?? "")) {
         const blob = await response.blob();

@@ -7,7 +7,10 @@ import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 
 // Lottie initializes a placeholder bitmap even when rendering only SVG.
-beforeEach(() => vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ fillRect: () => undefined } as unknown as CanvasRenderingContext2D));
+beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ fillRect: () => undefined } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+});
 afterEach(() => vi.restoreAllMocks());
 
 function animationData(start: number | undefined, rotation: unknown = { a: 0, k: 0 }) {
@@ -23,6 +26,72 @@ function animationData(start: number | undefined, rotation: unknown = { a: 0, k:
     }],
   };
 }
+
+async function loadPlayback(markers?: unknown) {
+  const { default: lottie } = await import("lottie-web/build/player/lottie_light");
+  const originalLoad = lottie.loadAnimation;
+  let ready: Promise<void>;
+  const playback = vi.spyOn(lottie, "loadAnimation").mockImplementation((config) => {
+    const animation = originalLoad(config);
+    ready = new Promise<void>((resolve) => animation.addEventListener("DOMLoaded", () => resolve()));
+    return animation;
+  });
+  server.use(http.get("/source", () => HttpResponse.json({ ...animationData(0), ip: 10, markers })));
+  renderWithProviders(<DisplayAssetPreview src="/source" label="Face" retryBusy={false} />);
+  await waitFor(() => expect(playback).toHaveReturned());
+  const animation = playback.mock.results[0].value as ReturnType<typeof lottie.loadAnimation> & {
+    advanceTime: (milliseconds: number) => void;
+  };
+  await ready!;
+  return animation;
+}
+
+it.each([10, 30, 59.5])("plays the intro once then repeats from loop frame %s", async (tm) => {
+  const animation = await loadPlayback([{ cm: "comment" }, { cm: "loop", tm, dr: 1000 }]);
+  const frame = () => animation.firstFrame + animation.currentFrame;
+  expect(frame()).toBeCloseTo(10, 2);
+  animation.advanceTime(1000);
+  expect(frame()).toBeCloseTo(40, 2);
+  animation.advanceTime(20 * 1000 / 30);
+  expect(frame()).toBeCloseTo(tm, 2);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    animation.advanceTime((60 - tm) * 1000 / 60);
+    expect(frame()).toBeCloseTo((tm + 60) / 2, 2);
+    animation.advanceTime((60 - tm) * 1000 / 60);
+    expect(frame()).toBeCloseTo(tm, 2);
+    expect(animation.isPaused).toBe(false);
+  }
+});
+
+it("stops once playback at the last frame and stays there", async () => {
+  const animation = await loadPlayback([{ cm: "once", tm: "ignored", dr: null }, { cm: "comment" }]);
+  animation.advanceTime(1000);
+  expect(animation.firstFrame + animation.currentFrame).toBeCloseTo(40);
+  animation.advanceTime(1000);
+  expect(animation.firstFrame + animation.currentFrame).toBe(59);
+  expect(animation.isPaused).toBe(true);
+  animation.advanceTime(2000);
+  expect(animation.firstFrame + animation.currentFrame).toBe(59);
+});
+
+it.each([
+  undefined, [], [{ cm: "comment" }], [{ cm: "Loop", tm: 30 }], [{ cm: "loop ", tm: 30 }],
+  [{ cm: "Once" }], [{ cm: "once " }],
+  [{ cm: "loop", tm: 30 }, { cm: "loop", tm: 40 }],
+  [{ cm: "once" }, { cm: "once" }], [{ cm: "loop", tm: 30 }, { cm: "once" }],
+  ...[9, 60, 61, null, "30", true].map((tm) => [{ cm: "loop", tm }]),
+  [{ cm: "loop" }], null, {}, "loop", [null], [1], [true], ["loop"], [[]], [{}], [{ cm: 1 }],
+  [{ cm: "once" }, null], [{ cm: "loop", tm: 30 }, { cm: false }],
+].map((markers) => [markers]))("repeats the whole animation for absent or invalid markers: %j", async (markers) => {
+  const animation = await loadPlayback(markers);
+  animation.advanceTime(1000);
+  expect(animation.firstFrame + animation.currentFrame).toBeCloseTo(40);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    animation.advanceTime(50 * 1000 / 30);
+    expect(animation.firstFrame + animation.currentFrame).toBeCloseTo(40);
+    expect(animation.isPaused).toBe(false);
+  }
+});
 
 it.each([undefined, 0])("draws Lottie paths when layer start time is %s", async (start) => {
   server.use(http.get("/source", () => HttpResponse.json(animationData(start))));

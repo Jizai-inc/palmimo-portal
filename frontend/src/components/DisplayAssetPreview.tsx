@@ -39,7 +39,8 @@ function isSelfContainedAsset(value: unknown): value is LottieAsset {
     /^data:image\/(png|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(asset.p);
 }
 
-// Same marker rules as the converter in palmimo-image/doc/display-assets.md.
+// Same marker rules as the converter in palmimo-image/doc/display-assets.md. Sources reach
+// the preview only after converting, so anything the converter rejects falls back to a full loop.
 function playbackMarker({ markers, ip, op }: { markers?: unknown; ip: number; op: number }): number | "once" | undefined {
   if (!Array.isArray(markers)) return;
   let selected: number | "once" | undefined;

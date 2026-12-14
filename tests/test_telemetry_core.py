@@ -296,11 +296,13 @@ def test_corrupt_saved_json_raises_storage_error(payload: bytes) -> None:
         settings_from_json(payload)
 
 
-@pytest.mark.parametrize("change", ["id", "keep", "range", "extra", "host_type", "signals_type"])
+@pytest.mark.parametrize("change", ["id", "reserved_id", "keep", "range", "extra", "host_type", "signals_type"])
 def test_saved_json_validates_shape_and_ranges(change: str) -> None:
     raw = json.loads(settings_to_json(default_settings()))
     if change == "id":
         raw["destinations"][0]["id"] = "../escape"
+    elif change == "reserved_id":
+        raw["destinations"][0]["id"] = "journald"
     elif change == "keep":
         raw = request(http=True)
         raw["schema"] = 1
@@ -377,3 +379,71 @@ def test_render_routes_selected_signals_host_metrics_and_persistent_queues() -> 
     assert set(config["service"]["pipelines"]) == {"metrics"}
     assert "otlp_http/1234abcd" not in config["exporters"]
     assert "file_storage/1234abcd" in config["extensions"]
+
+
+@pytest.mark.parametrize("platform_version", [13, 14])
+@pytest.mark.parametrize("local_logs", [False, True])
+def test_power_renders_canonical_journal_and_log_routes(platform_version: int, local_logs: bool) -> None:
+    raw = request(http=True)
+    raw["host_metrics"].update(enabled=True, scrapers=["cpu", "power"])
+    local = request()["destinations"][0]
+    local["signals"] = ["metrics", "logs"] if local_logs else ["metrics"]
+    raw["destinations"].append(local)
+    config = json.loads(render_collector_config(resolved(raw), platform_version=platform_version))
+    assert config["receivers"]["journald/power"] == {
+        "matches": [{"_TRANSPORT": "kernel"}],
+        "grep": "Undervoltage detected|Voltage normalised",
+        "start_at": "beginning",
+        "storage": "file_storage/journald",
+        "convert_to_semantic_conventions": True,
+    }
+    assert config["extensions"]["file_storage/journald"] == {
+        "directory": "/var/lib/palmimo/otelcol-state/queue/journald",
+        "create_directory": True,
+    }
+    assert "file_storage/journald" in config["service"]["extensions"]
+    pipelines = config["service"]["pipelines"]
+    assert pipelines["logs/power"] == {
+        "receivers": ["journald/power"],
+        "processors": pipelines["metrics"]["processors"],
+        "exporters": pipelines["logs"]["exporters"],
+    }
+    assert pipelines["logs"]["exporters"] == ["otlp_http/1234abcd"] + (["file/local_logs"] if local_logs else [])
+    assert config["receivers"]["host_metrics"]["scrapers"] == {"cpu": {}}
+
+
+@pytest.mark.parametrize(
+    ("enabled", "scrapers", "platform_version"),
+    [
+        (True, ["cpu", "power"], 12),
+        (True, ["cpu", "power"], None),
+        (False, ["cpu", "power"], 13),
+        (True, ["cpu"], 13),
+    ],
+)
+def test_power_is_omitted_when_unsupported_or_not_selected(
+    enabled: bool, scrapers: list[str], platform_version: int | None
+) -> None:
+    raw = request()
+    raw["host_metrics"].update(enabled=enabled, scrapers=scrapers)
+    config = json.loads(render_collector_config(resolved(raw), platform_version=platform_version))
+    assert "journald/power" not in config["receivers"]
+    assert "file_storage/journald" not in config["extensions"]
+    assert "logs/power" not in config["service"]["pipelines"]
+
+
+@pytest.mark.parametrize("platform_version", [None, 12, 13])
+def test_power_only_omits_empty_host_metrics_receiver(platform_version: int | None) -> None:
+    raw = request()
+    raw["host_metrics"].update(enabled=True, scrapers=["power"])
+    raw["destinations"][0]["signals"] = ["logs"]
+    config = json.loads(render_collector_config(resolved(raw), platform_version=platform_version))
+    assert "host_metrics" not in config["receivers"]
+    assert all("host_metrics" not in p["receivers"] for p in config["service"]["pipelines"].values())
+
+
+def test_new_defaults_exclude_power_without_changing_saved_scrapers() -> None:
+    assert "power" not in default_settings().host_metrics.scrapers
+    raw = request()
+    raw["host_metrics"]["scrapers"] = ["cpu", "temperature"]
+    assert settings_from_json(settings_to_json(resolved(raw))).host_metrics.scrapers == ("cpu", "temperature")

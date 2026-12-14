@@ -19,6 +19,7 @@ export const SCRAPERS = [
   "processes",
   "system",
   "temperature",
+  "power",
 ] as const;
 
 /** Metric names each scraper emits with the bundled Collector (palmimo-image platform/otelcol-inventory.json). */
@@ -49,6 +50,7 @@ export const SCRAPER_METRICS: Record<
   processes: ["system.processes.count", "system.processes.created"],
   system: ["system.uptime"],
   temperature: ["hw.temperature"],
+  power: [],
 };
 
 /** The first name in full, the rest without the first name's parent prefix when they share it. */
@@ -101,11 +103,14 @@ export interface TelemetryDraft {
 export function formFromView(
   settings: TelemetrySettingsView,
   saved: TelemetrySettingsView = settings,
+  powerAvailable = true,
 ): TelemetryDraft {
   return {
     host_metrics: {
       ...settings.host_metrics,
-      scrapers: [...settings.host_metrics.scrapers],
+      scrapers: settings.host_metrics.scrapers.filter(
+        (scraper) => powerAvailable || scraper !== "power",
+      ),
     },
     destinations: settings.destinations.map((destination, key) => {
       const existing =
@@ -163,11 +168,14 @@ export function headerKept(
   );
 }
 
-export function formToInput(draft: TelemetryDraft): TelemetrySettingsInput {
+export function formToInput(
+  draft: TelemetryDraft,
+  powerAvailable = true,
+): TelemetrySettingsInput {
   return {
     host_metrics: {
       ...draft.host_metrics,
-      scrapers: [...draft.host_metrics.scrapers].sort(),
+      scrapers: draft.host_metrics.scrapers.filter((scraper) => powerAvailable || scraper !== "power").sort(),
     },
     destinations: draft.destinations.map((destination) => ({
       ...(destination.id ? { id: destination.id } : {}),

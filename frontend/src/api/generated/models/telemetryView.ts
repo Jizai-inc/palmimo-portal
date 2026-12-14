@@ -10,6 +10,7 @@ import type { TelemetryStatusView } from './telemetryStatusView';
 export interface TelemetryView {
   available: boolean;
   defaults: TelemetrySettingsView;
+  power_available: boolean;
   settings: TelemetrySettingsView;
   status: TelemetryStatusView;
 }

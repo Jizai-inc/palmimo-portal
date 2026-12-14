@@ -683,6 +683,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         adapters.telemetry_runtime,
         adapters.clock,
         version=partial(telemetry_portal_version, adapters.updater),
+        platform=adapters.platform,
     )
     app.state.rate_limiter = LoginRateLimiter()
     app.state.reset_rate_limiter = ResetRateLimiter()

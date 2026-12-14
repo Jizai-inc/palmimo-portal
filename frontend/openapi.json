@@ -2985,6 +2985,17 @@
             "title": "Healthy",
             "type": "boolean"
           },
+          "journald_readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journald Readable"
+          },
           "reason": {
             "anyOf": [
               {
@@ -3021,6 +3032,7 @@
           }
         },
         "required": [
+          "journald_readable",
           "unit",
           "source",
           "reason",
@@ -3061,6 +3073,10 @@
           "defaults": {
             "$ref": "#/components/schemas/TelemetrySettingsView"
           },
+          "power_available": {
+            "title": "Power Available",
+            "type": "boolean"
+          },
           "settings": {
             "$ref": "#/components/schemas/TelemetrySettingsView"
           },
@@ -3070,6 +3086,7 @@
         },
         "required": [
           "available",
+          "power_available",
           "settings",
           "defaults",
           "status"

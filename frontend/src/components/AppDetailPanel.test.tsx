@@ -77,6 +77,32 @@ describe("AppDetailPanel", () => {
     server.use(getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }));
   });
 
+  it.each([
+    ["official", { public_app_id: "public-id", official: true }, false],
+    ["community", { public_app_id: "public-id", official: false }, true],
+    ["unknown official status", { public_app_id: "public-id", official: null }, false],
+    ["migrating legacy official", { public_app_id: "public-id", legacy_official: "migrating", official: true }, false],
+    ["retired legacy official", { public_app_id: null, legacy_official: "retired", official: true }, false],
+    ["direct GitHub install", { official: false }, false],
+    ["direct zip install", { type: "zip", url: null, ref_kind: null, ref: null, commit: null, official: false }, false],
+  ] as const)("shows the community notice only for catalog community apps (%s)", async (_kind, source, showsNotice) => {
+    const record = detail({ source: { ...detail().source, ...source } });
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(record),
+      getListAppsApiV1AppsGetMockHandler({ apps: [] }),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    );
+    renderWithRouter(<AppDetailPanel id={record.id} />);
+    await screen.findByText(record.description);
+
+    const notice = i18n.t("appDetail.communityNotice");
+    if (showsNotice) {
+      expect(within(screen.getByRole("alert")).getByText(notice)).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    }
+  });
+
   // name (the payload must be {REQ_NAME: STORE_NAME}, never {REQ_NAME: value}), and an unbound
   // required variable would go unnoticed until the app fails to start.
   it("highlights an unbound required variable and saves bindings by secret name only", async () => {

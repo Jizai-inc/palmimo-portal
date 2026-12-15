@@ -406,6 +406,11 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
           </SelectContent>
         </Select>
       </div>
+      {kind === "public" ? (
+        <Alert>
+          <AlertDescription>{t("appAdd.communityNotice")}</AlertDescription>
+        </Alert>
+      ) : null}
       {tags.length > 0 ? <div role="group" aria-label={t("appAdd.catalogTagsLabel")} className="flex flex-wrap gap-2">
         <button type="button" aria-pressed={activeTag === null} onClick={() => selectTag(null)} className="rounded-md focus-visible:outline-2 focus-visible:outline-ring">
           <Badge variant={activeTag === null ? "default" : "outline"}>{t("appAdd.catalogAllTags")}</Badge>

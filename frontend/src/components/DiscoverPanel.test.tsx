@@ -33,6 +33,22 @@ async function choosePublic(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("DiscoverPanel", () => {
+  it("shows the community notice only while browsing community apps", async () => {
+    handlers();
+    const user = userEvent.setup();
+    renderWithProviders(<DiscoverPanel />);
+    const notice = i18n.t("appAdd.communityNotice");
+    await screen.findByRole("heading", { name: OFFICIAL.name });
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+
+    await choosePublic(user);
+    expect(within(screen.getByRole("alert")).getByText(notice)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }));
+    await user.click(await screen.findByRole("option", { name: i18n.t("appAdd.catalogOfficialBadge") }));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+  });
+
   it.each(["https://catalog.example/", null])("links to the public site in a new tab only when available: %s", async (site_url) => {
     handlers({ ...CATALOG, site_url });
     const { queryClient } = renderWithProviders(<DiscoverPanel />);
@@ -194,7 +210,8 @@ describe("DiscoverPanel", () => {
     await choosePublic(user);
     await user.click(screen.getByRole("button", { name: i18n.t("appAdd.installButton") }));
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("appAdd.installButton") }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t(`errors.${code}`));
+    const message = await screen.findByText(i18n.t(`errors.${code}`));
+    expect(message.closest('[role="alert"]')).toBeInTheDocument();
     if (code === "public_app_changed") await waitFor(() => expect(catalogGets).toBeGreaterThan(1));
   });
 

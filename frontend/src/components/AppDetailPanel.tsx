@@ -168,7 +168,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
         ) : null}
         {app.name !== appIdNamePart(app.id) ? <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{app.name}</p> : null}
       </div>
-      {app.source.public_app_id && app.source.official === false ? (
+      {app.source.public_app_id && app.public_app_available === true && app.source.official === false ? (
         <Alert>
           <AlertDescription>{t("appDetail.communityNotice")}</AlertDescription>
         </Alert>

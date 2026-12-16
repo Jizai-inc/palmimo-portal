@@ -78,15 +78,16 @@ describe("AppDetailPanel", () => {
   });
 
   it.each([
-    ["official", { public_app_id: "public-id", official: true }, false],
-    ["community", { public_app_id: "public-id", official: false }, true],
-    ["unknown official status", { public_app_id: "public-id", official: null }, false],
-    ["migrating legacy official", { public_app_id: "public-id", legacy_official: "migrating", official: true }, false],
-    ["retired legacy official", { public_app_id: null, legacy_official: "retired", official: true }, false],
-    ["direct GitHub install", { official: false }, false],
-    ["direct zip install", { type: "zip", url: null, ref_kind: null, ref: null, commit: null, official: false }, false],
-  ] as const)("shows the community notice only for catalog community apps (%s)", async (_kind, source, showsNotice) => {
-    const record = detail({ source: { ...detail().source, ...source } });
+    ["official", { public_app_id: "public-id", official: true }, true, false],
+    ["community", { public_app_id: "public-id", official: false }, true, true],
+    ["unknown official status", { public_app_id: "public-id", official: null }, null, false],
+    ["delisted from the catalog", { public_app_id: "public-id", official: false }, false, false],
+    ["migrating legacy official", { public_app_id: "public-id", legacy_official: "migrating", official: true }, true, false],
+    ["retired legacy official", { public_app_id: null, legacy_official: "retired", official: true }, false, false],
+    ["direct GitHub install", { official: false }, undefined, false],
+    ["direct zip install", { type: "zip", url: null, ref_kind: null, ref: null, commit: null, official: false }, undefined, false],
+  ] as const)("shows the community notice only for listed catalog community apps (%s)", async (_kind, source, available, showsNotice) => {
+    const record = detail({ public_app_available: available, source: { ...detail().source, ...source } });
     server.use(
       getGetAppApiV1AppsNameGetMockHandler(record),
       getListAppsApiV1AppsGetMockHandler({ apps: [] }),

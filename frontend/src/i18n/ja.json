@@ -591,7 +591,8 @@
     "catalogTagsLabel": "タグで絞り込み",
     "catalogThumbnail": "{{name}}のサムネイル",
     "catalogFilterLabel": "アプリの一覧",
-    "catalogPublicOption": "公開",
+    "catalogPublicOption": "コミュニティ",
+    "communityNotice": "公式アプリではありません。Jizai は中身を確認していません。",
     "catalogLastFetched": "最終取得:",
     "catalogNeverFetched": "アプリの一覧をまだ取得できていません。",
     "publicWarning": "{{namespace}} が公開したアプリです。Jizai は内容を確認していません。公開者と取得元を信頼できる場合にのみインストールしてください。",
@@ -625,6 +626,7 @@
     "installingTitle": "{{name}} をインストール中…"
   },
   "appDetail": {
+    "communityNotice": "公式アプリではありません。Jizai は中身を確認していません。",
     "updateButton": "更新",
     "updateDisabledAppRunning": "アプリを更新する前に、起動中のアプリを停止してください。",
     "bindingsTitle": "環境変数の割り当て",

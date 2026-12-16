@@ -32,6 +32,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -69,13 +71,27 @@ export const getApplyApiV1UpdateApplyPostUrl = () => {
  *         not the last-checked release's tag.
  * @summary Apply
  */
-export const applyApiV1UpdateApplyPost = async (applyRequest: ApplyRequest, options?: RequestInit): Promise<UpdateStatusResponse> => {
+export const applyApiV1UpdateApplyPost = async (applyRequest: ApplyRequest, options?: Parameters<typeof customFetch>[1]): Promise<UpdateStatusResponse> => {
 
-  return customFetch<UpdateStatusResponse>(getApplyApiV1UpdateApplyPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<UpdateStatusResponse>(getApplyApiV1UpdateApplyPostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(applyRequest)
   }
 );}
@@ -84,24 +100,26 @@ export const applyApiV1UpdateApplyPost = async (applyRequest: ApplyRequest, opti
 
 
 
-export const getApplyApiV1UpdateApplyPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>, TError,{data: ApplyRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>, TError,{data: ApplyRequest}, TContext> => {
+export const getApplyApiV1UpdateApplyPostMutationKey = () => ['applyApiV1UpdateApplyPost'] as const;
 
-const mutationKey = ['applyApiV1UpdateApplyPost'];
-const {mutation: mutationOptions} = options ?
+export const getApplyApiV1UpdateApplyPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>, TError,ApplyApiV1UpdateApplyPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>, TError,ApplyApiV1UpdateApplyPostMutationVariables, TContext> => {
+
+const mutationKey = getApplyApiV1UpdateApplyPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>, {data: ApplyRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>, ApplyApiV1UpdateApplyPostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  applyApiV1UpdateApplyPost(data,)
+          return  applyApiV1UpdateApplyPost(data,requestOptions)
         }
 
 
@@ -114,16 +132,26 @@ const {mutation: mutationOptions} = options ?
     export type ApplyApiV1UpdateApplyPostMutationResult = NonNullable<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>>
     export type ApplyApiV1UpdateApplyPostMutationBody = ApplyRequest
     export type ApplyApiV1UpdateApplyPostMutationError = HTTPValidationError
+    export type ApplyApiV1UpdateApplyPostMutationVariables = {data: ApplyRequest}
 
     /**
+ * Start applying ``tag`` in the background and return immediately.
+ *
+ * Raises:
+ *     PortalError: 409 ``update_in_progress``; 400 ``invalid_release_tag``
+ *         if ``tag`` is not a safe ``git``/``uv`` argument; 409
+ *         ``prerelease_refused`` if ``tag`` is a pre-release tag on the
+ *         stable channel; 409 ``no_release_checked`` if no release has
+ *         ever been checked; 409 ``update_target_mismatch`` if ``tag`` is
+ *         not the last-checked release's tag.
  * @summary Apply
  */
 export const useApplyApiV1UpdateApplyPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>, TError,{data: ApplyRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>, TError,ApplyApiV1UpdateApplyPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof applyApiV1UpdateApplyPost>>,
         TError,
-        {data: ApplyRequest},
+        ApplyApiV1UpdateApplyPostMutationVariables,
         TContext
       > => {
       return useMutation(getApplyApiV1UpdateApplyPostMutationOptions(options), queryClient);
@@ -158,7 +186,7 @@ export const useApplyApiV1UpdateApplyPost = <TError = HTTPValidationError,
  *         itself being unreachable.
  * @summary Check
  */
-export const checkApiV1UpdateCheckPost = async ( options?: RequestInit): Promise<UpdateStatusResponse> => {
+export const checkApiV1UpdateCheckPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<UpdateStatusResponse> => {
 
   return customFetch<UpdateStatusResponse>(getCheckApiV1UpdateCheckPostUrl(),
   {
@@ -173,16 +201,18 @@ export const checkApiV1UpdateCheckPost = async ( options?: RequestInit): Promise
 
 
 
+export const getCheckApiV1UpdateCheckPostMutationKey = () => ['checkApiV1UpdateCheckPost'] as const;
+
 export const getCheckApiV1UpdateCheckPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkApiV1UpdateCheckPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkApiV1UpdateCheckPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof checkApiV1UpdateCheckPost>>, TError,void, TContext> => {
 
-const mutationKey = ['checkApiV1UpdateCheckPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getCheckApiV1UpdateCheckPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -190,7 +220,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkApiV1UpdateCheckPost>>, void> = () => {
 
 
-          return  checkApiV1UpdateCheckPost()
+          return  checkApiV1UpdateCheckPost(requestOptions)
         }
 
 
@@ -204,11 +234,31 @@ const {mutation: mutationOptions} = options ?
 
     export type CheckApiV1UpdateCheckPostMutationError = unknown
 
+
     /**
+ * Fetch the latest GitHub Release synchronously (up to a 10s timeout) and persist it.
+ *
+ * Read-only with respect to ``job``: a check never starts, clears, or
+ * otherwise touches the update job, so a ``done``/``failed`` job from an
+ * earlier apply/rollback stays visible (with its own ``retry_available``)
+ * across any number of checks.
+ *
+ * Raises:
+ *     PortalError: 409 ``update_in_progress`` while a job is already
+ *         running/restarting/checking; 429 ``update_check_rate_limited``
+ *         (with ``retry_after_seconds``) if the last check was under a
+ *         minute ago; 404 ``no_release`` / 502
+ *         ``release_source_unavailable`` -- mapped 1:1 from
+ *         :class:`~palmimo_portal.ports.ReleaseSourceError`'s ``code``;
+ *         502 ``release_source_unavailable`` again if the release
+ *         source's ``tag_name`` is not
+ *         :func:`~palmimo_portal.core.update.is_valid_release_tag` -- a
+ *         malformed tag is exactly as unusable to this Portal as GitHub
+ *         itself being unreachable.
  * @summary Check
  */
 export const useCheckApiV1UpdateCheckPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkApiV1UpdateCheckPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkApiV1UpdateCheckPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof checkApiV1UpdateCheckPost>>,
         TError,
@@ -238,7 +288,7 @@ export const useCheckApiV1UpdateCheckPost = <TError = unknown,
  *         tag on the stable channel.
  * @summary Rollback
  */
-export const rollbackApiV1UpdateRollbackPost = async ( options?: RequestInit): Promise<UpdateStatusResponse> => {
+export const rollbackApiV1UpdateRollbackPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<UpdateStatusResponse> => {
 
   return customFetch<UpdateStatusResponse>(getRollbackApiV1UpdateRollbackPostUrl(),
   {
@@ -253,16 +303,18 @@ export const rollbackApiV1UpdateRollbackPost = async ( options?: RequestInit): P
 
 
 
+export const getRollbackApiV1UpdateRollbackPostMutationKey = () => ['rollbackApiV1UpdateRollbackPost'] as const;
+
 export const getRollbackApiV1UpdateRollbackPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rollbackApiV1UpdateRollbackPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rollbackApiV1UpdateRollbackPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof rollbackApiV1UpdateRollbackPost>>, TError,void, TContext> => {
 
-const mutationKey = ['rollbackApiV1UpdateRollbackPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getRollbackApiV1UpdateRollbackPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -270,7 +322,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof rollbackApiV1UpdateRollbackPost>>, void> = () => {
 
 
-          return  rollbackApiV1UpdateRollbackPost()
+          return  rollbackApiV1UpdateRollbackPost(requestOptions)
         }
 
 
@@ -284,11 +336,22 @@ const {mutation: mutationOptions} = options ?
 
     export type RollbackApiV1UpdateRollbackPostMutationError = unknown
 
+
     /**
+ * Start rolling back to the previous tag in the background and return immediately.
+ *
+ * Raises:
+ *     PortalError: 409 ``update_in_progress``; 409 ``no_previous_version``
+ *         if there is no previous tag to roll back to; 400
+ *         ``invalid_release_tag`` if the previous tag is not a safe
+ *         ``git``/``uv`` argument (defense in depth -- see
+ *         :func:`~palmimo_portal.core.update.start_rollback`'s docstring);
+ *         409 ``prerelease_refused`` if the previous tag is a pre-release
+ *         tag on the stable channel.
  * @summary Rollback
  */
 export const useRollbackApiV1UpdateRollbackPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rollbackApiV1UpdateRollbackPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rollbackApiV1UpdateRollbackPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof rollbackApiV1UpdateRollbackPost>>,
         TError,
@@ -315,7 +378,7 @@ export const useRollbackApiV1UpdateRollbackPost = <TError = unknown,
  * failure can kill the runner thread, stranding the job).
  * @summary Get Status
  */
-export const getStatusApiV1UpdateStatusGet = async ( options?: RequestInit): Promise<UpdateStatusResponse> => {
+export const getStatusApiV1UpdateStatusGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<UpdateStatusResponse> => {
 
   return customFetch<UpdateStatusResponse>(getGetStatusApiV1UpdateStatusGetUrl(),
   {
@@ -337,16 +400,16 @@ export const getGetStatusApiV1UpdateStatusGetQueryKey = () => {
     }
 
 
-export const getGetStatusApiV1UpdateStatusGetQueryOptions = <TData = Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError, TData>>, }
+export const getGetStatusApiV1UpdateStatusGetQueryOptions = <TData = Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetStatusApiV1UpdateStatusGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>> = ({ signal }) => getStatusApiV1UpdateStatusGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>> = ({ signal }) => getStatusApiV1UpdateStatusGet({ signal, ...requestOptions });
 
 
 
@@ -359,6 +422,16 @@ export type GetStatusApiV1UpdateStatusGetQueryResult = NonNullable<Awaited<Retur
 export type GetStatusApiV1UpdateStatusGetQueryError = unknown
 
 
+/**
+ * Report the installed version, the last-checked release, and any in-progress job.
+ *
+ * Self-heals the persisted state first via
+ * :func:`~palmimo_portal.core.update.current_update_state`: expires a
+ * stale ``"restarting"`` job (else it polls as "restarting" forever) and
+ * a ``"running"`` job with no live runner in this process (a write
+ * failure can kill the runner thread, stranding the job).
+ * @summary Get Status
+ */
 export function useGetStatusApiV1UpdateStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -366,9 +439,19 @@ export function useGetStatusApiV1UpdateStatusGet<TData = Awaited<ReturnType<type
           TError,
           Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Report the installed version, the last-checked release, and any in-progress job.
+ *
+ * Self-heals the persisted state first via
+ * :func:`~palmimo_portal.core.update.current_update_state`: expires a
+ * stale ``"restarting"`` job (else it polls as "restarting" forever) and
+ * a ``"running"`` job with no live runner in this process (a write
+ * failure can kill the runner thread, stranding the job).
+ * @summary Get Status
+ */
 export function useGetStatusApiV1UpdateStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -376,19 +459,35 @@ export function useGetStatusApiV1UpdateStatusGet<TData = Awaited<ReturnType<type
           TError,
           Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetStatusApiV1UpdateStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Report the installed version, the last-checked release, and any in-progress job.
+ *
+ * Self-heals the persisted state first via
+ * :func:`~palmimo_portal.core.update.current_update_state`: expires a
+ * stale ``"restarting"`` job (else it polls as "restarting" forever) and
+ * a ``"running"`` job with no live runner in this process (a write
+ * failure can kill the runner thread, stranding the job).
  * @summary Get Status
  */
-
 export function useGetStatusApiV1UpdateStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Report the installed version, the last-checked release, and any in-progress job.
+ *
+ * Self-heals the persisted state first via
+ * :func:`~palmimo_portal.core.update.current_update_state`: expires a
+ * stale ``"restarting"`` job (else it polls as "restarting" forever) and
+ * a ``"running"`` job with no live runner in this process (a write
+ * failure can kill the runner thread, stranding the job).
+ * @summary Get Status
+ */
+export function useGetStatusApiV1UpdateStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1UpdateStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 

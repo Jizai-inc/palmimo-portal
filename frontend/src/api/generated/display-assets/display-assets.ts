@@ -36,6 +36,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -65,7 +67,7 @@ export const getListStandardAssetsApiV1DisplayAssetsStandardGetUrl = () => {
  * Include uncatalogued system assets and orphan overrides; translations are selected by the client.
  * @summary List Standard Assets
  */
-export const listStandardAssetsApiV1DisplayAssetsStandardGet = async ( options?: RequestInit): Promise<StandardAssetsResponse> => {
+export const listStandardAssetsApiV1DisplayAssetsStandardGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<StandardAssetsResponse> => {
 
   return customFetch<StandardAssetsResponse>(getListStandardAssetsApiV1DisplayAssetsStandardGetUrl(),
   {
@@ -87,16 +89,16 @@ export const getListStandardAssetsApiV1DisplayAssetsStandardGetQueryKey = () => 
     }
 
 
-export const getListStandardAssetsApiV1DisplayAssetsStandardGetQueryOptions = <TData = Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError, TData>>, }
+export const getListStandardAssetsApiV1DisplayAssetsStandardGetQueryOptions = <TData = Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getListStandardAssetsApiV1DisplayAssetsStandardGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>> = ({ signal }) => listStandardAssetsApiV1DisplayAssetsStandardGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>> = ({ signal }) => listStandardAssetsApiV1DisplayAssetsStandardGet({ signal, ...requestOptions });
 
 
 
@@ -109,6 +111,10 @@ export type ListStandardAssetsApiV1DisplayAssetsStandardGetQueryResult = NonNull
 export type ListStandardAssetsApiV1DisplayAssetsStandardGetQueryError = unknown
 
 
+/**
+ * Include uncatalogued system assets and orphan overrides; translations are selected by the client.
+ * @summary List Standard Assets
+ */
 export function useListStandardAssetsApiV1DisplayAssetsStandardGet<TData = Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -116,9 +122,13 @@ export function useListStandardAssetsApiV1DisplayAssetsStandardGet<TData = Await
           TError,
           Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Include uncatalogued system assets and orphan overrides; translations are selected by the client.
+ * @summary List Standard Assets
+ */
 export function useListStandardAssetsApiV1DisplayAssetsStandardGet<TData = Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -126,19 +136,23 @@ export function useListStandardAssetsApiV1DisplayAssetsStandardGet<TData = Await
           TError,
           Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListStandardAssetsApiV1DisplayAssetsStandardGet<TData = Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Include uncatalogued system assets and orphan overrides; translations are selected by the client.
  * @summary List Standard Assets
  */
-
 export function useListStandardAssetsApiV1DisplayAssetsStandardGet<TData = Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Include uncatalogued system assets and orphan overrides; translations are selected by the client.
+ * @summary List Standard Assets
+ */
+export function useListStandardAssetsApiV1DisplayAssetsStandardGet<TData = Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandardAssetsApiV1DisplayAssetsStandardGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -166,7 +180,7 @@ export const getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteUrl = (na
  * Reset standard overrides, including names removed from the current bundle.
  * @summary Delete Standard Asset
  */
-export const deleteStandardAssetApiV1DisplayAssetsStandardNameDelete = async (name: string, options?: RequestInit): Promise<DisplayAssetSavedResponse> => {
+export const deleteStandardAssetApiV1DisplayAssetsStandardNameDelete = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<DisplayAssetSavedResponse> => {
 
   return customFetch<DisplayAssetSavedResponse>(getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteUrl(name),
   {
@@ -181,24 +195,26 @@ export const deleteStandardAssetApiV1DisplayAssetsStandardNameDelete = async (na
 
 
 
-export const getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>, TError,{name: string}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>, TError,{name: string}, TContext> => {
+export const getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationKey = () => ['deleteStandardAssetApiV1DisplayAssetsStandardNameDelete'] as const;
 
-const mutationKey = ['deleteStandardAssetApiV1DisplayAssetsStandardNameDelete'];
-const {mutation: mutationOptions} = options ?
+export const getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>, TError,DeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>, TError,DeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationVariables, TContext> => {
+
+const mutationKey = getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>, {name: string}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>, DeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationVariables> = (props) => {
           const {name} = props ?? {};
 
-          return  deleteStandardAssetApiV1DisplayAssetsStandardNameDelete(name,)
+          return  deleteStandardAssetApiV1DisplayAssetsStandardNameDelete(name,requestOptions)
         }
 
 
@@ -211,16 +227,18 @@ const {mutation: mutationOptions} = options ?
     export type DeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>>
 
     export type DeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationError = HTTPValidationError
+    export type DeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationVariables = {name: string}
 
     /**
+ * Reset standard overrides, including names removed from the current bundle.
  * @summary Delete Standard Asset
  */
 export const useDeleteStandardAssetApiV1DisplayAssetsStandardNameDelete = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>, TError,{name: string}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>, TError,DeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteStandardAssetApiV1DisplayAssetsStandardNameDelete>>,
         TError,
-        {name: string},
+        DeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationVariables,
         TContext
       > => {
       return useMutation(getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMutationOptions(options), queryClient);
@@ -238,13 +256,27 @@ export const useDeleteStandardAssetApiV1DisplayAssetsStandardNameDelete = <TErro
  * @summary Put Standard Asset
  */
 export const putStandardAssetApiV1DisplayAssetsStandardNamePut = async (name: string,
-    displayAssetPutRequest: DisplayAssetPutRequest, options?: RequestInit): Promise<DisplayAssetSavedResponse> => {
+    displayAssetPutRequest: DisplayAssetPutRequest, options?: Parameters<typeof customFetch>[1]): Promise<DisplayAssetSavedResponse> => {
 
-  return customFetch<DisplayAssetSavedResponse>(getPutStandardAssetApiV1DisplayAssetsStandardNamePutUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<DisplayAssetSavedResponse>(getPutStandardAssetApiV1DisplayAssetsStandardNamePutUrl(name),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(displayAssetPutRequest)
   }
 );}
@@ -253,24 +285,26 @@ export const putStandardAssetApiV1DisplayAssetsStandardNamePut = async (name: st
 
 
 
-export const getPutStandardAssetApiV1DisplayAssetsStandardNamePutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>, TError,{name: string;data: DisplayAssetPutRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>, TError,{name: string;data: DisplayAssetPutRequest}, TContext> => {
+export const getPutStandardAssetApiV1DisplayAssetsStandardNamePutMutationKey = () => ['putStandardAssetApiV1DisplayAssetsStandardNamePut'] as const;
 
-const mutationKey = ['putStandardAssetApiV1DisplayAssetsStandardNamePut'];
-const {mutation: mutationOptions} = options ?
+export const getPutStandardAssetApiV1DisplayAssetsStandardNamePutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>, TError,PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>, TError,PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationVariables, TContext> => {
+
+const mutationKey = getPutStandardAssetApiV1DisplayAssetsStandardNamePutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>, {name: string;data: DisplayAssetPutRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>, PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  putStandardAssetApiV1DisplayAssetsStandardNamePut(name,data,)
+          return  putStandardAssetApiV1DisplayAssetsStandardNamePut(name,data,requestOptions)
         }
 
 
@@ -283,16 +317,18 @@ const {mutation: mutationOptions} = options ?
     export type PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationResult = NonNullable<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>>
     export type PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationBody = DisplayAssetPutRequest
     export type PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationError = HTTPValidationError
+    export type PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationVariables = {name: string;data: DisplayAssetPutRequest}
 
     /**
+ * Recheck capacity before saving; a busy sync leaves the override saved for a later retry.
  * @summary Put Standard Asset
  */
 export const usePutStandardAssetApiV1DisplayAssetsStandardNamePut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>, TError,{name: string;data: DisplayAssetPutRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>, TError,PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putStandardAssetApiV1DisplayAssetsStandardNamePut>>,
         TError,
-        {name: string;data: DisplayAssetPutRequest},
+        PutStandardAssetApiV1DisplayAssetsStandardNamePutMutationVariables,
         TContext
       > => {
       return useMutation(getPutStandardAssetApiV1DisplayAssetsStandardNamePutMutationOptions(options), queryClient);
@@ -310,7 +346,7 @@ export const usePutStandardAssetApiV1DisplayAssetsStandardNamePut = <TError = HT
  * @summary Preview Standard Asset
  */
 export const previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost = async (name: string,
-    bodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost, options?: RequestInit): Promise<DisplayAssetPreviewResponse> => {
+    bodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost, options?: Parameters<typeof customFetch>[1]): Promise<DisplayAssetPreviewResponse> => {
     const formData = new FormData();
 formData.append(`file`, bodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost.file);
 
@@ -327,24 +363,26 @@ formData.append(`file`, bodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePr
 
 
 
-export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>, TError,{name: string;data: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>, TError,{name: string;data: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost}, TContext> => {
+export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationKey = () => ['previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost'] as const;
 
-const mutationKey = ['previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost'];
-const {mutation: mutationOptions} = options ?
+export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>, TError,PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>, TError,PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationVariables, TContext> => {
+
+const mutationKey = getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>, {name: string;data: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>, PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost(name,data,)
+          return  previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost(name,data,requestOptions)
         }
 
 
@@ -357,16 +395,18 @@ const {mutation: mutationOptions} = options ?
     export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationResult = NonNullable<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>>
     export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationBody = BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost
     export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationError = HTTPValidationError
+    export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationVariables = {name: string;data: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost}
 
     /**
+ * Accept up to 16 MiB; preview tokens are bound to the asset name and expire after ten minutes.
  * @summary Preview Standard Asset
  */
 export const usePreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>, TError,{name: string;data: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>, TError,PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>,
         TError,
-        {name: string;data: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost},
+        PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationVariables,
         TContext
       > => {
       return useMutation(getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationOptions(options), queryClient);
@@ -383,7 +423,7 @@ export const usePreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost = 
  * Wait for synchronization, up to the tool's 300-second budget.
  * @summary Sync Display Assets
  */
-export const syncDisplayAssetsApiV1DisplayAssetsSyncPost = async ( options?: RequestInit): Promise<DisplaySyncResult> => {
+export const syncDisplayAssetsApiV1DisplayAssetsSyncPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<DisplaySyncResult> => {
 
   return customFetch<DisplaySyncResult>(getSyncDisplayAssetsApiV1DisplayAssetsSyncPostUrl(),
   {
@@ -398,16 +438,18 @@ export const syncDisplayAssetsApiV1DisplayAssetsSyncPost = async ( options?: Req
 
 
 
+export const getSyncDisplayAssetsApiV1DisplayAssetsSyncPostMutationKey = () => ['syncDisplayAssetsApiV1DisplayAssetsSyncPost'] as const;
+
 export const getSyncDisplayAssetsApiV1DisplayAssetsSyncPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof syncDisplayAssetsApiV1DisplayAssetsSyncPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof syncDisplayAssetsApiV1DisplayAssetsSyncPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof syncDisplayAssetsApiV1DisplayAssetsSyncPost>>, TError,void, TContext> => {
 
-const mutationKey = ['syncDisplayAssetsApiV1DisplayAssetsSyncPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getSyncDisplayAssetsApiV1DisplayAssetsSyncPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -415,7 +457,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof syncDisplayAssetsApiV1DisplayAssetsSyncPost>>, void> = () => {
 
 
-          return  syncDisplayAssetsApiV1DisplayAssetsSyncPost()
+          return  syncDisplayAssetsApiV1DisplayAssetsSyncPost(requestOptions)
         }
 
 
@@ -429,11 +471,13 @@ const {mutation: mutationOptions} = options ?
 
     export type SyncDisplayAssetsApiV1DisplayAssetsSyncPostMutationError = unknown
 
+
     /**
+ * Wait for synchronization, up to the tool's 300-second budget.
  * @summary Sync Display Assets
  */
 export const useSyncDisplayAssetsApiV1DisplayAssetsSyncPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof syncDisplayAssetsApiV1DisplayAssetsSyncPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof syncDisplayAssetsApiV1DisplayAssetsSyncPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof syncDisplayAssetsApiV1DisplayAssetsSyncPost>>,
         TError,

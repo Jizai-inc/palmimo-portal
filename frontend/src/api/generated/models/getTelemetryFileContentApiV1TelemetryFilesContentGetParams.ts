@@ -6,10 +6,10 @@
  */
 
 export type GetTelemetryFileContentApiV1TelemetryFilesContentGetParams = {
-path: string;
-/**
- * @minimum 1
- * @maximum 500
- */
-lines?: number;
+  path: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  lines?: number;
 };

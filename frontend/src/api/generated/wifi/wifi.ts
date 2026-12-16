@@ -40,6 +40,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -73,13 +75,27 @@ export const getConnectApiV1WifiConnectPostUrl = () => {
  *         502 wifi_connect_failed, or 503 wifi_kick_unavailable / wifi_cleanup_failed.
  * @summary Connect
  */
-export const connectApiV1WifiConnectPost = async (connectRequest: ConnectRequest, options?: RequestInit): Promise<ConnectResponse> => {
+export const connectApiV1WifiConnectPost = async (connectRequest: ConnectRequest, options?: Parameters<typeof customFetch>[1]): Promise<ConnectResponse> => {
 
-  return customFetch<ConnectResponse>(getConnectApiV1WifiConnectPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ConnectResponse>(getConnectApiV1WifiConnectPostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(connectRequest)
   }
 );}
@@ -88,24 +104,26 @@ export const connectApiV1WifiConnectPost = async (connectRequest: ConnectRequest
 
 
 
-export const getConnectApiV1WifiConnectPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>, TError,{data: ConnectRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>, TError,{data: ConnectRequest}, TContext> => {
+export const getConnectApiV1WifiConnectPostMutationKey = () => ['connectApiV1WifiConnectPost'] as const;
 
-const mutationKey = ['connectApiV1WifiConnectPost'];
-const {mutation: mutationOptions} = options ?
+export const getConnectApiV1WifiConnectPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>, TError,ConnectApiV1WifiConnectPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>, TError,ConnectApiV1WifiConnectPostMutationVariables, TContext> => {
+
+const mutationKey = getConnectApiV1WifiConnectPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>, {data: ConnectRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>, ConnectApiV1WifiConnectPostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  connectApiV1WifiConnectPost(data,)
+          return  connectApiV1WifiConnectPost(data,requestOptions)
         }
 
 
@@ -118,16 +136,22 @@ const {mutation: mutationOptions} = options ?
     export type ConnectApiV1WifiConnectPostMutationResult = NonNullable<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>>
     export type ConnectApiV1WifiConnectPostMutationBody = ConnectRequest
     export type ConnectApiV1WifiConnectPostMutationError = HTTPValidationError
+    export type ConnectApiV1WifiConnectPostMutationVariables = {data: ConnectRequest}
 
     /**
+ * Start an attempt; its result is available from system status.
+ *
+ * Raises:
+ *     PortalError: 400 for invalid credentials, 409 wifi_attempt_in_progress,
+ *         502 wifi_connect_failed, or 503 wifi_kick_unavailable / wifi_cleanup_failed.
  * @summary Connect
  */
 export const useConnectApiV1WifiConnectPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>, TError,{data: ConnectRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>, TError,ConnectApiV1WifiConnectPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof connectApiV1WifiConnectPost>>,
         TError,
-        {data: ConnectRequest},
+        ConnectApiV1WifiConnectPostMutationVariables,
         TContext
       > => {
       return useMutation(getConnectApiV1WifiConnectPostMutationOptions(options), queryClient);
@@ -163,7 +187,7 @@ export const useConnectApiV1WifiConnectPost = <TError = HTTPValidationError,
  *         for any other exception.
  * @summary Forget
  */
-export const forgetApiV1WifiConnectionDelete = async ( options?: RequestInit): Promise<ForgetResponse> => {
+export const forgetApiV1WifiConnectionDelete = async ( options?: Parameters<typeof customFetch>[1]): Promise<ForgetResponse> => {
 
   return customFetch<ForgetResponse>(getForgetApiV1WifiConnectionDeleteUrl(),
   {
@@ -178,16 +202,18 @@ export const forgetApiV1WifiConnectionDelete = async ( options?: RequestInit): P
 
 
 
+export const getForgetApiV1WifiConnectionDeleteMutationKey = () => ['forgetApiV1WifiConnectionDelete'] as const;
+
 export const getForgetApiV1WifiConnectionDeleteMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof forgetApiV1WifiConnectionDelete>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof forgetApiV1WifiConnectionDelete>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof forgetApiV1WifiConnectionDelete>>, TError,void, TContext> => {
 
-const mutationKey = ['forgetApiV1WifiConnectionDelete'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getForgetApiV1WifiConnectionDeleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -195,7 +221,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof forgetApiV1WifiConnectionDelete>>, void> = () => {
 
 
-          return  forgetApiV1WifiConnectionDelete()
+          return  forgetApiV1WifiConnectionDelete(requestOptions)
         }
 
 
@@ -209,11 +235,32 @@ const {mutation: mutationOptions} = options ?
 
     export type ForgetApiV1WifiConnectionDeleteMutationError = unknown
 
+
     /**
+ * Forget the currently connected network and drop the connection.
+ *
+ * Must never be reachable anonymously -- unlike the rest of this router,
+ * this route adds :func:`~palmimo_portal.api.deps.require_provisioned`
+ * and :func:`~palmimo_portal.api.deps.require_auth` explicitly on top of
+ * the router's own ``require_wifi_access`` + ``require_full_session``.
+ * Unlike ``POST /wifi/connect``, does *not* write a ``last_wifi_attempt``
+ * record -- forgetting is not a connect attempt.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` if
+ *         ``network.forget_current`` raises
+ *         :class:`~palmimo_portal.ports.AdapterUnavailableError` --
+ *         translated by the app-wide exception handler in
+ *         :mod:`palmimo_portal.api.app`. 409 ``wifi_not_connected`` if
+ *         it raises :class:`~palmimo_portal.ports.NotConnectedError` --
+ *         the adapter's own fresh state read (never this endpoint's
+ *         ``status`` above, which can already be stale) found the
+ *         device not actually ``CONNECTED``. 502 ``wifi_forget_failed``
+ *         for any other exception.
  * @summary Forget
  */
 export const useForgetApiV1WifiConnectionDelete = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof forgetApiV1WifiConnectionDelete>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof forgetApiV1WifiConnectionDelete>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof forgetApiV1WifiConnectionDelete>>,
         TError,
@@ -238,7 +285,7 @@ export const useForgetApiV1WifiConnectionDelete = <TError = unknown,
  *         :func:`get_status`.
  * @summary List Networks
  */
-export const listNetworksApiV1WifiNetworksGet = async ( options?: RequestInit): Promise<WifiNetworkResponse[]> => {
+export const listNetworksApiV1WifiNetworksGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<WifiNetworkResponse[]> => {
 
   return customFetch<WifiNetworkResponse[]>(getListNetworksApiV1WifiNetworksGetUrl(),
   {
@@ -260,16 +307,16 @@ export const getListNetworksApiV1WifiNetworksGetQueryKey = () => {
     }
 
 
-export const getListNetworksApiV1WifiNetworksGetQueryOptions = <TData = Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError, TData>>, }
+export const getListNetworksApiV1WifiNetworksGetQueryOptions = <TData = Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getListNetworksApiV1WifiNetworksGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>> = ({ signal }) => listNetworksApiV1WifiNetworksGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>> = ({ signal }) => listNetworksApiV1WifiNetworksGet({ signal, ...requestOptions });
 
 
 
@@ -282,6 +329,14 @@ export type ListNetworksApiV1WifiNetworksGetQueryResult = NonNullable<Awaited<Re
 export type ListNetworksApiV1WifiNetworksGetQueryError = unknown
 
 
+/**
+ * Return the most recent nearby-SSID scan.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` -- see
+ *         :func:`get_status`.
+ * @summary List Networks
+ */
 export function useListNetworksApiV1WifiNetworksGet<TData = Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -289,9 +344,17 @@ export function useListNetworksApiV1WifiNetworksGet<TData = Awaited<ReturnType<t
           TError,
           Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return the most recent nearby-SSID scan.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` -- see
+ *         :func:`get_status`.
+ * @summary List Networks
+ */
 export function useListNetworksApiV1WifiNetworksGet<TData = Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -299,19 +362,31 @@ export function useListNetworksApiV1WifiNetworksGet<TData = Awaited<ReturnType<t
           TError,
           Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListNetworksApiV1WifiNetworksGet<TData = Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Return the most recent nearby-SSID scan.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` -- see
+ *         :func:`get_status`.
  * @summary List Networks
  */
-
 export function useListNetworksApiV1WifiNetworksGet<TData = Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return the most recent nearby-SSID scan.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` -- see
+ *         :func:`get_status`.
+ * @summary List Networks
+ */
+export function useListNetworksApiV1WifiNetworksGet<TData = Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworksApiV1WifiNetworksGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -339,7 +414,7 @@ export const getListSavedApiV1WifiSavedGetUrl = () => {
  * Return the saved networks in the order the device tries them, first first.
  * @summary List Saved
  */
-export const listSavedApiV1WifiSavedGet = async ( options?: RequestInit): Promise<SavedNetworkResponse[]> => {
+export const listSavedApiV1WifiSavedGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<SavedNetworkResponse[]> => {
 
   return customFetch<SavedNetworkResponse[]>(getListSavedApiV1WifiSavedGetUrl(),
   {
@@ -361,16 +436,16 @@ export const getListSavedApiV1WifiSavedGetQueryKey = () => {
     }
 
 
-export const getListSavedApiV1WifiSavedGetQueryOptions = <TData = Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError, TData>>, }
+export const getListSavedApiV1WifiSavedGetQueryOptions = <TData = Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getListSavedApiV1WifiSavedGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>> = ({ signal }) => listSavedApiV1WifiSavedGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>> = ({ signal }) => listSavedApiV1WifiSavedGet({ signal, ...requestOptions });
 
 
 
@@ -383,6 +458,10 @@ export type ListSavedApiV1WifiSavedGetQueryResult = NonNullable<Awaited<ReturnTy
 export type ListSavedApiV1WifiSavedGetQueryError = unknown
 
 
+/**
+ * Return the saved networks in the order the device tries them, first first.
+ * @summary List Saved
+ */
 export function useListSavedApiV1WifiSavedGet<TData = Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -390,9 +469,13 @@ export function useListSavedApiV1WifiSavedGet<TData = Awaited<ReturnType<typeof 
           TError,
           Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return the saved networks in the order the device tries them, first first.
+ * @summary List Saved
+ */
 export function useListSavedApiV1WifiSavedGet<TData = Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -400,19 +483,23 @@ export function useListSavedApiV1WifiSavedGet<TData = Awaited<ReturnType<typeof 
           TError,
           Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListSavedApiV1WifiSavedGet<TData = Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Return the saved networks in the order the device tries them, first first.
  * @summary List Saved
  */
-
 export function useListSavedApiV1WifiSavedGet<TData = Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return the saved networks in the order the device tries them, first first.
+ * @summary List Saved
+ */
+export function useListSavedApiV1WifiSavedGet<TData = Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedApiV1WifiSavedGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -443,13 +530,27 @@ export const getSaveNetworkApiV1WifiSavedPostUrl = () => {
  *     PortalError: 400 ``wifi_invalid_ssid`` / ``wifi_invalid_psk`` (see :func:`connect`).
  * @summary Save Network
  */
-export const saveNetworkApiV1WifiSavedPost = async (saveRequest: SaveRequest, options?: RequestInit): Promise<SavedNetworkResponse[]> => {
+export const saveNetworkApiV1WifiSavedPost = async (saveRequest: SaveRequest, options?: Parameters<typeof customFetch>[1]): Promise<SavedNetworkResponse[]> => {
 
-  return customFetch<SavedNetworkResponse[]>(getSaveNetworkApiV1WifiSavedPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SavedNetworkResponse[]>(getSaveNetworkApiV1WifiSavedPostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(saveRequest)
   }
 );}
@@ -458,24 +559,26 @@ export const saveNetworkApiV1WifiSavedPost = async (saveRequest: SaveRequest, op
 
 
 
-export const getSaveNetworkApiV1WifiSavedPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>, TError,{data: SaveRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>, TError,{data: SaveRequest}, TContext> => {
+export const getSaveNetworkApiV1WifiSavedPostMutationKey = () => ['saveNetworkApiV1WifiSavedPost'] as const;
 
-const mutationKey = ['saveNetworkApiV1WifiSavedPost'];
-const {mutation: mutationOptions} = options ?
+export const getSaveNetworkApiV1WifiSavedPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>, TError,SaveNetworkApiV1WifiSavedPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>, TError,SaveNetworkApiV1WifiSavedPostMutationVariables, TContext> => {
+
+const mutationKey = getSaveNetworkApiV1WifiSavedPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>, {data: SaveRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>, SaveNetworkApiV1WifiSavedPostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  saveNetworkApiV1WifiSavedPost(data,)
+          return  saveNetworkApiV1WifiSavedPost(data,requestOptions)
         }
 
 
@@ -488,16 +591,21 @@ const {mutation: mutationOptions} = options ?
     export type SaveNetworkApiV1WifiSavedPostMutationResult = NonNullable<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>>
     export type SaveNetworkApiV1WifiSavedPostMutationBody = SaveRequest
     export type SaveNetworkApiV1WifiSavedPostMutationError = HTTPValidationError
+    export type SaveNetworkApiV1WifiSavedPostMutationVariables = {data: SaveRequest}
 
     /**
+ * Save a network without switching to it (last in the order), or replace a saved one's passphrase.
+ *
+ * Raises:
+ *     PortalError: 400 ``wifi_invalid_ssid`` / ``wifi_invalid_psk`` (see :func:`connect`).
  * @summary Save Network
  */
 export const useSaveNetworkApiV1WifiSavedPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>, TError,{data: SaveRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>, TError,SaveNetworkApiV1WifiSavedPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof saveNetworkApiV1WifiSavedPost>>,
         TError,
-        {data: SaveRequest},
+        SaveNetworkApiV1WifiSavedPostMutationVariables,
         TContext
       > => {
       return useMutation(getSaveNetworkApiV1WifiSavedPostMutationOptions(options), queryClient);
@@ -518,13 +626,27 @@ export const useSaveNetworkApiV1WifiSavedPost = <TError = HTTPValidationError,
  *         502 wifi_connect_failed, or 503 wifi_kick_unavailable / wifi_cleanup_failed.
  * @summary Activate Saved
  */
-export const activateSavedApiV1WifiSavedActivatePost = async (ssidRequest: SsidRequest, options?: RequestInit): Promise<ActivateResponse> => {
+export const activateSavedApiV1WifiSavedActivatePost = async (ssidRequest: SsidRequest, options?: Parameters<typeof customFetch>[1]): Promise<ActivateResponse> => {
 
-  return customFetch<ActivateResponse>(getActivateSavedApiV1WifiSavedActivatePostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ActivateResponse>(getActivateSavedApiV1WifiSavedActivatePostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(ssidRequest)
   }
 );}
@@ -533,24 +655,26 @@ export const activateSavedApiV1WifiSavedActivatePost = async (ssidRequest: SsidR
 
 
 
-export const getActivateSavedApiV1WifiSavedActivatePostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>, TError,{data: SsidRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>, TError,{data: SsidRequest}, TContext> => {
+export const getActivateSavedApiV1WifiSavedActivatePostMutationKey = () => ['activateSavedApiV1WifiSavedActivatePost'] as const;
 
-const mutationKey = ['activateSavedApiV1WifiSavedActivatePost'];
-const {mutation: mutationOptions} = options ?
+export const getActivateSavedApiV1WifiSavedActivatePostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>, TError,ActivateSavedApiV1WifiSavedActivatePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>, TError,ActivateSavedApiV1WifiSavedActivatePostMutationVariables, TContext> => {
+
+const mutationKey = getActivateSavedApiV1WifiSavedActivatePostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>, {data: SsidRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>, ActivateSavedApiV1WifiSavedActivatePostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  activateSavedApiV1WifiSavedActivatePost(data,)
+          return  activateSavedApiV1WifiSavedActivatePost(data,requestOptions)
         }
 
 
@@ -563,16 +687,22 @@ const {mutation: mutationOptions} = options ?
     export type ActivateSavedApiV1WifiSavedActivatePostMutationResult = NonNullable<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>>
     export type ActivateSavedApiV1WifiSavedActivatePostMutationBody = SsidRequest
     export type ActivateSavedApiV1WifiSavedActivatePostMutationError = HTTPValidationError
+    export type ActivateSavedApiV1WifiSavedActivatePostMutationVariables = {data: SsidRequest}
 
     /**
+ * Attempt a saved network while retaining its original priority.
+ *
+ * Raises:
+ *     PortalError: 404 wifi_saved_not_found, 409 wifi_attempt_in_progress,
+ *         502 wifi_connect_failed, or 503 wifi_kick_unavailable / wifi_cleanup_failed.
  * @summary Activate Saved
  */
 export const useActivateSavedApiV1WifiSavedActivatePost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>, TError,{data: SsidRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>, TError,ActivateSavedApiV1WifiSavedActivatePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof activateSavedApiV1WifiSavedActivatePost>>,
         TError,
-        {data: SsidRequest},
+        ActivateSavedApiV1WifiSavedActivatePostMutationVariables,
         TContext
       > => {
       return useMutation(getActivateSavedApiV1WifiSavedActivatePostMutationOptions(options), queryClient);
@@ -593,13 +723,27 @@ export const useActivateSavedApiV1WifiSavedActivatePost = <TError = HTTPValidati
  *         current network -- ``DELETE /wifi/connection`` forgets that one.
  * @summary Delete Saved
  */
-export const deleteSavedApiV1WifiSavedDeletePost = async (ssidRequest: SsidRequest, options?: RequestInit): Promise<SavedNetworkResponse[]> => {
+export const deleteSavedApiV1WifiSavedDeletePost = async (ssidRequest: SsidRequest, options?: Parameters<typeof customFetch>[1]): Promise<SavedNetworkResponse[]> => {
 
-  return customFetch<SavedNetworkResponse[]>(getDeleteSavedApiV1WifiSavedDeletePostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SavedNetworkResponse[]>(getDeleteSavedApiV1WifiSavedDeletePostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(ssidRequest)
   }
 );}
@@ -608,24 +752,26 @@ export const deleteSavedApiV1WifiSavedDeletePost = async (ssidRequest: SsidReque
 
 
 
-export const getDeleteSavedApiV1WifiSavedDeletePostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>, TError,{data: SsidRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>, TError,{data: SsidRequest}, TContext> => {
+export const getDeleteSavedApiV1WifiSavedDeletePostMutationKey = () => ['deleteSavedApiV1WifiSavedDeletePost'] as const;
 
-const mutationKey = ['deleteSavedApiV1WifiSavedDeletePost'];
-const {mutation: mutationOptions} = options ?
+export const getDeleteSavedApiV1WifiSavedDeletePostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>, TError,DeleteSavedApiV1WifiSavedDeletePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>, TError,DeleteSavedApiV1WifiSavedDeletePostMutationVariables, TContext> => {
+
+const mutationKey = getDeleteSavedApiV1WifiSavedDeletePostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>, {data: SsidRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>, DeleteSavedApiV1WifiSavedDeletePostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  deleteSavedApiV1WifiSavedDeletePost(data,)
+          return  deleteSavedApiV1WifiSavedDeletePost(data,requestOptions)
         }
 
 
@@ -638,16 +784,22 @@ const {mutation: mutationOptions} = options ?
     export type DeleteSavedApiV1WifiSavedDeletePostMutationResult = NonNullable<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>>
     export type DeleteSavedApiV1WifiSavedDeletePostMutationBody = SsidRequest
     export type DeleteSavedApiV1WifiSavedDeletePostMutationError = HTTPValidationError
+    export type DeleteSavedApiV1WifiSavedDeletePostMutationVariables = {data: SsidRequest}
 
     /**
+ * Delete a saved network other than the current one.
+ *
+ * Raises:
+ *     PortalError: 404 ``wifi_saved_not_found``. 409 ``wifi_saved_active`` for the
+ *         current network -- ``DELETE /wifi/connection`` forgets that one.
  * @summary Delete Saved
  */
 export const useDeleteSavedApiV1WifiSavedDeletePost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>, TError,{data: SsidRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>, TError,DeleteSavedApiV1WifiSavedDeletePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteSavedApiV1WifiSavedDeletePost>>,
         TError,
-        {data: SsidRequest},
+        DeleteSavedApiV1WifiSavedDeletePostMutationVariables,
         TContext
       > => {
       return useMutation(getDeleteSavedApiV1WifiSavedDeletePostMutationOptions(options), queryClient);
@@ -668,13 +820,27 @@ export const useDeleteSavedApiV1WifiSavedDeletePost = <TError = HTTPValidationEr
  *         the saved set (another client changed it meanwhile).
  * @summary Reorder Saved
  */
-export const reorderSavedApiV1WifiSavedOrderPut = async (orderRequest: OrderRequest, options?: RequestInit): Promise<SavedNetworkResponse[]> => {
+export const reorderSavedApiV1WifiSavedOrderPut = async (orderRequest: OrderRequest, options?: Parameters<typeof customFetch>[1]): Promise<SavedNetworkResponse[]> => {
 
-  return customFetch<SavedNetworkResponse[]>(getReorderSavedApiV1WifiSavedOrderPutUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SavedNetworkResponse[]>(getReorderSavedApiV1WifiSavedOrderPutUrl(),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(orderRequest)
   }
 );}
@@ -683,24 +849,26 @@ export const reorderSavedApiV1WifiSavedOrderPut = async (orderRequest: OrderRequ
 
 
 
-export const getReorderSavedApiV1WifiSavedOrderPutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>, TError,{data: OrderRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>, TError,{data: OrderRequest}, TContext> => {
+export const getReorderSavedApiV1WifiSavedOrderPutMutationKey = () => ['reorderSavedApiV1WifiSavedOrderPut'] as const;
 
-const mutationKey = ['reorderSavedApiV1WifiSavedOrderPut'];
-const {mutation: mutationOptions} = options ?
+export const getReorderSavedApiV1WifiSavedOrderPutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>, TError,ReorderSavedApiV1WifiSavedOrderPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>, TError,ReorderSavedApiV1WifiSavedOrderPutMutationVariables, TContext> => {
+
+const mutationKey = getReorderSavedApiV1WifiSavedOrderPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>, {data: OrderRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>, ReorderSavedApiV1WifiSavedOrderPutMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  reorderSavedApiV1WifiSavedOrderPut(data,)
+          return  reorderSavedApiV1WifiSavedOrderPut(data,requestOptions)
         }
 
 
@@ -713,16 +881,22 @@ const {mutation: mutationOptions} = options ?
     export type ReorderSavedApiV1WifiSavedOrderPutMutationResult = NonNullable<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>>
     export type ReorderSavedApiV1WifiSavedOrderPutMutationBody = OrderRequest
     export type ReorderSavedApiV1WifiSavedOrderPutMutationError = HTTPValidationError
+    export type ReorderSavedApiV1WifiSavedOrderPutMutationVariables = {data: OrderRequest}
 
     /**
+ * Set the order the device tries saved networks in, first first.
+ *
+ * Raises:
+ *     PortalError: 409 ``wifi_saved_order_mismatch`` if ``ssids`` is not exactly
+ *         the saved set (another client changed it meanwhile).
  * @summary Reorder Saved
  */
 export const useReorderSavedApiV1WifiSavedOrderPut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>, TError,{data: OrderRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>, TError,ReorderSavedApiV1WifiSavedOrderPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof reorderSavedApiV1WifiSavedOrderPut>>,
         TError,
-        {data: OrderRequest},
+        ReorderSavedApiV1WifiSavedOrderPutMutationVariables,
         TContext
       > => {
       return useMutation(getReorderSavedApiV1WifiSavedOrderPutMutationOptions(options), queryClient);
@@ -749,7 +923,7 @@ export const useReorderSavedApiV1WifiSavedOrderPut = <TError = HTTPValidationErr
  *         before this function body ever runs.
  * @summary Get Status
  */
-export const getStatusApiV1WifiStatusGet = async ( options?: RequestInit): Promise<WifiStatusResponse> => {
+export const getStatusApiV1WifiStatusGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<WifiStatusResponse> => {
 
   return customFetch<WifiStatusResponse>(getGetStatusApiV1WifiStatusGetUrl(),
   {
@@ -771,16 +945,16 @@ export const getGetStatusApiV1WifiStatusGetQueryKey = () => {
     }
 
 
-export const getGetStatusApiV1WifiStatusGetQueryOptions = <TData = Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError, TData>>, }
+export const getGetStatusApiV1WifiStatusGetQueryOptions = <TData = Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetStatusApiV1WifiStatusGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>> = ({ signal }) => getStatusApiV1WifiStatusGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>> = ({ signal }) => getStatusApiV1WifiStatusGet({ signal, ...requestOptions });
 
 
 
@@ -793,6 +967,20 @@ export type GetStatusApiV1WifiStatusGetQueryResult = NonNullable<Awaited<ReturnT
 export type GetStatusApiV1WifiStatusGetQueryError = unknown
 
 
+/**
+ * Return the current connection state.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` if the real
+ *         adapter's D-Bus call to comitup times out or fails -- comitup
+ *         not running, or the system bus unreachable. Translated from
+ *         :class:`~palmimo_portal.ports.AdapterUnavailableError` by the
+ *         app-wide exception handler in :mod:`palmimo_portal.api.app`,
+ *         not caught here directly, since the same failure can equally
+ *         surface from :func:`~palmimo_portal.api.deps.require_wifi_access`
+ *         before this function body ever runs.
+ * @summary Get Status
+ */
 export function useGetStatusApiV1WifiStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -800,9 +988,23 @@ export function useGetStatusApiV1WifiStatusGet<TData = Awaited<ReturnType<typeof
           TError,
           Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return the current connection state.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` if the real
+ *         adapter's D-Bus call to comitup times out or fails -- comitup
+ *         not running, or the system bus unreachable. Translated from
+ *         :class:`~palmimo_portal.ports.AdapterUnavailableError` by the
+ *         app-wide exception handler in :mod:`palmimo_portal.api.app`,
+ *         not caught here directly, since the same failure can equally
+ *         surface from :func:`~palmimo_portal.api.deps.require_wifi_access`
+ *         before this function body ever runs.
+ * @summary Get Status
+ */
 export function useGetStatusApiV1WifiStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -810,19 +1012,43 @@ export function useGetStatusApiV1WifiStatusGet<TData = Awaited<ReturnType<typeof
           TError,
           Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetStatusApiV1WifiStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Return the current connection state.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` if the real
+ *         adapter's D-Bus call to comitup times out or fails -- comitup
+ *         not running, or the system bus unreachable. Translated from
+ *         :class:`~palmimo_portal.ports.AdapterUnavailableError` by the
+ *         app-wide exception handler in :mod:`palmimo_portal.api.app`,
+ *         not caught here directly, since the same failure can equally
+ *         surface from :func:`~palmimo_portal.api.deps.require_wifi_access`
+ *         before this function body ever runs.
  * @summary Get Status
  */
-
 export function useGetStatusApiV1WifiStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return the current connection state.
+ *
+ * Raises:
+ *     PortalError: 503 ``network_backend_unavailable`` if the real
+ *         adapter's D-Bus call to comitup times out or fails -- comitup
+ *         not running, or the system bus unreachable. Translated from
+ *         :class:`~palmimo_portal.ports.AdapterUnavailableError` by the
+ *         app-wide exception handler in :mod:`palmimo_portal.api.app`,
+ *         not caught here directly, since the same failure can equally
+ *         surface from :func:`~palmimo_portal.api.deps.require_wifi_access`
+ *         before this function body ever runs.
+ * @summary Get Status
+ */
+export function useGetStatusApiV1WifiStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1WifiStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 

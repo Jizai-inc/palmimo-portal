@@ -33,6 +33,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -74,7 +76,7 @@ export const getGetPlatformApiV1PlatformGetUrl = (params?: GetPlatformApiV1Platf
  * job) is reused.
  * @summary Get Platform
  */
-export const getPlatformApiV1PlatformGet = async (params?: GetPlatformApiV1PlatformGetParams, options?: RequestInit): Promise<PlatformStatusResponse> => {
+export const getPlatformApiV1PlatformGet = async (params?: GetPlatformApiV1PlatformGetParams, options?: Parameters<typeof customFetch>[1]): Promise<PlatformStatusResponse> => {
 
   return customFetch<PlatformStatusResponse>(getGetPlatformApiV1PlatformGetUrl(params),
   {
@@ -96,16 +98,16 @@ export const getGetPlatformApiV1PlatformGetQueryKey = (params?: GetPlatformApiV1
     }
 
 
-export const getGetPlatformApiV1PlatformGetQueryOptions = <TData = Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError = HTTPValidationError>(params?: GetPlatformApiV1PlatformGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError, TData>>, }
+export const getGetPlatformApiV1PlatformGetQueryOptions = <TData = Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError = HTTPValidationError>(params?: GetPlatformApiV1PlatformGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetPlatformApiV1PlatformGetQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>> = ({ signal }) => getPlatformApiV1PlatformGet(params, { signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>> = ({ signal }) => getPlatformApiV1PlatformGet(params, { signal, ...requestOptions });
 
 
 
@@ -118,6 +120,15 @@ export type GetPlatformApiV1PlatformGetQueryResult = NonNullable<Awaited<ReturnT
 export type GetPlatformApiV1PlatformGetQueryError = HTTPValidationError
 
 
+/**
+ * Report the installed platform bundle's version, readiness, and the latest available release.
+ *
+ * ``?verify=true`` re-runs ``install.sh verify`` against the cached
+ * bundle before answering (design doc 2.8); otherwise the last verify
+ * result (from startup, the last periodic check, or the last applied
+ * job) is reused.
+ * @summary Get Platform
+ */
 export function useGetPlatformApiV1PlatformGet<TData = Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError = HTTPValidationError>(
  params: undefined |  GetPlatformApiV1PlatformGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -125,9 +136,18 @@ export function useGetPlatformApiV1PlatformGet<TData = Awaited<ReturnType<typeof
           TError,
           Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Report the installed platform bundle's version, readiness, and the latest available release.
+ *
+ * ``?verify=true`` re-runs ``install.sh verify`` against the cached
+ * bundle before answering (design doc 2.8); otherwise the last verify
+ * result (from startup, the last periodic check, or the last applied
+ * job) is reused.
+ * @summary Get Platform
+ */
 export function useGetPlatformApiV1PlatformGet<TData = Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError = HTTPValidationError>(
  params?: GetPlatformApiV1PlatformGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -135,19 +155,33 @@ export function useGetPlatformApiV1PlatformGet<TData = Awaited<ReturnType<typeof
           TError,
           Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetPlatformApiV1PlatformGet<TData = Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError = HTTPValidationError>(
- params?: GetPlatformApiV1PlatformGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Report the installed platform bundle's version, readiness, and the latest available release.
+ *
+ * ``?verify=true`` re-runs ``install.sh verify`` against the cached
+ * bundle before answering (design doc 2.8); otherwise the last verify
+ * result (from startup, the last periodic check, or the last applied
+ * job) is reused.
  * @summary Get Platform
  */
-
 export function useGetPlatformApiV1PlatformGet<TData = Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError = HTTPValidationError>(
- params?: GetPlatformApiV1PlatformGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError, TData>>, }
+ params?: GetPlatformApiV1PlatformGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Report the installed platform bundle's version, readiness, and the latest available release.
+ *
+ * ``?verify=true`` re-runs ``install.sh verify`` against the cached
+ * bundle before answering (design doc 2.8); otherwise the last verify
+ * result (from startup, the last periodic check, or the last applied
+ * job) is reused.
+ * @summary Get Platform
+ */
+export function useGetPlatformApiV1PlatformGet<TData = Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError = HTTPValidationError>(
+ params?: GetPlatformApiV1PlatformGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlatformApiV1PlatformGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -185,7 +219,7 @@ export const getCheckPlatformApiV1PlatformCheckPostUrl = () => {
  *         under a minute ago.
  * @summary Check Platform
  */
-export const checkPlatformApiV1PlatformCheckPost = async ( options?: RequestInit): Promise<PlatformStatusResponse> => {
+export const checkPlatformApiV1PlatformCheckPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<PlatformStatusResponse> => {
 
   return customFetch<PlatformStatusResponse>(getCheckPlatformApiV1PlatformCheckPostUrl(),
   {
@@ -200,16 +234,18 @@ export const checkPlatformApiV1PlatformCheckPost = async ( options?: RequestInit
 
 
 
+export const getCheckPlatformApiV1PlatformCheckPostMutationKey = () => ['checkPlatformApiV1PlatformCheckPost'] as const;
+
 export const getCheckPlatformApiV1PlatformCheckPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkPlatformApiV1PlatformCheckPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkPlatformApiV1PlatformCheckPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof checkPlatformApiV1PlatformCheckPost>>, TError,void, TContext> => {
 
-const mutationKey = ['checkPlatformApiV1PlatformCheckPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getCheckPlatformApiV1PlatformCheckPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -217,7 +253,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkPlatformApiV1PlatformCheckPost>>, void> = () => {
 
 
-          return  checkPlatformApiV1PlatformCheckPost()
+          return  checkPlatformApiV1PlatformCheckPost(requestOptions)
         }
 
 
@@ -231,11 +267,23 @@ const {mutation: mutationOptions} = options ?
 
     export type CheckPlatformApiV1PlatformCheckPostMutationError = unknown
 
+
     /**
+ * Bypass the latest-release cache and fetch it now, then report the same payload as ``GET /platform``.
+ *
+ * Mirrors ``POST /api/v1/update/check``: same auth/gating (the router's
+ * dependencies), same rate limit (:data:`~palmimo_portal.core.update.CHECK_RATE_LIMIT_SECONDS`),
+ * and a fetch failure is reported the same way ``GET /platform`` reports
+ * one -- as ``latest_error`` in the body, not an HTTP error.
+ *
+ * Raises:
+ *     PortalError: 409 ``ledger_legacy`` until the apps are reset; 429 ``platform_check_rate_limited`` (with
+ *         ``retry_after_seconds``) if the last successful check was
+ *         under a minute ago.
  * @summary Check Platform
  */
 export const useCheckPlatformApiV1PlatformCheckPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkPlatformApiV1PlatformCheckPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkPlatformApiV1PlatformCheckPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof checkPlatformApiV1PlatformCheckPost>>,
         TError,
@@ -256,7 +304,7 @@ export const useCheckPlatformApiV1PlatformCheckPost = <TError = unknown,
  * Exclude app jobs and Portal updates; return 409 display_firmware_unavailable without the tool.
  * @summary Rewrite Display Firmware
  */
-export const rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost = async ( options?: RequestInit): Promise<PlatformUpdateAcceptedResponse> => {
+export const rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost = async ( options?: Parameters<typeof customFetch>[1]): Promise<PlatformUpdateAcceptedResponse> => {
 
   return customFetch<PlatformUpdateAcceptedResponse>(getRewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePostUrl(),
   {
@@ -271,16 +319,18 @@ export const rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost = async ( op
 
 
 
+export const getRewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePostMutationKey = () => ['rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost'] as const;
+
 export const getRewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost>>, TError,void, TContext> => {
 
-const mutationKey = ['rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getRewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -288,7 +338,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost>>, void> = () => {
 
 
-          return  rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost()
+          return  rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost(requestOptions)
         }
 
 
@@ -302,11 +352,13 @@ const {mutation: mutationOptions} = options ?
 
     export type RewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePostMutationError = unknown
 
+
     /**
+ * Exclude app jobs and Portal updates; return 409 display_firmware_unavailable without the tool.
  * @summary Rewrite Display Firmware
  */
 export const useRewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof rewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost>>,
         TError,
@@ -327,7 +379,7 @@ export const useRewriteDisplayFirmwareApiV1PlatformDisplayFirmwarePost = <TError
  * Report the job and current firmware result; abandoned firmware stages are finished.
  * @summary Get Update Job
  */
-export const getUpdateJobApiV1PlatformUpdateGet = async ( options?: RequestInit): Promise<PlatformUpdateAcceptedResponse> => {
+export const getUpdateJobApiV1PlatformUpdateGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<PlatformUpdateAcceptedResponse> => {
 
   return customFetch<PlatformUpdateAcceptedResponse>(getGetUpdateJobApiV1PlatformUpdateGetUrl(),
   {
@@ -349,16 +401,16 @@ export const getGetUpdateJobApiV1PlatformUpdateGetQueryKey = () => {
     }
 
 
-export const getGetUpdateJobApiV1PlatformUpdateGetQueryOptions = <TData = Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError, TData>>, }
+export const getGetUpdateJobApiV1PlatformUpdateGetQueryOptions = <TData = Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetUpdateJobApiV1PlatformUpdateGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>> = ({ signal }) => getUpdateJobApiV1PlatformUpdateGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>> = ({ signal }) => getUpdateJobApiV1PlatformUpdateGet({ signal, ...requestOptions });
 
 
 
@@ -371,6 +423,10 @@ export type GetUpdateJobApiV1PlatformUpdateGetQueryResult = NonNullable<Awaited<
 export type GetUpdateJobApiV1PlatformUpdateGetQueryError = unknown
 
 
+/**
+ * Report the job and current firmware result; abandoned firmware stages are finished.
+ * @summary Get Update Job
+ */
 export function useGetUpdateJobApiV1PlatformUpdateGet<TData = Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -378,9 +434,13 @@ export function useGetUpdateJobApiV1PlatformUpdateGet<TData = Awaited<ReturnType
           TError,
           Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Report the job and current firmware result; abandoned firmware stages are finished.
+ * @summary Get Update Job
+ */
 export function useGetUpdateJobApiV1PlatformUpdateGet<TData = Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -388,19 +448,23 @@ export function useGetUpdateJobApiV1PlatformUpdateGet<TData = Awaited<ReturnType
           TError,
           Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetUpdateJobApiV1PlatformUpdateGet<TData = Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Report the job and current firmware result; abandoned firmware stages are finished.
  * @summary Get Update Job
  */
-
 export function useGetUpdateJobApiV1PlatformUpdateGet<TData = Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Report the job and current firmware result; abandoned firmware stages are finished.
+ * @summary Get Update Job
+ */
+export function useGetUpdateJobApiV1PlatformUpdateGet<TData = Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpdateJobApiV1PlatformUpdateGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -436,7 +500,7 @@ export const getStartUpdateApiV1PlatformUpdatePostUrl = () => {
  *         discovered right now.
  * @summary Start Update
  */
-export const startUpdateApiV1PlatformUpdatePost = async ( options?: RequestInit): Promise<PlatformUpdateAcceptedResponse> => {
+export const startUpdateApiV1PlatformUpdatePost = async ( options?: Parameters<typeof customFetch>[1]): Promise<PlatformUpdateAcceptedResponse> => {
 
   return customFetch<PlatformUpdateAcceptedResponse>(getStartUpdateApiV1PlatformUpdatePostUrl(),
   {
@@ -451,16 +515,18 @@ export const startUpdateApiV1PlatformUpdatePost = async ( options?: RequestInit)
 
 
 
+export const getStartUpdateApiV1PlatformUpdatePostMutationKey = () => ['startUpdateApiV1PlatformUpdatePost'] as const;
+
 export const getStartUpdateApiV1PlatformUpdatePostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startUpdateApiV1PlatformUpdatePost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startUpdateApiV1PlatformUpdatePost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof startUpdateApiV1PlatformUpdatePost>>, TError,void, TContext> => {
 
-const mutationKey = ['startUpdateApiV1PlatformUpdatePost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getStartUpdateApiV1PlatformUpdatePostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -468,7 +534,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof startUpdateApiV1PlatformUpdatePost>>, void> = () => {
 
 
-          return  startUpdateApiV1PlatformUpdatePost()
+          return  startUpdateApiV1PlatformUpdatePost(requestOptions)
         }
 
 
@@ -482,11 +548,21 @@ const {mutation: mutationOptions} = options ?
 
     export type StartUpdateApiV1PlatformUpdatePostMutationError = unknown
 
+
     /**
+ * Fetch and apply the latest platform bundle release in the background.
+ *
+ * Raises:
+ *     PortalError: 409 ``ledger_legacy`` until the apps are reset; 409 ``update_in_progress`` / 409 ``app_job_in_progress``
+ *         for the two mutual-exclusion directions with a Portal
+ *         self-update and an app job; 409 ``platform_update_in_progress``
+ *         if a platform update is already running; 502
+ *         ``release_source_unavailable`` if the latest release cannot be
+ *         discovered right now.
  * @summary Start Update
  */
 export const useStartUpdateApiV1PlatformUpdatePost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startUpdateApiV1PlatformUpdatePost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startUpdateApiV1PlatformUpdatePost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof startUpdateApiV1PlatformUpdatePost>>,
         TError,

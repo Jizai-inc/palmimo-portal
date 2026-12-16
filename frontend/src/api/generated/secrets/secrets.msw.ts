@@ -13,6 +13,7 @@ import {
   http
 } from 'msw';
 import type {
+  HttpResponseResolver,
   RequestHandlerOptions
 } from 'msw';
 
@@ -20,21 +21,22 @@ import type {
   GitCredentialRecordInfo,
   GitCredentialsListResponse,
   SecretRecordInfo,
+  SecretValueRequest,
   SecretsListResponse
 } from '../models';
 
 
-export const getListGitCredentialsApiV1GitCredentialsGetResponseMock = (overrideResponse: Partial<Extract<GitCredentialsListResponse, object>> = {}): GitCredentialsListResponse => ({credentials: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({app_ids: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), host_owner: faker.string.alpha({length: {min: 10, max: 20}}), rejected_at: faker.helpers.arrayElement([faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), undefined]), updated_at: faker.number.float({fractionDigits: 2})})), ...overrideResponse})
+export const getListGitCredentialsApiV1GitCredentialsGetResponseMock = (overrideResponse: Partial<Extract<GitCredentialsListResponse, object>> = {}): GitCredentialsListResponse => ({credentials: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({app_ids: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), host_owner: faker.string.alpha({length: {min: 10, max: 20}}), rejected_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), updated_at: faker.number.float({fractionDigits: 2})})), ...overrideResponse})
 
-export const getPutGitCredentialApiV1GitCredentialsHostOwnerPutResponseMock = (overrideResponse: Partial<Extract<GitCredentialRecordInfo, object>> = {}): GitCredentialRecordInfo => ({app_ids: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), host_owner: faker.string.alpha({length: {min: 10, max: 20}}), rejected_at: faker.helpers.arrayElement([faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), undefined]), updated_at: faker.number.float({fractionDigits: 2}), ...overrideResponse})
+export const getPutGitCredentialApiV1GitCredentialsHostOwnerPutResponseMock = (overrideResponse: Partial<Extract<GitCredentialRecordInfo, object>> = {}): GitCredentialRecordInfo => ({app_ids: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), host_owner: faker.string.alpha({length: {min: 10, max: 20}}), rejected_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), updated_at: faker.number.float({fractionDigits: 2}), ...overrideResponse})
 
 export const getListSecretsApiV1SecretsGetResponseMock = (overrideResponse: Partial<Extract<SecretsListResponse, object>> = {}): SecretsListResponse => ({secrets: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({name: faker.string.alpha({length: {min: 10, max: 20}}), updated_at: faker.number.float({fractionDigits: 2}), used_by: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}})))})), ...overrideResponse})
 
 export const getPutSecretApiV1SecretsNamePutResponseMock = (overrideResponse: Partial<Extract<SecretRecordInfo, object>> = {}): SecretRecordInfo => ({name: faker.string.alpha({length: {min: 10, max: 20}}), updated_at: faker.number.float({fractionDigits: 2}), used_by: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), ...overrideResponse})
 
 
-export const getListGitCredentialsApiV1GitCredentialsGetMockHandler = (overrideResponse?: GitCredentialsListResponse | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<GitCredentialsListResponse> | GitCredentialsListResponse), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/git-credentials', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getListGitCredentialsApiV1GitCredentialsGetMockHandler = (overrideResponse?: GitCredentialsListResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<GitCredentialsListResponse> | GitCredentialsListResponse), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/git-credentials', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -45,8 +47,8 @@ export const getListGitCredentialsApiV1GitCredentialsGetMockHandler = (overrideR
   }, options)
 }
 
-export const getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMockHandler = (overrideResponse?: unknown | ((info: Parameters<Parameters<typeof http.delete>[1]>[0]) => Promise<unknown> | unknown), options?: RequestHandlerOptions) => {
-  return http.delete('*/api/v1/git-credentials/:hostOwner', async (info: Parameters<Parameters<typeof http.delete>[1]>[0]) => {
+export const getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMockHandler = (overrideResponse?: unknown | ((info: Parameters<HttpResponseResolver<{ hostOwner: string }>>[0]) => Promise<unknown> | unknown), options?: RequestHandlerOptions) => {
+  return http.delete<{ hostOwner: string }>('*/api/v1/git-credentials/:hostOwner', async (info: Parameters<HttpResponseResolver<{ hostOwner: string }>>[0]) => {
   if (typeof overrideResponse === 'function') {await overrideResponse(info); }
 
     return new HttpResponse(null,
@@ -55,8 +57,8 @@ export const getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMockHandler
   }, options)
 }
 
-export const getPutGitCredentialApiV1GitCredentialsHostOwnerPutMockHandler = (overrideResponse?: GitCredentialRecordInfo | ((info: Parameters<Parameters<typeof http.put>[1]>[0]) => Promise<GitCredentialRecordInfo> | GitCredentialRecordInfo), options?: RequestHandlerOptions) => {
-  return http.put('*/api/v1/git-credentials/:hostOwner', async (info: Parameters<Parameters<typeof http.put>[1]>[0]) => {
+export const getPutGitCredentialApiV1GitCredentialsHostOwnerPutMockHandler = (overrideResponse?: GitCredentialRecordInfo | ((info: Parameters<HttpResponseResolver<{ hostOwner: string }, SecretValueRequest>>[0]) => Promise<GitCredentialRecordInfo> | GitCredentialRecordInfo), options?: RequestHandlerOptions) => {
+  return http.put<{ hostOwner: string }, SecretValueRequest>('*/api/v1/git-credentials/:hostOwner', async (info: Parameters<HttpResponseResolver<{ hostOwner: string }, SecretValueRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -67,8 +69,8 @@ export const getPutGitCredentialApiV1GitCredentialsHostOwnerPutMockHandler = (ov
   }, options)
 }
 
-export const getListSecretsApiV1SecretsGetMockHandler = (overrideResponse?: SecretsListResponse | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<SecretsListResponse> | SecretsListResponse), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/secrets', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getListSecretsApiV1SecretsGetMockHandler = (overrideResponse?: SecretsListResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<SecretsListResponse> | SecretsListResponse), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/secrets', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -79,8 +81,8 @@ export const getListSecretsApiV1SecretsGetMockHandler = (overrideResponse?: Secr
   }, options)
 }
 
-export const getDeleteSecretApiV1SecretsNameDeleteMockHandler = (overrideResponse?: unknown | ((info: Parameters<Parameters<typeof http.delete>[1]>[0]) => Promise<unknown> | unknown), options?: RequestHandlerOptions) => {
-  return http.delete('*/api/v1/secrets/:name', async (info: Parameters<Parameters<typeof http.delete>[1]>[0]) => {
+export const getDeleteSecretApiV1SecretsNameDeleteMockHandler = (overrideResponse?: unknown | ((info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => Promise<unknown> | unknown), options?: RequestHandlerOptions) => {
+  return http.delete<{ name: string }>('*/api/v1/secrets/:name', async (info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => {
   if (typeof overrideResponse === 'function') {await overrideResponse(info); }
 
     return new HttpResponse(null,
@@ -89,8 +91,8 @@ export const getDeleteSecretApiV1SecretsNameDeleteMockHandler = (overrideRespons
   }, options)
 }
 
-export const getPutSecretApiV1SecretsNamePutMockHandler = (overrideResponse?: SecretRecordInfo | ((info: Parameters<Parameters<typeof http.put>[1]>[0]) => Promise<SecretRecordInfo> | SecretRecordInfo), options?: RequestHandlerOptions) => {
-  return http.put('*/api/v1/secrets/:name', async (info: Parameters<Parameters<typeof http.put>[1]>[0]) => {
+export const getPutSecretApiV1SecretsNamePutMockHandler = (overrideResponse?: SecretRecordInfo | ((info: Parameters<HttpResponseResolver<{ name: string }, SecretValueRequest>>[0]) => Promise<SecretRecordInfo> | SecretRecordInfo), options?: RequestHandlerOptions) => {
+  return http.put<{ name: string }, SecretValueRequest>('*/api/v1/secrets/:name', async (info: Parameters<HttpResponseResolver<{ name: string }, SecretValueRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

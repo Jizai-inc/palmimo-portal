@@ -33,6 +33,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -62,7 +64,7 @@ export const getGetChecklistApiV1SystemChecklistGetUrl = () => {
  * Whether Home's setup checklist is hidden. Its items are derived client-side from existing endpoints.
  * @summary Get Checklist
  */
-export const getChecklistApiV1SystemChecklistGet = async ( options?: RequestInit): Promise<ChecklistState> => {
+export const getChecklistApiV1SystemChecklistGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<ChecklistState> => {
 
   return customFetch<ChecklistState>(getGetChecklistApiV1SystemChecklistGetUrl(),
   {
@@ -84,16 +86,16 @@ export const getGetChecklistApiV1SystemChecklistGetQueryKey = () => {
     }
 
 
-export const getGetChecklistApiV1SystemChecklistGetQueryOptions = <TData = Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError, TData>>, }
+export const getGetChecklistApiV1SystemChecklistGetQueryOptions = <TData = Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetChecklistApiV1SystemChecklistGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>> = ({ signal }) => getChecklistApiV1SystemChecklistGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>> = ({ signal }) => getChecklistApiV1SystemChecklistGet({ signal, ...requestOptions });
 
 
 
@@ -106,6 +108,10 @@ export type GetChecklistApiV1SystemChecklistGetQueryResult = NonNullable<Awaited
 export type GetChecklistApiV1SystemChecklistGetQueryError = unknown
 
 
+/**
+ * Whether Home's setup checklist is hidden. Its items are derived client-side from existing endpoints.
+ * @summary Get Checklist
+ */
 export function useGetChecklistApiV1SystemChecklistGet<TData = Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -113,9 +119,13 @@ export function useGetChecklistApiV1SystemChecklistGet<TData = Awaited<ReturnTyp
           TError,
           Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Whether Home's setup checklist is hidden. Its items are derived client-side from existing endpoints.
+ * @summary Get Checklist
+ */
 export function useGetChecklistApiV1SystemChecklistGet<TData = Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -123,19 +133,23 @@ export function useGetChecklistApiV1SystemChecklistGet<TData = Awaited<ReturnTyp
           TError,
           Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetChecklistApiV1SystemChecklistGet<TData = Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Whether Home's setup checklist is hidden. Its items are derived client-side from existing endpoints.
  * @summary Get Checklist
  */
-
 export function useGetChecklistApiV1SystemChecklistGet<TData = Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Whether Home's setup checklist is hidden. Its items are derived client-side from existing endpoints.
+ * @summary Get Checklist
+ */
+export function useGetChecklistApiV1SystemChecklistGet<TData = Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChecklistApiV1SystemChecklistGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -163,13 +177,27 @@ export const getPutChecklistApiV1SystemChecklistPutUrl = () => {
  * Hide or restore Home's setup checklist.
  * @summary Put Checklist
  */
-export const putChecklistApiV1SystemChecklistPut = async (checklistState: ChecklistState, options?: RequestInit): Promise<ChecklistState> => {
+export const putChecklistApiV1SystemChecklistPut = async (checklistState: ChecklistState, options?: Parameters<typeof customFetch>[1]): Promise<ChecklistState> => {
 
-  return customFetch<ChecklistState>(getPutChecklistApiV1SystemChecklistPutUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ChecklistState>(getPutChecklistApiV1SystemChecklistPutUrl(),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(checklistState)
   }
 );}
@@ -178,24 +206,26 @@ export const putChecklistApiV1SystemChecklistPut = async (checklistState: Checkl
 
 
 
-export const getPutChecklistApiV1SystemChecklistPutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>, TError,{data: ChecklistState}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>, TError,{data: ChecklistState}, TContext> => {
+export const getPutChecklistApiV1SystemChecklistPutMutationKey = () => ['putChecklistApiV1SystemChecklistPut'] as const;
 
-const mutationKey = ['putChecklistApiV1SystemChecklistPut'];
-const {mutation: mutationOptions} = options ?
+export const getPutChecklistApiV1SystemChecklistPutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>, TError,PutChecklistApiV1SystemChecklistPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>, TError,PutChecklistApiV1SystemChecklistPutMutationVariables, TContext> => {
+
+const mutationKey = getPutChecklistApiV1SystemChecklistPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>, {data: ChecklistState}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>, PutChecklistApiV1SystemChecklistPutMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  putChecklistApiV1SystemChecklistPut(data,)
+          return  putChecklistApiV1SystemChecklistPut(data,requestOptions)
         }
 
 
@@ -208,16 +238,18 @@ const {mutation: mutationOptions} = options ?
     export type PutChecklistApiV1SystemChecklistPutMutationResult = NonNullable<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>>
     export type PutChecklistApiV1SystemChecklistPutMutationBody = ChecklistState
     export type PutChecklistApiV1SystemChecklistPutMutationError = HTTPValidationError
+    export type PutChecklistApiV1SystemChecklistPutMutationVariables = {data: ChecklistState}
 
     /**
+ * Hide or restore Home's setup checklist.
  * @summary Put Checklist
  */
 export const usePutChecklistApiV1SystemChecklistPut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>, TError,{data: ChecklistState}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>, TError,PutChecklistApiV1SystemChecklistPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putChecklistApiV1SystemChecklistPut>>,
         TError,
-        {data: ChecklistState},
+        PutChecklistApiV1SystemChecklistPutMutationVariables,
         TContext
       > => {
       return useMutation(getPutChecklistApiV1SystemChecklistPutMutationOptions(options), queryClient);
@@ -243,7 +275,7 @@ export const usePutChecklistApiV1SystemChecklistPut = <TError = HTTPValidationEr
  *         live display firmware job.
  * @summary Reboot
  */
-export const rebootApiV1SystemRebootPost = async ( options?: RequestInit): Promise<StatusResponse> => {
+export const rebootApiV1SystemRebootPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<StatusResponse> => {
 
   return customFetch<StatusResponse>(getRebootApiV1SystemRebootPostUrl(),
   {
@@ -258,16 +290,18 @@ export const rebootApiV1SystemRebootPost = async ( options?: RequestInit): Promi
 
 
 
+export const getRebootApiV1SystemRebootPostMutationKey = () => ['rebootApiV1SystemRebootPost'] as const;
+
 export const getRebootApiV1SystemRebootPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rebootApiV1SystemRebootPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rebootApiV1SystemRebootPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof rebootApiV1SystemRebootPost>>, TError,void, TContext> => {
 
-const mutationKey = ['rebootApiV1SystemRebootPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getRebootApiV1SystemRebootPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -275,7 +309,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof rebootApiV1SystemRebootPost>>, void> = () => {
 
 
-          return  rebootApiV1SystemRebootPost()
+          return  rebootApiV1SystemRebootPost(requestOptions)
         }
 
 
@@ -289,11 +323,22 @@ const {mutation: mutationOptions} = options ?
 
     export type RebootApiV1SystemRebootPostMutationError = unknown
 
+
     /**
+ * Reboot the machine.
+ *
+ * Raises:
+ *     PortalError: 503 ``system_backend_unavailable`` if the real
+ *         adapter's D-Bus call to logind times out or fails. Translated
+ *         from :class:`~palmimo_portal.ports.AdapterUnavailableError` by
+ *         the app-wide exception handler in :mod:`palmimo_portal.api.app`.
+ *         409 ``update_in_progress`` while an update/rollback job is
+ *         ``"running"``; 409 ``platform_update_in_progress`` during a
+ *         live display firmware job.
  * @summary Reboot
  */
 export const useRebootApiV1SystemRebootPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rebootApiV1SystemRebootPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rebootApiV1SystemRebootPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof rebootApiV1SystemRebootPost>>,
         TError,
@@ -319,7 +364,7 @@ export const useRebootApiV1SystemRebootPost = <TError = unknown,
  *         ``platform_update_in_progress`` -- see :func:`reboot`.
  * @summary Shutdown
  */
-export const shutdownApiV1SystemShutdownPost = async ( options?: RequestInit): Promise<StatusResponse> => {
+export const shutdownApiV1SystemShutdownPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<StatusResponse> => {
 
   return customFetch<StatusResponse>(getShutdownApiV1SystemShutdownPostUrl(),
   {
@@ -334,16 +379,18 @@ export const shutdownApiV1SystemShutdownPost = async ( options?: RequestInit): P
 
 
 
+export const getShutdownApiV1SystemShutdownPostMutationKey = () => ['shutdownApiV1SystemShutdownPost'] as const;
+
 export const getShutdownApiV1SystemShutdownPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof shutdownApiV1SystemShutdownPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof shutdownApiV1SystemShutdownPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof shutdownApiV1SystemShutdownPost>>, TError,void, TContext> => {
 
-const mutationKey = ['shutdownApiV1SystemShutdownPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getShutdownApiV1SystemShutdownPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -351,7 +398,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof shutdownApiV1SystemShutdownPost>>, void> = () => {
 
 
-          return  shutdownApiV1SystemShutdownPost()
+          return  shutdownApiV1SystemShutdownPost(requestOptions)
         }
 
 
@@ -365,11 +412,18 @@ const {mutation: mutationOptions} = options ?
 
     export type ShutdownApiV1SystemShutdownPostMutationError = unknown
 
+
     /**
+ * Shut the machine down safely.
+ *
+ * Raises:
+ *     PortalError: 503 ``system_backend_unavailable`` -- see
+ *         :func:`reboot`. 409 ``update_in_progress`` or
+ *         ``platform_update_in_progress`` -- see :func:`reboot`.
  * @summary Shutdown
  */
 export const useShutdownApiV1SystemShutdownPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof shutdownApiV1SystemShutdownPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof shutdownApiV1SystemShutdownPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof shutdownApiV1SystemShutdownPost>>,
         TError,
@@ -421,7 +475,7 @@ export const useShutdownApiV1SystemShutdownPost = <TError = unknown,
  * this endpoint must keep answering for every screen to render.
  * @summary Get Status
  */
-export const getStatusApiV1SystemStatusGet = async ( options?: RequestInit): Promise<SystemStatus> => {
+export const getStatusApiV1SystemStatusGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<SystemStatus> => {
 
   return customFetch<SystemStatus>(getGetStatusApiV1SystemStatusGetUrl(),
   {
@@ -443,16 +497,16 @@ export const getGetStatusApiV1SystemStatusGetQueryKey = () => {
     }
 
 
-export const getGetStatusApiV1SystemStatusGetQueryOptions = <TData = Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError, TData>>, }
+export const getGetStatusApiV1SystemStatusGetQueryOptions = <TData = Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetStatusApiV1SystemStatusGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>> = ({ signal }) => getStatusApiV1SystemStatusGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>> = ({ signal }) => getStatusApiV1SystemStatusGet({ signal, ...requestOptions });
 
 
 
@@ -465,6 +519,41 @@ export type GetStatusApiV1SystemStatusGetQueryResult = NonNullable<Awaited<Retur
 export type GetStatusApiV1SystemStatusGetQueryError = unknown
 
 
+/**
+ * Report provisioning state, hostname, auth state, device id, versions, and the last Wi-Fi attempt.
+ *
+ * Always unauthenticated and always served, even while unprovisioned —
+ * this is the one endpoint every client (including the setup flow itself)
+ * polls to decide what to show.
+ *
+ * ``auth_state`` is one of ``"open_setup"`` (DIY, no identity file --
+ * legacy open ``/auth/setup`` available), ``"initial"`` (identity file
+ * present, no owner yet -- login with the sticker password), ``"set"``
+ * (normal operation), ``"corrupt"`` (``auth.json`` exists but cannot be
+ * read -- login and setup both refuse until an operator deletes it over
+ * SSH), or ``"unavailable"`` (identity file could not be read at all --
+ * a transient error, not clean absence -- so ``/auth/setup`` and
+ * ``/auth/login`` refuse with 503 until it clears) -- see
+ * :func:`~palmimo_portal.core.identity.compute_auth_state`.
+ *
+ * ``device_id`` is the number printed on the device's sticker (also its
+ * hostname suffix) -- public, reported whenever the identity file was
+ * successfully read, independent of ``auth_state``. ``None`` both when
+ * there is no identity file and when the read is currently unavailable.
+ *
+ * ``adapters`` and ``state_dir`` expose what this process is actually
+ * running as, so a device on fake adapters or the wrong state directory
+ * is diagnosable from a client request.
+ *
+ * ``ntp_synchronized`` and ``disk_free_bytes`` back the "clock not synced
+ * yet" / "disk almost full" UI warnings (design doc 3.6).
+ *
+ * ``running_app`` is ``None`` unless the caller holds a full session, so
+ * app names never reach an unauthenticated client, and it is ``None``
+ * rather than an error when systemd or the app ledger cannot be read --
+ * this endpoint must keep answering for every screen to render.
+ * @summary Get Status
+ */
 export function useGetStatusApiV1SystemStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -472,9 +561,44 @@ export function useGetStatusApiV1SystemStatusGet<TData = Awaited<ReturnType<type
           TError,
           Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Report provisioning state, hostname, auth state, device id, versions, and the last Wi-Fi attempt.
+ *
+ * Always unauthenticated and always served, even while unprovisioned —
+ * this is the one endpoint every client (including the setup flow itself)
+ * polls to decide what to show.
+ *
+ * ``auth_state`` is one of ``"open_setup"`` (DIY, no identity file --
+ * legacy open ``/auth/setup`` available), ``"initial"`` (identity file
+ * present, no owner yet -- login with the sticker password), ``"set"``
+ * (normal operation), ``"corrupt"`` (``auth.json`` exists but cannot be
+ * read -- login and setup both refuse until an operator deletes it over
+ * SSH), or ``"unavailable"`` (identity file could not be read at all --
+ * a transient error, not clean absence -- so ``/auth/setup`` and
+ * ``/auth/login`` refuse with 503 until it clears) -- see
+ * :func:`~palmimo_portal.core.identity.compute_auth_state`.
+ *
+ * ``device_id`` is the number printed on the device's sticker (also its
+ * hostname suffix) -- public, reported whenever the identity file was
+ * successfully read, independent of ``auth_state``. ``None`` both when
+ * there is no identity file and when the read is currently unavailable.
+ *
+ * ``adapters`` and ``state_dir`` expose what this process is actually
+ * running as, so a device on fake adapters or the wrong state directory
+ * is diagnosable from a client request.
+ *
+ * ``ntp_synchronized`` and ``disk_free_bytes`` back the "clock not synced
+ * yet" / "disk almost full" UI warnings (design doc 3.6).
+ *
+ * ``running_app`` is ``None`` unless the caller holds a full session, so
+ * app names never reach an unauthenticated client, and it is ``None``
+ * rather than an error when systemd or the app ledger cannot be read --
+ * this endpoint must keep answering for every screen to render.
+ * @summary Get Status
+ */
 export function useGetStatusApiV1SystemStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -482,19 +606,85 @@ export function useGetStatusApiV1SystemStatusGet<TData = Awaited<ReturnType<type
           TError,
           Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetStatusApiV1SystemStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Report provisioning state, hostname, auth state, device id, versions, and the last Wi-Fi attempt.
+ *
+ * Always unauthenticated and always served, even while unprovisioned —
+ * this is the one endpoint every client (including the setup flow itself)
+ * polls to decide what to show.
+ *
+ * ``auth_state`` is one of ``"open_setup"`` (DIY, no identity file --
+ * legacy open ``/auth/setup`` available), ``"initial"`` (identity file
+ * present, no owner yet -- login with the sticker password), ``"set"``
+ * (normal operation), ``"corrupt"`` (``auth.json`` exists but cannot be
+ * read -- login and setup both refuse until an operator deletes it over
+ * SSH), or ``"unavailable"`` (identity file could not be read at all --
+ * a transient error, not clean absence -- so ``/auth/setup`` and
+ * ``/auth/login`` refuse with 503 until it clears) -- see
+ * :func:`~palmimo_portal.core.identity.compute_auth_state`.
+ *
+ * ``device_id`` is the number printed on the device's sticker (also its
+ * hostname suffix) -- public, reported whenever the identity file was
+ * successfully read, independent of ``auth_state``. ``None`` both when
+ * there is no identity file and when the read is currently unavailable.
+ *
+ * ``adapters`` and ``state_dir`` expose what this process is actually
+ * running as, so a device on fake adapters or the wrong state directory
+ * is diagnosable from a client request.
+ *
+ * ``ntp_synchronized`` and ``disk_free_bytes`` back the "clock not synced
+ * yet" / "disk almost full" UI warnings (design doc 3.6).
+ *
+ * ``running_app`` is ``None`` unless the caller holds a full session, so
+ * app names never reach an unauthenticated client, and it is ``None``
+ * rather than an error when systemd or the app ledger cannot be read --
+ * this endpoint must keep answering for every screen to render.
  * @summary Get Status
  */
-
 export function useGetStatusApiV1SystemStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Report provisioning state, hostname, auth state, device id, versions, and the last Wi-Fi attempt.
+ *
+ * Always unauthenticated and always served, even while unprovisioned —
+ * this is the one endpoint every client (including the setup flow itself)
+ * polls to decide what to show.
+ *
+ * ``auth_state`` is one of ``"open_setup"`` (DIY, no identity file --
+ * legacy open ``/auth/setup`` available), ``"initial"`` (identity file
+ * present, no owner yet -- login with the sticker password), ``"set"``
+ * (normal operation), ``"corrupt"`` (``auth.json`` exists but cannot be
+ * read -- login and setup both refuse until an operator deletes it over
+ * SSH), or ``"unavailable"`` (identity file could not be read at all --
+ * a transient error, not clean absence -- so ``/auth/setup`` and
+ * ``/auth/login`` refuse with 503 until it clears) -- see
+ * :func:`~palmimo_portal.core.identity.compute_auth_state`.
+ *
+ * ``device_id`` is the number printed on the device's sticker (also its
+ * hostname suffix) -- public, reported whenever the identity file was
+ * successfully read, independent of ``auth_state``. ``None`` both when
+ * there is no identity file and when the read is currently unavailable.
+ *
+ * ``adapters`` and ``state_dir`` expose what this process is actually
+ * running as, so a device on fake adapters or the wrong state directory
+ * is diagnosable from a client request.
+ *
+ * ``ntp_synchronized`` and ``disk_free_bytes`` back the "clock not synced
+ * yet" / "disk almost full" UI warnings (design doc 3.6).
+ *
+ * ``running_app`` is ``None`` unless the caller holds a full session, so
+ * app names never reach an unauthenticated client, and it is ``None``
+ * rather than an error when systemd or the app ledger cannot be read --
+ * this endpoint must keep answering for every screen to render.
+ * @summary Get Status
+ */
+export function useGetStatusApiV1SystemStatusGet<TData = Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStatusApiV1SystemStatusGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 

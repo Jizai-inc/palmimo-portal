@@ -6,5 +6,5 @@
  */
 
 export interface BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost {
-  file: Blob;
+  file: Blob | File;
 }

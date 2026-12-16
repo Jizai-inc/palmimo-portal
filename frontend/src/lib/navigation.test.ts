@@ -31,6 +31,7 @@ describe("SETTINGS_ITEMS", () => {
       "/settings/secrets",
       "/settings/update",
       "/settings/device",
+      "/settings/telemetry",
       "/settings/developer",
     ]);
   });

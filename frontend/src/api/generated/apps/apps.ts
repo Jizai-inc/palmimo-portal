@@ -50,6 +50,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -79,7 +81,7 @@ export const getListAppsApiV1AppsGetUrl = () => {
  * List every installed app (plus an in-flight install with no ledger entry yet) and its status.
  * @summary List Apps
  */
-export const listAppsApiV1AppsGet = async ( options?: RequestInit): Promise<AppsListResponse> => {
+export const listAppsApiV1AppsGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<AppsListResponse> => {
 
   return customFetch<AppsListResponse>(getListAppsApiV1AppsGetUrl(),
   {
@@ -101,16 +103,16 @@ export const getListAppsApiV1AppsGetQueryKey = () => {
     }
 
 
-export const getListAppsApiV1AppsGetQueryOptions = <TData = Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError, TData>>, }
+export const getListAppsApiV1AppsGetQueryOptions = <TData = Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getListAppsApiV1AppsGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>> = ({ signal }) => listAppsApiV1AppsGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>> = ({ signal }) => listAppsApiV1AppsGet({ signal, ...requestOptions });
 
 
 
@@ -123,6 +125,10 @@ export type ListAppsApiV1AppsGetQueryResult = NonNullable<Awaited<ReturnType<typ
 export type ListAppsApiV1AppsGetQueryError = unknown
 
 
+/**
+ * List every installed app (plus an in-flight install with no ledger entry yet) and its status.
+ * @summary List Apps
+ */
 export function useListAppsApiV1AppsGet<TData = Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -130,9 +136,13 @@ export function useListAppsApiV1AppsGet<TData = Awaited<ReturnType<typeof listAp
           TError,
           Awaited<ReturnType<typeof listAppsApiV1AppsGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * List every installed app (plus an in-flight install with no ledger entry yet) and its status.
+ * @summary List Apps
+ */
 export function useListAppsApiV1AppsGet<TData = Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -140,19 +150,23 @@ export function useListAppsApiV1AppsGet<TData = Awaited<ReturnType<typeof listAp
           TError,
           Awaited<ReturnType<typeof listAppsApiV1AppsGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAppsApiV1AppsGet<TData = Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * List every installed app (plus an in-flight install with no ledger entry yet) and its status.
  * @summary List Apps
  */
-
 export function useListAppsApiV1AppsGet<TData = Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * List every installed app (plus an in-flight install with no ledger entry yet) and its status.
+ * @summary List Apps
+ */
+export function useListAppsApiV1AppsGet<TData = Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppsApiV1AppsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -185,13 +199,27 @@ export const getPutDefaultAppApiV1AppsDefaultPutUrl = () => {
  *         install/update/delete job targets that app.
  * @summary Put Default App
  */
-export const putDefaultAppApiV1AppsDefaultPut = async (defaultAppRequest: DefaultAppRequest, options?: RequestInit): Promise<DefaultAppResponse> => {
+export const putDefaultAppApiV1AppsDefaultPut = async (defaultAppRequest: DefaultAppRequest, options?: Parameters<typeof customFetch>[1]): Promise<DefaultAppResponse> => {
 
-  return customFetch<DefaultAppResponse>(getPutDefaultAppApiV1AppsDefaultPutUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<DefaultAppResponse>(getPutDefaultAppApiV1AppsDefaultPutUrl(),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(defaultAppRequest)
   }
 );}
@@ -200,24 +228,26 @@ export const putDefaultAppApiV1AppsDefaultPut = async (defaultAppRequest: Defaul
 
 
 
-export const getPutDefaultAppApiV1AppsDefaultPutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>, TError,{data: DefaultAppRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>, TError,{data: DefaultAppRequest}, TContext> => {
+export const getPutDefaultAppApiV1AppsDefaultPutMutationKey = () => ['putDefaultAppApiV1AppsDefaultPut'] as const;
 
-const mutationKey = ['putDefaultAppApiV1AppsDefaultPut'];
-const {mutation: mutationOptions} = options ?
+export const getPutDefaultAppApiV1AppsDefaultPutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>, TError,PutDefaultAppApiV1AppsDefaultPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>, TError,PutDefaultAppApiV1AppsDefaultPutMutationVariables, TContext> => {
+
+const mutationKey = getPutDefaultAppApiV1AppsDefaultPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>, {data: DefaultAppRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>, PutDefaultAppApiV1AppsDefaultPutMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  putDefaultAppApiV1AppsDefaultPut(data,)
+          return  putDefaultAppApiV1AppsDefaultPut(data,requestOptions)
         }
 
 
@@ -230,16 +260,23 @@ const {mutation: mutationOptions} = options ?
     export type PutDefaultAppApiV1AppsDefaultPutMutationResult = NonNullable<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>>
     export type PutDefaultAppApiV1AppsDefaultPutMutationBody = DefaultAppRequest
     export type PutDefaultAppApiV1AppsDefaultPutMutationError = HTTPValidationError
+    export type PutDefaultAppApiV1AppsDefaultPutMutationVariables = {data: DefaultAppRequest}
 
     /**
+ * Choose the one app started at boot (``null`` for none); see :func:`~palmimo_portal.core.apps_start.default_app`.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 ``app_broken`` (boot never
+ *         starts a broken app); 409 ``app_job_in_progress`` while an
+ *         install/update/delete job targets that app.
  * @summary Put Default App
  */
 export const usePutDefaultAppApiV1AppsDefaultPut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>, TError,{data: DefaultAppRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>, TError,PutDefaultAppApiV1AppsDefaultPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putDefaultAppApiV1AppsDefaultPut>>,
         TError,
-        {data: DefaultAppRequest},
+        PutDefaultAppApiV1AppsDefaultPutMutationVariables,
         TContext
       > => {
       return useMutation(getPutDefaultAppApiV1AppsDefaultPutMutationOptions(options), queryClient);
@@ -272,7 +309,7 @@ export const usePutDefaultAppApiV1AppsDefaultPut = <TError = HTTPValidationError
  *         ``platform_not_ready`` if ``apps_dir`` itself is unavailable.
  * @summary Install
  */
-export const installApiV1AppsInstallPost = async ( options?: RequestInit): Promise<AppJobAcceptedResponse> => {
+export const installApiV1AppsInstallPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
 
   return customFetch<AppJobAcceptedResponse>(getInstallApiV1AppsInstallPostUrl(),
   {
@@ -287,16 +324,18 @@ export const installApiV1AppsInstallPost = async ( options?: RequestInit): Promi
 
 
 
+export const getInstallApiV1AppsInstallPostMutationKey = () => ['installApiV1AppsInstallPost'] as const;
+
 export const getInstallApiV1AppsInstallPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installApiV1AppsInstallPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installApiV1AppsInstallPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof installApiV1AppsInstallPost>>, TError,void, TContext> => {
 
-const mutationKey = ['installApiV1AppsInstallPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getInstallApiV1AppsInstallPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -304,7 +343,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof installApiV1AppsInstallPost>>, void> = () => {
 
 
-          return  installApiV1AppsInstallPost()
+          return  installApiV1AppsInstallPost(requestOptions)
         }
 
 
@@ -318,11 +357,29 @@ const {mutation: mutationOptions} = options ?
 
     export type InstallApiV1AppsInstallPostMutationError = unknown
 
+
     /**
+ * Start installing an app from a zip upload (multipart, field ``file``) or a git source (JSON body).
+ *
+ * ``uv sync`` runs in the background; only the fast fetch+validate half
+ * runs before this returns. Once accepted, a sync/swap failure surfaces on
+ * ``GET /apps/jobs/{id}`` or the app's own ``last_job``, not here.
+ *
+ * Raises:
+ *     PortalError: 422 ``manifest_invalid`` / 422 ``install_failed`` /
+ *         422 ``zip_too_large`` / 507 ``disk_full`` for the synchronous
+ *         fetch+validate half; 422 ``git_credential_missing`` /
+ *         ``git_credential_rejected`` / ``git_not_found`` /
+ *         ``git_network_unreachable`` / ``git_unknown`` for a git source's
+ *         clone failure; 409 ``app_exists`` if the manifest's name
+ *         is already installed; 409 ``update_in_progress`` / 409
+ *         ``app_job_in_progress`` / 409 ``platform_not_ready`` for the
+ *         mutual-exclusion and platform-readiness refusals; 503
+ *         ``platform_not_ready`` if ``apps_dir`` itself is unavailable.
  * @summary Install
  */
 export const useInstallApiV1AppsInstallPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installApiV1AppsInstallPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installApiV1AppsInstallPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof installApiV1AppsInstallPost>>,
         TError,
@@ -343,13 +400,27 @@ export const useInstallApiV1AppsInstallPost = <TError = unknown,
  * Install only if the selected public app still advertises the displayed commit.
  * @summary Install Public
  */
-export const installPublicApiV1AppsInstallPublicPost = async (publicInstallRequest: PublicInstallRequest, options?: RequestInit): Promise<AppJobAcceptedResponse> => {
+export const installPublicApiV1AppsInstallPublicPost = async (publicInstallRequest: PublicInstallRequest, options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
 
-  return customFetch<AppJobAcceptedResponse>(getInstallPublicApiV1AppsInstallPublicPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AppJobAcceptedResponse>(getInstallPublicApiV1AppsInstallPublicPostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(publicInstallRequest)
   }
 );}
@@ -358,24 +429,26 @@ export const installPublicApiV1AppsInstallPublicPost = async (publicInstallReque
 
 
 
-export const getInstallPublicApiV1AppsInstallPublicPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>, TError,{data: PublicInstallRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>, TError,{data: PublicInstallRequest}, TContext> => {
+export const getInstallPublicApiV1AppsInstallPublicPostMutationKey = () => ['installPublicApiV1AppsInstallPublicPost'] as const;
 
-const mutationKey = ['installPublicApiV1AppsInstallPublicPost'];
-const {mutation: mutationOptions} = options ?
+export const getInstallPublicApiV1AppsInstallPublicPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>, TError,InstallPublicApiV1AppsInstallPublicPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>, TError,InstallPublicApiV1AppsInstallPublicPostMutationVariables, TContext> => {
+
+const mutationKey = getInstallPublicApiV1AppsInstallPublicPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>, {data: PublicInstallRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>, InstallPublicApiV1AppsInstallPublicPostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  installPublicApiV1AppsInstallPublicPost(data,)
+          return  installPublicApiV1AppsInstallPublicPost(data,requestOptions)
         }
 
 
@@ -388,16 +461,18 @@ const {mutation: mutationOptions} = options ?
     export type InstallPublicApiV1AppsInstallPublicPostMutationResult = NonNullable<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>>
     export type InstallPublicApiV1AppsInstallPublicPostMutationBody = PublicInstallRequest
     export type InstallPublicApiV1AppsInstallPublicPostMutationError = HTTPValidationError
+    export type InstallPublicApiV1AppsInstallPublicPostMutationVariables = {data: PublicInstallRequest}
 
     /**
+ * Install only if the selected public app still advertises the displayed commit.
  * @summary Install Public
  */
 export const useInstallPublicApiV1AppsInstallPublicPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>, TError,{data: PublicInstallRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>, TError,InstallPublicApiV1AppsInstallPublicPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof installPublicApiV1AppsInstallPublicPost>>,
         TError,
-        {data: PublicInstallRequest},
+        InstallPublicApiV1AppsInstallPublicPostMutationVariables,
         TContext
       > => {
       return useMutation(getInstallPublicApiV1AppsInstallPublicPostMutationOptions(options), queryClient);
@@ -414,7 +489,7 @@ export const useInstallPublicApiV1AppsInstallPublicPost = <TError = HTTPValidati
  * Look up one install/update/delete job by id: in flight (``current_job``) or finished (an app's ``last_job``).
  * @summary Get Job
  */
-export const getJobApiV1AppsJobsJobIdGet = async (jobId: string, options?: RequestInit): Promise<AppJobInfo> => {
+export const getJobApiV1AppsJobsJobIdGet = async (jobId: string, options?: Parameters<typeof customFetch>[1]): Promise<AppJobInfo> => {
 
   return customFetch<AppJobInfo>(getGetJobApiV1AppsJobsJobIdGetUrl(jobId),
   {
@@ -436,16 +511,16 @@ export const getGetJobApiV1AppsJobsJobIdGetQueryKey = (jobId: string,) => {
     }
 
 
-export const getGetJobApiV1AppsJobsJobIdGetQueryOptions = <TData = Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError = HTTPValidationError>(jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError, TData>>, }
+export const getGetJobApiV1AppsJobsJobIdGetQueryOptions = <TData = Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError = HTTPValidationError>(jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetJobApiV1AppsJobsJobIdGetQueryKey(jobId);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>> = ({ signal }) => getJobApiV1AppsJobsJobIdGet(jobId, { signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>> = ({ signal }) => getJobApiV1AppsJobsJobIdGet(jobId, { signal, ...requestOptions });
 
 
 
@@ -458,6 +533,10 @@ export type GetJobApiV1AppsJobsJobIdGetQueryResult = NonNullable<Awaited<ReturnT
 export type GetJobApiV1AppsJobsJobIdGetQueryError = HTTPValidationError
 
 
+/**
+ * Look up one install/update/delete job by id: in flight (``current_job``) or finished (an app's ``last_job``).
+ * @summary Get Job
+ */
 export function useGetJobApiV1AppsJobsJobIdGet<TData = Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError = HTTPValidationError>(
  jobId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -465,9 +544,13 @@ export function useGetJobApiV1AppsJobsJobIdGet<TData = Awaited<ReturnType<typeof
           TError,
           Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Look up one install/update/delete job by id: in flight (``current_job``) or finished (an app's ``last_job``).
+ * @summary Get Job
+ */
 export function useGetJobApiV1AppsJobsJobIdGet<TData = Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError = HTTPValidationError>(
  jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -475,19 +558,23 @@ export function useGetJobApiV1AppsJobsJobIdGet<TData = Awaited<ReturnType<typeof
           TError,
           Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetJobApiV1AppsJobsJobIdGet<TData = Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError = HTTPValidationError>(
- jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Look up one install/update/delete job by id: in flight (``current_job``) or finished (an app's ``last_job``).
  * @summary Get Job
  */
-
 export function useGetJobApiV1AppsJobsJobIdGet<TData = Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError = HTTPValidationError>(
- jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError, TData>>, }
+ jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Look up one install/update/delete job by id: in flight (``current_job``) or finished (an app's ``last_job``).
+ * @summary Get Job
+ */
+export function useGetJobApiV1AppsJobsJobIdGet<TData = Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError = HTTPValidationError>(
+ jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobApiV1AppsJobsJobIdGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -524,7 +611,7 @@ export const getPreviewApiV1AppsPreviewPostUrl = () => {
  *         clone/fetch failure.
  * @summary Preview
  */
-export const previewApiV1AppsPreviewPost = async ( options?: RequestInit): Promise<ManifestPreviewResponse> => {
+export const previewApiV1AppsPreviewPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<ManifestPreviewResponse> => {
 
   return customFetch<ManifestPreviewResponse>(getPreviewApiV1AppsPreviewPostUrl(),
   {
@@ -539,16 +626,18 @@ export const previewApiV1AppsPreviewPost = async ( options?: RequestInit): Promi
 
 
 
+export const getPreviewApiV1AppsPreviewPostMutationKey = () => ['previewApiV1AppsPreviewPost'] as const;
+
 export const getPreviewApiV1AppsPreviewPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewApiV1AppsPreviewPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewApiV1AppsPreviewPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof previewApiV1AppsPreviewPost>>, TError,void, TContext> => {
 
-const mutationKey = ['previewApiV1AppsPreviewPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getPreviewApiV1AppsPreviewPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -556,7 +645,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewApiV1AppsPreviewPost>>, void> = () => {
 
 
-          return  previewApiV1AppsPreviewPost()
+          return  previewApiV1AppsPreviewPost(requestOptions)
         }
 
 
@@ -570,11 +659,22 @@ const {mutation: mutationOptions} = options ?
 
     export type PreviewApiV1AppsPreviewPostMutationError = unknown
 
+
     /**
+ * Fetch and validate a source without installing it, returning its manifest.
+ *
+ * Raises:
+ *     PortalError: 422 ``validation_error`` for a malformed request body;
+ *         422 ``manifest_invalid`` (with every violation) for a manifest
+ *         that fails validation; 422 ``preview_failed`` for any other
+ *         fetch/extract failure; 422 ``git_credential_missing`` /
+ *         ``git_credential_rejected`` / ``git_not_found`` /
+ *         ``git_network_unreachable`` / ``git_unknown`` for a git source's
+ *         clone/fetch failure.
  * @summary Preview
  */
 export const usePreviewApiV1AppsPreviewPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewApiV1AppsPreviewPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewApiV1AppsPreviewPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof previewApiV1AppsPreviewPost>>,
         TError,
@@ -606,7 +706,7 @@ export const usePreviewApiV1AppsPreviewPost = <TError = unknown,
  *         ``update_in_progress`` / 409 ``platform_update_in_progress``.
  * @summary Reset Apps
  */
-export const resetAppsApiV1AppsResetPost = async ( options?: RequestInit): Promise<PalmimoPortalApiAppsResetResponse> => {
+export const resetAppsApiV1AppsResetPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<PalmimoPortalApiAppsResetResponse> => {
 
   return customFetch<PalmimoPortalApiAppsResetResponse>(getResetAppsApiV1AppsResetPostUrl(),
   {
@@ -621,16 +721,18 @@ export const resetAppsApiV1AppsResetPost = async ( options?: RequestInit): Promi
 
 
 
+export const getResetAppsApiV1AppsResetPostMutationKey = () => ['resetAppsApiV1AppsResetPost'] as const;
+
 export const getResetAppsApiV1AppsResetPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAppsApiV1AppsResetPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAppsApiV1AppsResetPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof resetAppsApiV1AppsResetPost>>, TError,void, TContext> => {
 
-const mutationKey = ['resetAppsApiV1AppsResetPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getResetAppsApiV1AppsResetPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -638,7 +740,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetAppsApiV1AppsResetPost>>, void> = () => {
 
 
-          return  resetAppsApiV1AppsResetPost()
+          return  resetAppsApiV1AppsResetPost(requestOptions)
         }
 
 
@@ -652,11 +754,24 @@ const {mutation: mutationOptions} = options ?
 
     export type ResetAppsApiV1AppsResetPostMutationError = unknown
 
+
     /**
+ * Stop every running app and erase the app platform back to its just-installed state (design doc 3.2).
+ *
+ * The only SSH-free recovery from a corrupt/unreadable app ledger.
+ * Refuses while any app job, Portal self-update, or platform-bundle
+ * update is running, or while a start/stop is in flight -- serialized by
+ * taking both ``apps.lock`` and ``run.lock`` for the whole operation.
+ *
+ * Raises:
+ *     PortalError: 409 ``app_job_in_progress`` (an app job is running, or
+ *         ``apps.lock`` is otherwise held); 409 ``app_busy`` (a
+ *         start/stop/autostart holds ``run.lock``); 409
+ *         ``update_in_progress`` / 409 ``platform_update_in_progress``.
  * @summary Reset Apps
  */
 export const useResetAppsApiV1AppsResetPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAppsApiV1AppsResetPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAppsApiV1AppsResetPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof resetAppsApiV1AppsResetPost>>,
         TError,
@@ -682,7 +797,7 @@ export const useResetAppsApiV1AppsResetPost = <TError = unknown,
  *         be stopped first).
  * @summary Delete App
  */
-export const deleteAppApiV1AppsNameDelete = async (name: string, options?: RequestInit): Promise<AppJobAcceptedResponse> => {
+export const deleteAppApiV1AppsNameDelete = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
 
   return customFetch<AppJobAcceptedResponse>(getDeleteAppApiV1AppsNameDeleteUrl(name),
   {
@@ -697,24 +812,26 @@ export const deleteAppApiV1AppsNameDelete = async (name: string, options?: Reque
 
 
 
-export const getDeleteAppApiV1AppsNameDeleteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>, TError,{name: string}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>, TError,{name: string}, TContext> => {
+export const getDeleteAppApiV1AppsNameDeleteMutationKey = () => ['deleteAppApiV1AppsNameDelete'] as const;
 
-const mutationKey = ['deleteAppApiV1AppsNameDelete'];
-const {mutation: mutationOptions} = options ?
+export const getDeleteAppApiV1AppsNameDeleteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>, TError,DeleteAppApiV1AppsNameDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>, TError,DeleteAppApiV1AppsNameDeleteMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAppApiV1AppsNameDeleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>, {name: string}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>, DeleteAppApiV1AppsNameDeleteMutationVariables> = (props) => {
           const {name} = props ?? {};
 
-          return  deleteAppApiV1AppsNameDelete(name,)
+          return  deleteAppApiV1AppsNameDelete(name,requestOptions)
         }
 
 
@@ -727,16 +844,23 @@ const {mutation: mutationOptions} = options ?
     export type DeleteAppApiV1AppsNameDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>>
 
     export type DeleteAppApiV1AppsNameDeleteMutationError = HTTPValidationError
+    export type DeleteAppApiV1AppsNameDeleteMutationVariables = {name: string}
 
     /**
+ * Start deleting an app: remove it from the ledger, then move its files to ``.trash/`` and remove them.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 ``update_in_progress`` /
+ *         409 ``app_job_in_progress`` / 409 ``app_running`` (the app must
+ *         be stopped first).
  * @summary Delete App
  */
 export const useDeleteAppApiV1AppsNameDelete = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>, TError,{name: string}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>, TError,DeleteAppApiV1AppsNameDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteAppApiV1AppsNameDelete>>,
         TError,
-        {name: string},
+        DeleteAppApiV1AppsNameDeleteMutationVariables,
         TContext
       > => {
       return useMutation(getDeleteAppApiV1AppsNameDeleteMutationOptions(options), queryClient);
@@ -753,7 +877,7 @@ export const useDeleteAppApiV1AppsNameDelete = <TError = HTTPValidationError,
  * Return one app's ledger entry, current manifest, params, and env-binding status.
  * @summary Get App
  */
-export const getAppApiV1AppsNameGet = async (name: string, options?: RequestInit): Promise<AppDetailResponse> => {
+export const getAppApiV1AppsNameGet = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<AppDetailResponse> => {
 
   return customFetch<AppDetailResponse>(getGetAppApiV1AppsNameGetUrl(name),
   {
@@ -775,16 +899,16 @@ export const getGetAppApiV1AppsNameGetQueryKey = (name: string,) => {
     }
 
 
-export const getGetAppApiV1AppsNameGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError = HTTPValidationError>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError, TData>>, }
+export const getGetAppApiV1AppsNameGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError = HTTPValidationError>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetAppApiV1AppsNameGetQueryKey(name);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>> = ({ signal }) => getAppApiV1AppsNameGet(name, { signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>> = ({ signal }) => getAppApiV1AppsNameGet(name, { signal, ...requestOptions });
 
 
 
@@ -797,6 +921,10 @@ export type GetAppApiV1AppsNameGetQueryResult = NonNullable<Awaited<ReturnType<t
 export type GetAppApiV1AppsNameGetQueryError = HTTPValidationError
 
 
+/**
+ * Return one app's ledger entry, current manifest, params, and env-binding status.
+ * @summary Get App
+ */
 export function useGetAppApiV1AppsNameGet<TData = Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError = HTTPValidationError>(
  name: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -804,9 +932,13 @@ export function useGetAppApiV1AppsNameGet<TData = Awaited<ReturnType<typeof getA
           TError,
           Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return one app's ledger entry, current manifest, params, and env-binding status.
+ * @summary Get App
+ */
 export function useGetAppApiV1AppsNameGet<TData = Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError = HTTPValidationError>(
  name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -814,19 +946,23 @@ export function useGetAppApiV1AppsNameGet<TData = Awaited<ReturnType<typeof getA
           TError,
           Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetAppApiV1AppsNameGet<TData = Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError = HTTPValidationError>(
- name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Return one app's ledger entry, current manifest, params, and env-binding status.
  * @summary Get App
  */
-
 export function useGetAppApiV1AppsNameGet<TData = Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError = HTTPValidationError>(
- name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError, TData>>, }
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return one app's ledger entry, current manifest, params, and env-binding status.
+ * @summary Get App
+ */
+export function useGetAppApiV1AppsNameGet<TData = Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError = HTTPValidationError>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppApiV1AppsNameGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -860,13 +996,27 @@ export const getPutAutostartApiV1AppsNameAutostartPutUrl = (name: string,) => {
  * @summary Put Autostart
  */
 export const putAutostartApiV1AppsNameAutostartPut = async (name: string,
-    autostartRequest: AutostartRequest, options?: RequestInit): Promise<AppDetailResponse> => {
+    autostartRequest: AutostartRequest, options?: Parameters<typeof customFetch>[1]): Promise<AppDetailResponse> => {
 
-  return customFetch<AppDetailResponse>(getPutAutostartApiV1AppsNameAutostartPutUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AppDetailResponse>(getPutAutostartApiV1AppsNameAutostartPutUrl(name),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(autostartRequest)
   }
 );}
@@ -875,24 +1025,26 @@ export const putAutostartApiV1AppsNameAutostartPut = async (name: string,
 
 
 
-export const getPutAutostartApiV1AppsNameAutostartPutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>, TError,{name: string;data: AutostartRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>, TError,{name: string;data: AutostartRequest}, TContext> => {
+export const getPutAutostartApiV1AppsNameAutostartPutMutationKey = () => ['putAutostartApiV1AppsNameAutostartPut'] as const;
 
-const mutationKey = ['putAutostartApiV1AppsNameAutostartPut'];
-const {mutation: mutationOptions} = options ?
+export const getPutAutostartApiV1AppsNameAutostartPutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>, TError,PutAutostartApiV1AppsNameAutostartPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>, TError,PutAutostartApiV1AppsNameAutostartPutMutationVariables, TContext> => {
+
+const mutationKey = getPutAutostartApiV1AppsNameAutostartPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>, {name: string;data: AutostartRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>, PutAutostartApiV1AppsNameAutostartPutMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  putAutostartApiV1AppsNameAutostartPut(name,data,)
+          return  putAutostartApiV1AppsNameAutostartPut(name,data,requestOptions)
         }
 
 
@@ -905,16 +1057,23 @@ const {mutation: mutationOptions} = options ?
     export type PutAutostartApiV1AppsNameAutostartPutMutationResult = NonNullable<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>>
     export type PutAutostartApiV1AppsNameAutostartPutMutationBody = AutostartRequest
     export type PutAutostartApiV1AppsNameAutostartPutMutationError = HTTPValidationError
+    export type PutAutostartApiV1AppsNameAutostartPutMutationVariables = {name: string;data: AutostartRequest}
 
     /**
+ * Deprecated: use ``PUT /apps/default``. Enabling makes ``name`` the default app; disabling turns only its own flag off.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 ``app_broken`` when enabling a
+ *         broken app; 409 ``app_job_in_progress`` while an
+ *         install/update/delete job targets this app.
  * @summary Put Autostart
  */
 export const usePutAutostartApiV1AppsNameAutostartPut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>, TError,{name: string;data: AutostartRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>, TError,PutAutostartApiV1AppsNameAutostartPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putAutostartApiV1AppsNameAutostartPut>>,
         TError,
-        {name: string;data: AutostartRequest},
+        PutAutostartApiV1AppsNameAutostartPutMutationVariables,
         TContext
       > => {
       return useMutation(getPutAutostartApiV1AppsNameAutostartPutMutationOptions(options), queryClient);
@@ -936,13 +1095,27 @@ export const usePutAutostartApiV1AppsNameAutostartPut = <TError = HTTPValidation
  * @summary Put Bindings
  */
 export const putBindingsApiV1AppsNameBindingsPut = async (name: string,
-    bindingsRequest: BindingsRequest, options?: RequestInit): Promise<AppDetailResponse> => {
+    bindingsRequest: BindingsRequest, options?: Parameters<typeof customFetch>[1]): Promise<AppDetailResponse> => {
 
-  return customFetch<AppDetailResponse>(getPutBindingsApiV1AppsNameBindingsPutUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AppDetailResponse>(getPutBindingsApiV1AppsNameBindingsPutUrl(name),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(bindingsRequest)
   }
 );}
@@ -951,24 +1124,26 @@ export const putBindingsApiV1AppsNameBindingsPut = async (name: string,
 
 
 
-export const getPutBindingsApiV1AppsNameBindingsPutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>, TError,{name: string;data: BindingsRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>, TError,{name: string;data: BindingsRequest}, TContext> => {
+export const getPutBindingsApiV1AppsNameBindingsPutMutationKey = () => ['putBindingsApiV1AppsNameBindingsPut'] as const;
 
-const mutationKey = ['putBindingsApiV1AppsNameBindingsPut'];
-const {mutation: mutationOptions} = options ?
+export const getPutBindingsApiV1AppsNameBindingsPutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>, TError,PutBindingsApiV1AppsNameBindingsPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>, TError,PutBindingsApiV1AppsNameBindingsPutMutationVariables, TContext> => {
+
+const mutationKey = getPutBindingsApiV1AppsNameBindingsPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>, {name: string;data: BindingsRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>, PutBindingsApiV1AppsNameBindingsPutMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  putBindingsApiV1AppsNameBindingsPut(name,data,)
+          return  putBindingsApiV1AppsNameBindingsPut(name,data,requestOptions)
         }
 
 
@@ -981,16 +1156,22 @@ const {mutation: mutationOptions} = options ?
     export type PutBindingsApiV1AppsNameBindingsPutMutationResult = NonNullable<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>>
     export type PutBindingsApiV1AppsNameBindingsPutMutationBody = BindingsRequest
     export type PutBindingsApiV1AppsNameBindingsPutMutationError = HTTPValidationError
+    export type PutBindingsApiV1AppsNameBindingsPutMutationVariables = {name: string;data: BindingsRequest}
 
     /**
+ * Replace an app's ``{request_name: registered_secret_name}`` bindings wholesale.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 422 ``unknown_secret_name`` if a
+ *         value names a secret that is not registered.
  * @summary Put Bindings
  */
 export const usePutBindingsApiV1AppsNameBindingsPut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>, TError,{name: string;data: BindingsRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>, TError,PutBindingsApiV1AppsNameBindingsPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putBindingsApiV1AppsNameBindingsPut>>,
         TError,
-        {name: string;data: BindingsRequest},
+        PutBindingsApiV1AppsNameBindingsPutMutationVariables,
         TContext
       > => {
       return useMutation(getPutBindingsApiV1AppsNameBindingsPutMutationOptions(options), queryClient);
@@ -1015,7 +1196,7 @@ export const usePutBindingsApiV1AppsNameBindingsPut = <TError = HTTPValidationEr
  *     PortalError: 404 ``app_not_found``.
  * @summary Get Diagnostics
  */
-export const getDiagnosticsApiV1AppsNameDiagnosticsGet = async (name: string, options?: RequestInit): Promise<string> => {
+export const getDiagnosticsApiV1AppsNameDiagnosticsGet = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<string> => {
 
   return customFetch<string>(getGetDiagnosticsApiV1AppsNameDiagnosticsGetUrl(name),
   {
@@ -1037,16 +1218,16 @@ export const getGetDiagnosticsApiV1AppsNameDiagnosticsGetQueryKey = (name: strin
     }
 
 
-export const getGetDiagnosticsApiV1AppsNameDiagnosticsGetQueryOptions = <TData = Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError = HTTPValidationError>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError, TData>>, }
+export const getGetDiagnosticsApiV1AppsNameDiagnosticsGetQueryOptions = <TData = Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError = HTTPValidationError>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetDiagnosticsApiV1AppsNameDiagnosticsGetQueryKey(name);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>> = ({ signal }) => getDiagnosticsApiV1AppsNameDiagnosticsGet(name, { signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>> = ({ signal }) => getDiagnosticsApiV1AppsNameDiagnosticsGet(name, { signal, ...requestOptions });
 
 
 
@@ -1059,6 +1240,18 @@ export type GetDiagnosticsApiV1AppsNameDiagnosticsGetQueryResult = NonNullable<A
 export type GetDiagnosticsApiV1AppsNameDiagnosticsGetQueryError = HTTPValidationError
 
 
+/**
+ * Return one flat support document for ``name`` (design doc 3.2): versions, source, prechecks, logs.
+ *
+ * Never contains a secret value or git token, even if an app printed one
+ * to its own journal -- the whole document is run through the same
+ * masking pass every registered secret value and git credential token
+ * goes through.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``.
+ * @summary Get Diagnostics
+ */
 export function useGetDiagnosticsApiV1AppsNameDiagnosticsGet<TData = Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError = HTTPValidationError>(
  name: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -1066,9 +1259,21 @@ export function useGetDiagnosticsApiV1AppsNameDiagnosticsGet<TData = Awaited<Ret
           TError,
           Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return one flat support document for ``name`` (design doc 3.2): versions, source, prechecks, logs.
+ *
+ * Never contains a secret value or git token, even if an app printed one
+ * to its own journal -- the whole document is run through the same
+ * masking pass every registered secret value and git credential token
+ * goes through.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``.
+ * @summary Get Diagnostics
+ */
 export function useGetDiagnosticsApiV1AppsNameDiagnosticsGet<TData = Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError = HTTPValidationError>(
  name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -1076,19 +1281,39 @@ export function useGetDiagnosticsApiV1AppsNameDiagnosticsGet<TData = Awaited<Ret
           TError,
           Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDiagnosticsApiV1AppsNameDiagnosticsGet<TData = Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError = HTTPValidationError>(
- name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Return one flat support document for ``name`` (design doc 3.2): versions, source, prechecks, logs.
+ *
+ * Never contains a secret value or git token, even if an app printed one
+ * to its own journal -- the whole document is run through the same
+ * masking pass every registered secret value and git credential token
+ * goes through.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``.
  * @summary Get Diagnostics
  */
-
 export function useGetDiagnosticsApiV1AppsNameDiagnosticsGet<TData = Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError = HTTPValidationError>(
- name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError, TData>>, }
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return one flat support document for ``name`` (design doc 3.2): versions, source, prechecks, logs.
+ *
+ * Never contains a secret value or git token, even if an app printed one
+ * to its own journal -- the whole document is run through the same
+ * masking pass every registered secret value and git credential token
+ * goes through.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``.
+ * @summary Get Diagnostics
+ */
+export function useGetDiagnosticsApiV1AppsNameDiagnosticsGet<TData = Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError = HTTPValidationError>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagnosticsApiV1AppsNameDiagnosticsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -1120,13 +1345,27 @@ export const getPutLabelApiV1AppsNameLabelPutUrl = (name: string,) => {
  * @summary Put Label
  */
 export const putLabelApiV1AppsNameLabelPut = async (name: string,
-    labelRequest: LabelRequest, options?: RequestInit): Promise<AppDetailResponse> => {
+    labelRequest: LabelRequest, options?: Parameters<typeof customFetch>[1]): Promise<AppDetailResponse> => {
 
-  return customFetch<AppDetailResponse>(getPutLabelApiV1AppsNameLabelPutUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AppDetailResponse>(getPutLabelApiV1AppsNameLabelPutUrl(name),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(labelRequest)
   }
 );}
@@ -1135,24 +1374,26 @@ export const putLabelApiV1AppsNameLabelPut = async (name: string,
 
 
 
-export const getPutLabelApiV1AppsNameLabelPutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>, TError,{name: string;data: LabelRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>, TError,{name: string;data: LabelRequest}, TContext> => {
+export const getPutLabelApiV1AppsNameLabelPutMutationKey = () => ['putLabelApiV1AppsNameLabelPut'] as const;
 
-const mutationKey = ['putLabelApiV1AppsNameLabelPut'];
-const {mutation: mutationOptions} = options ?
+export const getPutLabelApiV1AppsNameLabelPutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>, TError,PutLabelApiV1AppsNameLabelPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>, TError,PutLabelApiV1AppsNameLabelPutMutationVariables, TContext> => {
+
+const mutationKey = getPutLabelApiV1AppsNameLabelPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>, {name: string;data: LabelRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>, PutLabelApiV1AppsNameLabelPutMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  putLabelApiV1AppsNameLabelPut(name,data,)
+          return  putLabelApiV1AppsNameLabelPut(name,data,requestOptions)
         }
 
 
@@ -1165,16 +1406,21 @@ const {mutation: mutationOptions} = options ?
     export type PutLabelApiV1AppsNameLabelPutMutationResult = NonNullable<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>>
     export type PutLabelApiV1AppsNameLabelPutMutationBody = LabelRequest
     export type PutLabelApiV1AppsNameLabelPutMutationError = HTTPValidationError
+    export type PutLabelApiV1AppsNameLabelPutMutationVariables = {name: string;data: LabelRequest}
 
     /**
+ * Set the app's display title; ``id`` and everything keyed by it stay unchanged.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``.
  * @summary Put Label
  */
 export const usePutLabelApiV1AppsNameLabelPut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>, TError,{name: string;data: LabelRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>, TError,PutLabelApiV1AppsNameLabelPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putLabelApiV1AppsNameLabelPut>>,
         TError,
-        {name: string;data: LabelRequest},
+        PutLabelApiV1AppsNameLabelPutMutationVariables,
         TContext
       > => {
       return useMutation(getPutLabelApiV1AppsNameLabelPutMutationOptions(options), queryClient);
@@ -1210,7 +1456,7 @@ export const usePutLabelApiV1AppsNameLabelPut = <TError = HTTPValidationError,
  * @summary Get Logs
  */
 export const getLogsApiV1AppsNameLogsGet = async (name: string,
-    params?: GetLogsApiV1AppsNameLogsGetParams, options?: RequestInit): Promise<LogsResponse> => {
+    params?: GetLogsApiV1AppsNameLogsGetParams, options?: Parameters<typeof customFetch>[1]): Promise<LogsResponse> => {
 
   return customFetch<LogsResponse>(getGetLogsApiV1AppsNameLogsGetUrl(name,params),
   {
@@ -1234,16 +1480,16 @@ export const getGetLogsApiV1AppsNameLogsGetQueryKey = (name: string,
 
 
 export const getGetLogsApiV1AppsNameLogsGetQueryOptions = <TData = Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError = HTTPValidationError>(name: string,
-    params?: GetLogsApiV1AppsNameLogsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError, TData>>, }
+    params?: GetLogsApiV1AppsNameLogsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetLogsApiV1AppsNameLogsGetQueryKey(name,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>> = ({ signal }) => getLogsApiV1AppsNameLogsGet(name,params, { signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>> = ({ signal }) => getLogsApiV1AppsNameLogsGet(name,params, { signal, ...requestOptions });
 
 
 
@@ -1256,6 +1502,20 @@ export type GetLogsApiV1AppsNameLogsGetQueryResult = NonNullable<Awaited<ReturnT
 export type GetLogsApiV1AppsNameLogsGetQueryError = HTTPValidationError
 
 
+/**
+ * Return up to ``lines`` journal entries for ``name``'s unit, cursor-paginated (design doc 3.2/3.8).
+ *
+ * ``invocations`` lists every distinct systemd invocation id seen, so the
+ * UI can offer "view a previous start". Answers ``{"unavailable":
+ * "journal_permission"}`` rather than an error when this process cannot
+ * read the journal at all (design doc 3.6). Every entry's ``message`` is
+ * masked the same way ``GET /apps/{id}/diagnostics`` is -- an app can
+ * print a registered secret or git credential to its own journal.
+ *
+ * PortalError: 400 ``invalid_invocation`` if ``invocation`` is not a
+ * 32-hex-digit systemd invocation id; 404 ``app_not_found``.
+ * @summary Get Logs
+ */
 export function useGetLogsApiV1AppsNameLogsGet<TData = Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError = HTTPValidationError>(
  name: string,
     params: undefined |  GetLogsApiV1AppsNameLogsGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError, TData>> & Pick<
@@ -1264,9 +1524,23 @@ export function useGetLogsApiV1AppsNameLogsGet<TData = Awaited<ReturnType<typeof
           TError,
           Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return up to ``lines`` journal entries for ``name``'s unit, cursor-paginated (design doc 3.2/3.8).
+ *
+ * ``invocations`` lists every distinct systemd invocation id seen, so the
+ * UI can offer "view a previous start". Answers ``{"unavailable":
+ * "journal_permission"}`` rather than an error when this process cannot
+ * read the journal at all (design doc 3.6). Every entry's ``message`` is
+ * masked the same way ``GET /apps/{id}/diagnostics`` is -- an app can
+ * print a registered secret or git credential to its own journal.
+ *
+ * PortalError: 400 ``invalid_invocation`` if ``invocation`` is not a
+ * 32-hex-digit systemd invocation id; 404 ``app_not_found``.
+ * @summary Get Logs
+ */
 export function useGetLogsApiV1AppsNameLogsGet<TData = Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError = HTTPValidationError>(
  name: string,
     params?: GetLogsApiV1AppsNameLogsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError, TData>> & Pick<
@@ -1275,21 +1549,45 @@ export function useGetLogsApiV1AppsNameLogsGet<TData = Awaited<ReturnType<typeof
           TError,
           Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetLogsApiV1AppsNameLogsGet<TData = Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError = HTTPValidationError>(
- name: string,
-    params?: GetLogsApiV1AppsNameLogsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Return up to ``lines`` journal entries for ``name``'s unit, cursor-paginated (design doc 3.2/3.8).
+ *
+ * ``invocations`` lists every distinct systemd invocation id seen, so the
+ * UI can offer "view a previous start". Answers ``{"unavailable":
+ * "journal_permission"}`` rather than an error when this process cannot
+ * read the journal at all (design doc 3.6). Every entry's ``message`` is
+ * masked the same way ``GET /apps/{id}/diagnostics`` is -- an app can
+ * print a registered secret or git credential to its own journal.
+ *
+ * PortalError: 400 ``invalid_invocation`` if ``invocation`` is not a
+ * 32-hex-digit systemd invocation id; 404 ``app_not_found``.
  * @summary Get Logs
  */
-
 export function useGetLogsApiV1AppsNameLogsGet<TData = Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError = HTTPValidationError>(
  name: string,
-    params?: GetLogsApiV1AppsNameLogsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError, TData>>, }
+    params?: GetLogsApiV1AppsNameLogsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return up to ``lines`` journal entries for ``name``'s unit, cursor-paginated (design doc 3.2/3.8).
+ *
+ * ``invocations`` lists every distinct systemd invocation id seen, so the
+ * UI can offer "view a previous start". Answers ``{"unavailable":
+ * "journal_permission"}`` rather than an error when this process cannot
+ * read the journal at all (design doc 3.6). Every entry's ``message`` is
+ * masked the same way ``GET /apps/{id}/diagnostics`` is -- an app can
+ * print a registered secret or git credential to its own journal.
+ *
+ * PortalError: 400 ``invalid_invocation`` if ``invocation`` is not a
+ * 32-hex-digit systemd invocation id; 404 ``app_not_found``.
+ * @summary Get Logs
+ */
+export function useGetLogsApiV1AppsNameLogsGet<TData = Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError = HTTPValidationError>(
+ name: string,
+    params?: GetLogsApiV1AppsNameLogsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogsApiV1AppsNameLogsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -1324,13 +1622,27 @@ export const getPutParamsApiV1AppsNameParamsPutUrl = (name: string,) => {
  * @summary Put Params
  */
 export const putParamsApiV1AppsNameParamsPut = async (name: string,
-    paramsRequest: ParamsRequest, options?: RequestInit): Promise<AppDetailResponse> => {
+    paramsRequest: ParamsRequest, options?: Parameters<typeof customFetch>[1]): Promise<AppDetailResponse> => {
 
-  return customFetch<AppDetailResponse>(getPutParamsApiV1AppsNameParamsPutUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AppDetailResponse>(getPutParamsApiV1AppsNameParamsPutUrl(name),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(paramsRequest)
   }
 );}
@@ -1339,24 +1651,26 @@ export const putParamsApiV1AppsNameParamsPut = async (name: string,
 
 
 
-export const getPutParamsApiV1AppsNameParamsPutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>, TError,{name: string;data: ParamsRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>, TError,{name: string;data: ParamsRequest}, TContext> => {
+export const getPutParamsApiV1AppsNameParamsPutMutationKey = () => ['putParamsApiV1AppsNameParamsPut'] as const;
 
-const mutationKey = ['putParamsApiV1AppsNameParamsPut'];
-const {mutation: mutationOptions} = options ?
+export const getPutParamsApiV1AppsNameParamsPutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>, TError,PutParamsApiV1AppsNameParamsPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>, TError,PutParamsApiV1AppsNameParamsPutMutationVariables, TContext> => {
+
+const mutationKey = getPutParamsApiV1AppsNameParamsPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>, {name: string;data: ParamsRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>, PutParamsApiV1AppsNameParamsPutMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  putParamsApiV1AppsNameParamsPut(name,data,)
+          return  putParamsApiV1AppsNameParamsPut(name,data,requestOptions)
         }
 
 
@@ -1369,16 +1683,24 @@ const {mutation: mutationOptions} = options ?
     export type PutParamsApiV1AppsNameParamsPutMutationResult = NonNullable<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>>
     export type PutParamsApiV1AppsNameParamsPutMutationBody = ParamsRequest
     export type PutParamsApiV1AppsNameParamsPutMutationError = HTTPValidationError
+    export type PutParamsApiV1AppsNameParamsPutMutationVariables = {name: string;data: ParamsRequest}
 
     /**
+ * Save an app's param values (design doc 1.2 validation, applied at next start).
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 ``app_job_in_progress`` while
+ *         an install/update/delete job targets this app; 422
+ *         ``params_invalid`` (with every violation) if a value fails its
+ *         declared type/min/max/pattern/choices.
  * @summary Put Params
  */
 export const usePutParamsApiV1AppsNameParamsPut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>, TError,{name: string;data: ParamsRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>, TError,PutParamsApiV1AppsNameParamsPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putParamsApiV1AppsNameParamsPut>>,
         TError,
-        {name: string;data: ParamsRequest},
+        PutParamsApiV1AppsNameParamsPutMutationVariables,
         TContext
       > => {
       return useMutation(getPutParamsApiV1AppsNameParamsPutMutationOptions(options), queryClient);
@@ -1401,13 +1723,27 @@ export const usePutParamsApiV1AppsNameParamsPut = <TError = HTTPValidationError,
  * @summary Put Source
  */
 export const putSourceApiV1AppsNameSourcePut = async (name: string,
-    sourceUpdateRequest: SourceUpdateRequest, options?: RequestInit): Promise<AppDetailResponse> => {
+    sourceUpdateRequest: SourceUpdateRequest, options?: Parameters<typeof customFetch>[1]): Promise<AppDetailResponse> => {
 
-  return customFetch<AppDetailResponse>(getPutSourceApiV1AppsNameSourcePutUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AppDetailResponse>(getPutSourceApiV1AppsNameSourcePutUrl(name),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(sourceUpdateRequest)
   }
 );}
@@ -1416,24 +1752,26 @@ export const putSourceApiV1AppsNameSourcePut = async (name: string,
 
 
 
-export const getPutSourceApiV1AppsNameSourcePutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>, TError,{name: string;data: SourceUpdateRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>, TError,{name: string;data: SourceUpdateRequest}, TContext> => {
+export const getPutSourceApiV1AppsNameSourcePutMutationKey = () => ['putSourceApiV1AppsNameSourcePut'] as const;
 
-const mutationKey = ['putSourceApiV1AppsNameSourcePut'];
-const {mutation: mutationOptions} = options ?
+export const getPutSourceApiV1AppsNameSourcePutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>, TError,PutSourceApiV1AppsNameSourcePutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>, TError,PutSourceApiV1AppsNameSourcePutMutationVariables, TContext> => {
+
+const mutationKey = getPutSourceApiV1AppsNameSourcePutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>, {name: string;data: SourceUpdateRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>, PutSourceApiV1AppsNameSourcePutMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  putSourceApiV1AppsNameSourcePut(name,data,)
+          return  putSourceApiV1AppsNameSourcePut(name,data,requestOptions)
         }
 
 
@@ -1446,16 +1784,23 @@ const {mutation: mutationOptions} = options ?
     export type PutSourceApiV1AppsNameSourcePutMutationResult = NonNullable<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>>
     export type PutSourceApiV1AppsNameSourcePutMutationBody = SourceUpdateRequest
     export type PutSourceApiV1AppsNameSourcePutMutationError = HTTPValidationError
+    export type PutSourceApiV1AppsNameSourcePutMutationVariables = {name: string;data: SourceUpdateRequest}
 
     /**
+ * Change a git-sourced app's pinned ``ref``/``ref_kind``, applied by the next ``update`` (design doc 3.2).
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 ``app_job_in_progress`` while
+ *         an install/update/delete job targets this app; 409
+ *         ``source_update_git_only`` for a zip-sourced app.
  * @summary Put Source
  */
 export const usePutSourceApiV1AppsNameSourcePut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>, TError,{name: string;data: SourceUpdateRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>, TError,PutSourceApiV1AppsNameSourcePutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putSourceApiV1AppsNameSourcePut>>,
         TError,
-        {name: string;data: SourceUpdateRequest},
+        PutSourceApiV1AppsNameSourcePutMutationVariables,
         TContext
       > => {
       return useMutation(getPutSourceApiV1AppsNameSourcePutMutationOptions(options), queryClient);
@@ -1481,7 +1826,7 @@ export const usePutSourceApiV1AppsNameSourcePut = <TError = HTTPValidationError,
  *         error the unit start itself raises.
  * @summary Start App Endpoint
  */
-export const startAppEndpointApiV1AppsNameStartPost = async (name: string, options?: RequestInit): Promise<StartResponse> => {
+export const startAppEndpointApiV1AppsNameStartPost = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<StartResponse> => {
 
   return customFetch<StartResponse>(getStartAppEndpointApiV1AppsNameStartPostUrl(name),
   {
@@ -1496,24 +1841,26 @@ export const startAppEndpointApiV1AppsNameStartPost = async (name: string, optio
 
 
 
-export const getStartAppEndpointApiV1AppsNameStartPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, TError,{name: string}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, TError,{name: string}, TContext> => {
+export const getStartAppEndpointApiV1AppsNameStartPostMutationKey = () => ['startAppEndpointApiV1AppsNameStartPost'] as const;
 
-const mutationKey = ['startAppEndpointApiV1AppsNameStartPost'];
-const {mutation: mutationOptions} = options ?
+export const getStartAppEndpointApiV1AppsNameStartPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, TError,StartAppEndpointApiV1AppsNameStartPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, TError,StartAppEndpointApiV1AppsNameStartPostMutationVariables, TContext> => {
+
+const mutationKey = getStartAppEndpointApiV1AppsNameStartPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, {name: string}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, StartAppEndpointApiV1AppsNameStartPostMutationVariables> = (props) => {
           const {name} = props ?? {};
 
-          return  startAppEndpointApiV1AppsNameStartPost(name,)
+          return  startAppEndpointApiV1AppsNameStartPost(name,requestOptions)
         }
 
 
@@ -1526,16 +1873,27 @@ const {mutation: mutationOptions} = options ?
     export type StartAppEndpointApiV1AppsNameStartPostMutationResult = NonNullable<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>>
 
     export type StartAppEndpointApiV1AppsNameStartPostMutationError = HTTPValidationError
+    export type StartAppEndpointApiV1AppsNameStartPostMutationVariables = {name: string}
 
     /**
+ * Run the design doc 3.5 prechecks and start ``name``, changing nothing on any failure.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 for every precheck refusal
+ *         (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,
+ *         ``env_unbound``, ``params_missing``, ``params_invalid``,
+ *         ``venv_missing``, ``platform_not_ready``); 503 ``polkit_denied``
+ *         if systemd itself refuses the ``set-property``/``start`` verb;
+ *         500 ``start_failed`` (with a ``journal_tail``) for any other
+ *         error the unit start itself raises.
  * @summary Start App Endpoint
  */
 export const useStartAppEndpointApiV1AppsNameStartPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, TError,{name: string}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, TError,StartAppEndpointApiV1AppsNameStartPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>,
         TError,
-        {name: string},
+        StartAppEndpointApiV1AppsNameStartPostMutationVariables,
         TContext
       > => {
       return useMutation(getStartAppEndpointApiV1AppsNameStartPostMutationOptions(options), queryClient);
@@ -1557,7 +1915,7 @@ export const useStartAppEndpointApiV1AppsNameStartPost = <TError = HTTPValidatio
  *         ``polkit_denied`` if systemd refuses the ``stop`` verb.
  * @summary Stop App Endpoint
  */
-export const stopAppEndpointApiV1AppsNameStopPost = async (name: string, options?: RequestInit): Promise<StopResponse> => {
+export const stopAppEndpointApiV1AppsNameStopPost = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<StopResponse> => {
 
   return customFetch<StopResponse>(getStopAppEndpointApiV1AppsNameStopPostUrl(name),
   {
@@ -1572,24 +1930,26 @@ export const stopAppEndpointApiV1AppsNameStopPost = async (name: string, options
 
 
 
-export const getStopAppEndpointApiV1AppsNameStopPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>, TError,{name: string}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>, TError,{name: string}, TContext> => {
+export const getStopAppEndpointApiV1AppsNameStopPostMutationKey = () => ['stopAppEndpointApiV1AppsNameStopPost'] as const;
 
-const mutationKey = ['stopAppEndpointApiV1AppsNameStopPost'];
-const {mutation: mutationOptions} = options ?
+export const getStopAppEndpointApiV1AppsNameStopPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>, TError,StopAppEndpointApiV1AppsNameStopPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>, TError,StopAppEndpointApiV1AppsNameStopPostMutationVariables, TContext> => {
+
+const mutationKey = getStopAppEndpointApiV1AppsNameStopPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>, {name: string}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>, StopAppEndpointApiV1AppsNameStopPostMutationVariables> = (props) => {
           const {name} = props ?? {};
 
-          return  stopAppEndpointApiV1AppsNameStopPost(name,)
+          return  stopAppEndpointApiV1AppsNameStopPost(name,requestOptions)
         }
 
 
@@ -1602,16 +1962,23 @@ const {mutation: mutationOptions} = options ?
     export type StopAppEndpointApiV1AppsNameStopPostMutationResult = NonNullable<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>>
 
     export type StopAppEndpointApiV1AppsNameStopPostMutationError = HTTPValidationError
+    export type StopAppEndpointApiV1AppsNameStopPostMutationVariables = {name: string}
 
     /**
+ * Stop ``name`` and remove its run directory once ``StopUnit`` completes.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 ``app_busy`` if another
+ *         start/stop/autostart already holds ``run.lock``; 503
+ *         ``polkit_denied`` if systemd refuses the ``stop`` verb.
  * @summary Stop App Endpoint
  */
 export const useStopAppEndpointApiV1AppsNameStopPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>, TError,{name: string}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>, TError,StopAppEndpointApiV1AppsNameStopPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof stopAppEndpointApiV1AppsNameStopPost>>,
         TError,
-        {name: string},
+        StopAppEndpointApiV1AppsNameStopPostMutationVariables,
         TContext
       > => {
       return useMutation(getStopAppEndpointApiV1AppsNameStopPostMutationOptions(options), queryClient);
@@ -1634,13 +2001,27 @@ export const useStopAppEndpointApiV1AppsNameStopPost = <TError = HTTPValidationE
  * @summary Update App
  */
 export const updateAppApiV1AppsNameUpdatePost = async (name: string,
-    publicUpdateRequestNull?: PublicUpdateRequest | null, options?: RequestInit): Promise<AppJobAcceptedResponse> => {
+    publicUpdateRequestNull?: PublicUpdateRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
 
-  return customFetch<AppJobAcceptedResponse>(getUpdateAppApiV1AppsNameUpdatePostUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AppJobAcceptedResponse>(getUpdateAppApiV1AppsNameUpdatePostUrl(name),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(publicUpdateRequestNull)
   }
 );}
@@ -1649,24 +2030,26 @@ export const updateAppApiV1AppsNameUpdatePost = async (name: string,
 
 
 
-export const getUpdateAppApiV1AppsNameUpdatePostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>, TError,{name: string;data?: PublicUpdateRequest | null}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>, TError,{name: string;data?: PublicUpdateRequest | null}, TContext> => {
+export const getUpdateAppApiV1AppsNameUpdatePostMutationKey = () => ['updateAppApiV1AppsNameUpdatePost'] as const;
 
-const mutationKey = ['updateAppApiV1AppsNameUpdatePost'];
-const {mutation: mutationOptions} = options ?
+export const getUpdateAppApiV1AppsNameUpdatePostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>, TError,UpdateAppApiV1AppsNameUpdatePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>, TError,UpdateAppApiV1AppsNameUpdatePostMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAppApiV1AppsNameUpdatePostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>, {name: string;data?: PublicUpdateRequest | null}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>, UpdateAppApiV1AppsNameUpdatePostMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  updateAppApiV1AppsNameUpdatePost(name,data,)
+          return  updateAppApiV1AppsNameUpdatePost(name,data,requestOptions)
         }
 
 
@@ -1679,16 +2062,23 @@ const {mutation: mutationOptions} = options ?
     export type UpdateAppApiV1AppsNameUpdatePostMutationResult = NonNullable<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>>
     export type UpdateAppApiV1AppsNameUpdatePostMutationBody = PublicUpdateRequest | null | undefined
     export type UpdateAppApiV1AppsNameUpdatePostMutationError = HTTPValidationError
+    export type UpdateAppApiV1AppsNameUpdatePostMutationVariables = {name: string;data?: PublicUpdateRequest | null}
 
     /**
+ * Refuse busy devices before fetching; recheck under the job lock before accepting.
+ *
+ * Public updates require the displayed commit and validate their fetched manifest before
+ * returning 202: unavailable/changed catalog entries return 409, unknown catalogs return 503,
+ * manifest/requirement/clone failures return 422, and disk shortages return 507.
+ * Legacy sources fetch in the job. All dependency-sync/swap failures remain job failures.
  * @summary Update App
  */
 export const useUpdateAppApiV1AppsNameUpdatePost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>, TError,{name: string;data?: PublicUpdateRequest | null}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>, TError,UpdateAppApiV1AppsNameUpdatePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateAppApiV1AppsNameUpdatePost>>,
         TError,
-        {name: string;data?: PublicUpdateRequest | null},
+        UpdateAppApiV1AppsNameUpdatePostMutationVariables,
         TContext
       > => {
       return useMutation(getUpdateAppApiV1AppsNameUpdatePostMutationOptions(options), queryClient);
@@ -1717,7 +2107,7 @@ export const useUpdateAppApiV1AppsNameUpdatePost = <TError = HTTPValidationError
  *         ls-remote`` failure.
  * @summary Update Check
  */
-export const updateCheckApiV1AppsNameUpdateCheckPost = async (name: string, options?: RequestInit): Promise<UpdateCheckResponse> => {
+export const updateCheckApiV1AppsNameUpdateCheckPost = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<UpdateCheckResponse> => {
 
   return customFetch<UpdateCheckResponse>(getUpdateCheckApiV1AppsNameUpdateCheckPostUrl(name),
   {
@@ -1732,24 +2122,26 @@ export const updateCheckApiV1AppsNameUpdateCheckPost = async (name: string, opti
 
 
 
-export const getUpdateCheckApiV1AppsNameUpdateCheckPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>, TError,{name: string}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>, TError,{name: string}, TContext> => {
+export const getUpdateCheckApiV1AppsNameUpdateCheckPostMutationKey = () => ['updateCheckApiV1AppsNameUpdateCheckPost'] as const;
 
-const mutationKey = ['updateCheckApiV1AppsNameUpdateCheckPost'];
-const {mutation: mutationOptions} = options ?
+export const getUpdateCheckApiV1AppsNameUpdateCheckPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>, TError,UpdateCheckApiV1AppsNameUpdateCheckPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>, TError,UpdateCheckApiV1AppsNameUpdateCheckPostMutationVariables, TContext> => {
+
+const mutationKey = getUpdateCheckApiV1AppsNameUpdateCheckPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>, {name: string}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>, UpdateCheckApiV1AppsNameUpdateCheckPostMutationVariables> = (props) => {
           const {name} = props ?? {};
 
-          return  updateCheckApiV1AppsNameUpdateCheckPost(name,)
+          return  updateCheckApiV1AppsNameUpdateCheckPost(name,requestOptions)
         }
 
 
@@ -1762,16 +2154,30 @@ const {mutation: mutationOptions} = options ?
     export type UpdateCheckApiV1AppsNameUpdateCheckPostMutationResult = NonNullable<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>>
 
     export type UpdateCheckApiV1AppsNameUpdateCheckPostMutationError = HTTPValidationError
+    export type UpdateCheckApiV1AppsNameUpdateCheckPostMutationVariables = {name: string}
 
     /**
+ * Check a git-sourced app for a new commit/tag upstream (design doc 3.2).
+ *
+ * A successful branch-pinned check clears
+ * :attr:`~palmimo_portal.ports.AppRecord.credential_rejected` for every
+ * app sharing this app's ``host/owner`` credential -- a live ``git
+ * ls-remote`` that succeeds proves the credential is valid again,
+ * same as design doc 3.6's PUT-based clearing path.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 502 ``git_credential_missing`` /
+ *         ``git_credential_rejected`` / ``git_not_found`` /
+ *         ``git_network_unreachable`` / ``git_unknown`` for a ``git
+ *         ls-remote`` failure.
  * @summary Update Check
  */
 export const useUpdateCheckApiV1AppsNameUpdateCheckPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>, TError,{name: string}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>, TError,UpdateCheckApiV1AppsNameUpdateCheckPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateCheckApiV1AppsNameUpdateCheckPost>>,
         TError,
-        {name: string},
+        UpdateCheckApiV1AppsNameUpdateCheckPostMutationVariables,
         TContext
       > => {
       return useMutation(getUpdateCheckApiV1AppsNameUpdateCheckPostMutationOptions(options), queryClient);

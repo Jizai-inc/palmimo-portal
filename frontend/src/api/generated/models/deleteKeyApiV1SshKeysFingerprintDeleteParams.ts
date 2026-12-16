@@ -6,5 +6,5 @@
  */
 
 export type DeleteKeyApiV1SshKeysFingerprintDeleteParams = {
-confirm?: string | null;
+  confirm?: string | null;
 };

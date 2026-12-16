@@ -13,10 +13,13 @@ import {
   http
 } from 'msw';
 import type {
+  HttpResponseResolver,
+  PathParams,
   RequestHandlerOptions
 } from 'msw';
 
 import type {
+  ApplyRequest,
   UpdateStatusResponse
 } from '../models';
 
@@ -30,8 +33,8 @@ export const getRollbackApiV1UpdateRollbackPostResponseMock = (overrideResponse:
 export const getGetStatusApiV1UpdateStatusGetResponseMock = (overrideResponse: Partial<Extract<UpdateStatusResponse, object>> = {}): UpdateStatusResponse => ({checked_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), installed: {commit: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), tag: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])}, job: {error: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), finished_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), kind: faker.string.alpha({length: {min: 10, max: 20}}), restarting_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), started_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), state: faker.string.alpha({length: {min: 10, max: 20}}), step: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), target: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])}, latest: faker.helpers.arrayElement([{html_url: faker.string.alpha({length: {min: 10, max: 20}}), name: faker.string.alpha({length: {min: 10, max: 20}}), published_at: faker.string.alpha({length: {min: 10, max: 20}}), tag: faker.string.alpha({length: {min: 10, max: 20}})},null,]), previous_tag: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), retry_available: faker.datatype.boolean(), update_available: faker.datatype.boolean(), ...overrideResponse})
 
 
-export const getApplyApiV1UpdateApplyPostMockHandler = (overrideResponse?: UpdateStatusResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<UpdateStatusResponse> | UpdateStatusResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/update/apply', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getApplyApiV1UpdateApplyPostMockHandler = (overrideResponse?: UpdateStatusResponse | ((info: Parameters<HttpResponseResolver<PathParams, ApplyRequest>>[0]) => Promise<UpdateStatusResponse> | UpdateStatusResponse), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, ApplyRequest>('*/api/v1/update/apply', async (info: Parameters<HttpResponseResolver<PathParams, ApplyRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -42,8 +45,8 @@ export const getApplyApiV1UpdateApplyPostMockHandler = (overrideResponse?: Updat
   }, options)
 }
 
-export const getCheckApiV1UpdateCheckPostMockHandler = (overrideResponse?: UpdateStatusResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<UpdateStatusResponse> | UpdateStatusResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/update/check', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getCheckApiV1UpdateCheckPostMockHandler = (overrideResponse?: UpdateStatusResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<UpdateStatusResponse> | UpdateStatusResponse), options?: RequestHandlerOptions) => {
+  return http.post('*/api/v1/update/check', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -54,8 +57,8 @@ export const getCheckApiV1UpdateCheckPostMockHandler = (overrideResponse?: Updat
   }, options)
 }
 
-export const getRollbackApiV1UpdateRollbackPostMockHandler = (overrideResponse?: UpdateStatusResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<UpdateStatusResponse> | UpdateStatusResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/update/rollback', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getRollbackApiV1UpdateRollbackPostMockHandler = (overrideResponse?: UpdateStatusResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<UpdateStatusResponse> | UpdateStatusResponse), options?: RequestHandlerOptions) => {
+  return http.post('*/api/v1/update/rollback', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -66,8 +69,8 @@ export const getRollbackApiV1UpdateRollbackPostMockHandler = (overrideResponse?:
   }, options)
 }
 
-export const getGetStatusApiV1UpdateStatusGetMockHandler = (overrideResponse?: UpdateStatusResponse | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<UpdateStatusResponse> | UpdateStatusResponse), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/update/status', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getGetStatusApiV1UpdateStatusGetMockHandler = (overrideResponse?: UpdateStatusResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<UpdateStatusResponse> | UpdateStatusResponse), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/update/status', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

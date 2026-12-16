@@ -6,11 +6,11 @@
  */
 
 export type GetLogsApiV1AppsNameLogsGetParams = {
-cursor?: string | null;
-/**
- * @minimum 1
- * @maximum 1000
- */
-lines?: number;
-invocation?: string | null;
+  cursor?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  lines?: number;
+  invocation?: string | null;
 };

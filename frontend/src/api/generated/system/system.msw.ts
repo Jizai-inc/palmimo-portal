@@ -13,6 +13,8 @@ import {
   http
 } from 'msw';
 import type {
+  HttpResponseResolver,
+  PathParams,
   RequestHandlerOptions
 } from 'msw';
 
@@ -31,11 +33,11 @@ export const getRebootApiV1SystemRebootPostResponseMock = (overrideResponse: Par
 
 export const getShutdownApiV1SystemShutdownPostResponseMock = (overrideResponse: Partial<Extract<StatusResponse, object>> = {}): StatusResponse => ({status: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
 
-export const getGetStatusApiV1SystemStatusGetResponseMock = (overrideResponse: Partial<Extract<SystemStatus, object>> = {}): SystemStatus => ({adapters: faker.string.alpha({length: {min: 10, max: 20}}), auth_state: faker.string.alpha({length: {min: 10, max: 20}}), device_id: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), disk_free_bytes: faker.number.int(), hostname: faker.string.alpha({length: {min: 10, max: 20}}), last_wifi_attempt: faker.helpers.arrayElement([{observed_connection_name: faker.helpers.arrayElement([faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), undefined]), result: faker.string.alpha({length: {min: 10, max: 20}}), ssid: faker.string.alpha({length: {min: 10, max: 20}}), timestamp: faker.number.float({fractionDigits: 2})},null,]), ntp_synchronized: faker.datatype.boolean(), running_app: faker.helpers.arrayElement([faker.helpers.arrayElement([{id: faker.string.alpha({length: {min: 10, max: 20}}), name: faker.string.alpha({length: {min: 10, max: 20}}), state: faker.helpers.arrayElement(['running','starting','stopping'] as const)},null,]), undefined]), state: faker.string.alpha({length: {min: 10, max: 20}}), state_dir: faker.string.alpha({length: {min: 10, max: 20}}), versions: {portal: faker.string.alpha({length: {min: 10, max: 20}}), sdk: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])}, wifi_setup: faker.helpers.arrayElement([faker.helpers.arrayElement([{mode: faker.string.alpha({length: {min: 10, max: 20}}), reason: faker.helpers.arrayElement([faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), undefined]), screen: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])},null,]), undefined]), ...overrideResponse})
+export const getGetStatusApiV1SystemStatusGetResponseMock = (overrideResponse: Partial<Extract<SystemStatus, object>> = {}): SystemStatus => ({adapters: faker.string.alpha({length: {min: 10, max: 20}}), auth_state: faker.string.alpha({length: {min: 10, max: 20}}), device_id: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), disk_free_bytes: faker.number.int(), hostname: faker.string.alpha({length: {min: 10, max: 20}}), last_wifi_attempt: faker.helpers.arrayElement([{observed_connection_name: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), result: faker.string.alpha({length: {min: 10, max: 20}}), ssid: faker.string.alpha({length: {min: 10, max: 20}}), timestamp: faker.number.float({fractionDigits: 2})},null,]), ntp_synchronized: faker.datatype.boolean(), running_app: faker.helpers.arrayElement([{id: faker.string.alpha({length: {min: 10, max: 20}}), name: faker.string.alpha({length: {min: 10, max: 20}}), state: faker.helpers.arrayElement(['running','starting','stopping'] as const)},null,]), state: faker.string.alpha({length: {min: 10, max: 20}}), state_dir: faker.string.alpha({length: {min: 10, max: 20}}), versions: {portal: faker.string.alpha({length: {min: 10, max: 20}}), sdk: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])}, wifi_setup: faker.helpers.arrayElement([{mode: faker.string.alpha({length: {min: 10, max: 20}}), reason: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), screen: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])},null,]), ...overrideResponse})
 
 
-export const getGetChecklistApiV1SystemChecklistGetMockHandler = (overrideResponse?: ChecklistState | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<ChecklistState> | ChecklistState), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/system/checklist', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getGetChecklistApiV1SystemChecklistGetMockHandler = (overrideResponse?: ChecklistState | ((info: Parameters<HttpResponseResolver>[0]) => Promise<ChecklistState> | ChecklistState), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/system/checklist', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -46,8 +48,8 @@ export const getGetChecklistApiV1SystemChecklistGetMockHandler = (overrideRespon
   }, options)
 }
 
-export const getPutChecklistApiV1SystemChecklistPutMockHandler = (overrideResponse?: ChecklistState | ((info: Parameters<Parameters<typeof http.put>[1]>[0]) => Promise<ChecklistState> | ChecklistState), options?: RequestHandlerOptions) => {
-  return http.put('*/api/v1/system/checklist', async (info: Parameters<Parameters<typeof http.put>[1]>[0]) => {
+export const getPutChecklistApiV1SystemChecklistPutMockHandler = (overrideResponse?: ChecklistState | ((info: Parameters<HttpResponseResolver<PathParams, ChecklistState>>[0]) => Promise<ChecklistState> | ChecklistState), options?: RequestHandlerOptions) => {
+  return http.put<PathParams, ChecklistState>('*/api/v1/system/checklist', async (info: Parameters<HttpResponseResolver<PathParams, ChecklistState>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -58,8 +60,8 @@ export const getPutChecklistApiV1SystemChecklistPutMockHandler = (overrideRespon
   }, options)
 }
 
-export const getRebootApiV1SystemRebootPostMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/system/reboot', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getRebootApiV1SystemRebootPostMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
+  return http.post('*/api/v1/system/reboot', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -70,8 +72,8 @@ export const getRebootApiV1SystemRebootPostMockHandler = (overrideResponse?: Sta
   }, options)
 }
 
-export const getShutdownApiV1SystemShutdownPostMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/system/shutdown', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getShutdownApiV1SystemShutdownPostMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
+  return http.post('*/api/v1/system/shutdown', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -82,8 +84,8 @@ export const getShutdownApiV1SystemShutdownPostMockHandler = (overrideResponse?:
   }, options)
 }
 
-export const getGetStatusApiV1SystemStatusGetMockHandler = (overrideResponse?: SystemStatus | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<SystemStatus> | SystemStatus), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/system/status', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getGetStatusApiV1SystemStatusGetMockHandler = (overrideResponse?: SystemStatus | ((info: Parameters<HttpResponseResolver>[0]) => Promise<SystemStatus> | SystemStatus), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/system/status', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

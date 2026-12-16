@@ -13,13 +13,17 @@ import {
   http
 } from 'msw';
 import type {
+  HttpResponseResolver,
+  PathParams,
   RequestHandlerOptions
 } from 'msw';
 
 import type {
+  ChangePasswordRequest,
   ChangePasswordResponse,
   LoginResponse,
   PalmimoPortalApiAuthResetResponse,
+  PasswordRequest,
   StatusResponse
 } from '../models';
 
@@ -35,8 +39,8 @@ export const getResetApiV1AuthResetPostResponseMock = (overrideResponse: Partial
 export const getSetupApiV1AuthSetupPostResponseMock = (overrideResponse: Partial<Extract<StatusResponse, object>> = {}): StatusResponse => ({status: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
 
 
-export const getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler = (overrideResponse?: ChangePasswordResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<ChangePasswordResponse> | ChangePasswordResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/auth/change-password', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler = (overrideResponse?: ChangePasswordResponse | ((info: Parameters<HttpResponseResolver<PathParams, ChangePasswordRequest>>[0]) => Promise<ChangePasswordResponse> | ChangePasswordResponse), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, ChangePasswordRequest>('*/api/v1/auth/change-password', async (info: Parameters<HttpResponseResolver<PathParams, ChangePasswordRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -47,8 +51,8 @@ export const getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler = (
   }, options)
 }
 
-export const getLoginApiV1AuthLoginPostMockHandler = (overrideResponse?: LoginResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<LoginResponse> | LoginResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/auth/login', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getLoginApiV1AuthLoginPostMockHandler = (overrideResponse?: LoginResponse | ((info: Parameters<HttpResponseResolver<PathParams, PasswordRequest>>[0]) => Promise<LoginResponse> | LoginResponse), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, PasswordRequest>('*/api/v1/auth/login', async (info: Parameters<HttpResponseResolver<PathParams, PasswordRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -59,8 +63,8 @@ export const getLoginApiV1AuthLoginPostMockHandler = (overrideResponse?: LoginRe
   }, options)
 }
 
-export const getLogoutApiV1AuthLogoutPostMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/auth/logout', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getLogoutApiV1AuthLogoutPostMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
+  return http.post('*/api/v1/auth/logout', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -71,8 +75,8 @@ export const getLogoutApiV1AuthLogoutPostMockHandler = (overrideResponse?: Statu
   }, options)
 }
 
-export const getResetApiV1AuthResetPostMockHandler = (overrideResponse?: PalmimoPortalApiAuthResetResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<PalmimoPortalApiAuthResetResponse> | PalmimoPortalApiAuthResetResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/auth/reset', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getResetApiV1AuthResetPostMockHandler = (overrideResponse?: PalmimoPortalApiAuthResetResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<PalmimoPortalApiAuthResetResponse> | PalmimoPortalApiAuthResetResponse), options?: RequestHandlerOptions) => {
+  return http.post('*/api/v1/auth/reset', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -83,8 +87,8 @@ export const getResetApiV1AuthResetPostMockHandler = (overrideResponse?: Palmimo
   }, options)
 }
 
-export const getSetupApiV1AuthSetupPostMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/auth/setup', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getSetupApiV1AuthSetupPostMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<HttpResponseResolver<PathParams, PasswordRequest>>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, PasswordRequest>('*/api/v1/auth/setup', async (info: Parameters<HttpResponseResolver<PathParams, PasswordRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

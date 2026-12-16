@@ -33,6 +33,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ from palmimo_portal.api import public_catalog as public_catalog_api
 from palmimo_portal.api import secrets as secrets_api
 from palmimo_portal.api import ssh_keys as ssh_keys_api
 from palmimo_portal.api import system as system_api
+from palmimo_portal.api import telemetry as telemetry_api
 from palmimo_portal.api import update as update_api
 from palmimo_portal.api import wifi as wifi_api
 from palmimo_portal.core.apps import finalize_apps_state
@@ -88,6 +90,7 @@ from palmimo_portal.core.platform import (
 )
 from palmimo_portal.core.provisioning import is_serving_setup_ap
 from palmimo_portal.core.public_catalog import PublicCatalogCache
+from palmimo_portal.core.telemetry_apply import TelemetryService
 from palmimo_portal.core.update import finalize_after_restart
 from palmimo_portal.core.update_runner import UpdateRunner
 from palmimo_portal.core.wifi_attempt_manager import (
@@ -114,7 +117,7 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.settings import Settings, get_settings
 from palmimo_portal.version import portal_version
-from palmimo_portal.wiring import AdapterBundle, build_adapters
+from palmimo_portal.wiring import AdapterBundle, build_adapters, telemetry_portal_version
 
 
 # The prefix every API router registers under. The SPA fallback route below
@@ -392,7 +395,8 @@ async def _handle_http_exception(request: Request, exc: Exception) -> JSONRespon
 
 async def _handle_validation_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
-    errors = [{key: value for key, value in item.items() if key != "ctx"} for item in exc.errors()]
+    excluded = {"ctx", "input"} if request.url.path == "/api/v1/telemetry" else {"ctx"}
+    errors = [{key: value for key, value in item.items() if key not in excluded} for item in exc.errors()]
     return _error_envelope(422, "validation_error", {"errors": errors})
 
 
@@ -473,6 +477,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     adapters: AdapterBundle = app.state.adapters
     app.state.startup_recovery_complete.clear()
     await anyio.to_thread.run_sync(app.state.wifi_setup.startup)
+    telemetry_thread = threading.Thread(
+        target=app.state.telemetry_service.reconcile, daemon=True, name="palmimo-telemetry-reconcile"
+    )
+    telemetry_thread.start()
     try:
         state = adapters.state.read_update_state()
         finalized = finalize_after_restart(state, adapters.updater.installed(), time.time())
@@ -792,6 +800,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.adapters = adapters
+    app.state.telemetry_service = TelemetryService(
+        adapters.telemetry_store,
+        adapters.telemetry_config,
+        adapters.telemetry_unit,
+        adapters.telemetry_runtime,
+        adapters.clock,
+        version=partial(telemetry_portal_version, adapters.updater),
+        platform=adapters.platform,
+    )
     app.state.rate_limiter = LoginRateLimiter()
     app.state.reset_rate_limiter = ResetRateLimiter()
     app.state.update_lock = threading.Lock()
@@ -928,6 +945,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(Exception, _handle_unexpected_error)
 
     app.include_router(system_api.router)
+    app.include_router(telemetry_api.router)
     app.include_router(auth_api.router)
     app.include_router(wifi_api.router)
     app.include_router(ssh_keys_api.router)

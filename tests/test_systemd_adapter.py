@@ -795,3 +795,80 @@ def test_comitup_service_bounds_job_wait_and_releases_subscription(monkeypatch: 
         _comitup_port(manager).stop()
     assert manager.callback is None
     assert not manager.subscribed
+
+
+class _StubbedTelemetryUnitPort(systemd_module.SystemdTelemetryUnitPort):
+    def __init__(self, manager: _ComitupManager, properties: dict[str, Any] | None = None) -> None:
+        super().__init__()
+        self.manager = manager
+        self.properties = properties
+        self._unit_port._interface = cast(ProxyInterface, manager)
+        self._unit_port._bus = cast(MessageBus, _FakeBus("telemetry"))
+
+    async def _call(self, member: str, args: tuple[Any, ...], *, verb: str) -> Any:
+        if member == "load_unit":
+            if self.properties is None:
+                raise DBusError("org.freedesktop.systemd1.NoSuchUnit", "missing")
+            return "/unit/collector"
+        if member == "properties":
+            return self.properties
+        assert member == "restart_unit"
+        assert args == ("palmimo-otelcol.service", "replace")
+        assert self.manager.subscribed
+        return await self.manager.call_start_unit(*args)
+
+
+@pytest.mark.parametrize("early", [False, True])
+@pytest.mark.parametrize("result", ["done", "failed", "canceled"])
+def test_telemetry_restart_returns_job_result_even_when_signal_precedes_reply(early: bool, result: str) -> None:
+    manager = _ComitupManager(early=early, result=result)
+    port = _StubbedTelemetryUnitPort(manager)
+    assert port.restart() == ("done" if result == "done" else "failed")
+    assert manager.finished
+    assert manager.callback is None
+    assert not manager.subscribed
+
+
+@pytest.mark.parametrize("invocation", [bytes.fromhex("ab" * 16), list(bytes.fromhex("ab" * 16))])
+def test_telemetry_unit_status_reads_load_state_and_invocation_id(invocation: Any) -> None:
+    port = _StubbedTelemetryUnitPort(
+        _ComitupManager(),
+        {
+            "LoadState": "loaded",
+            "ActiveState": "active",
+            "SubState": "running",
+            "InvocationID": invocation,
+        },
+    )
+    status = port.status()
+    assert status.load_state == "loaded"
+    assert status.active_state == "active"
+    assert status.sub_state == "running"
+    assert status.invocation_id == "ab" * 16
+
+
+def test_telemetry_unit_status_reports_missing_unit() -> None:
+    status = _StubbedTelemetryUnitPort(_ComitupManager()).status()
+    assert status.load_state == "not-found"
+    assert status.invocation_id == ""
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_telemetry_restart_distinguishes_deadline_and_polkit_refusal(denied: bool) -> None:
+    error = DBusError("org.freedesktop.DBus.Error.AccessDenied", "denied") if denied else None
+    manager = _ComitupManager(error=error, complete=False)
+    port = _StubbedTelemetryUnitPort(manager)
+    with pytest.raises(PolkitDeniedError if denied else TimeoutError):
+        port.restart(timeout_s=0.05)
+
+
+def test_telemetry_rollback_restart_queues_without_waiting_for_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    port = systemd_module.SystemdTelemetryUnitPort()
+
+    async def call(member: str, args: tuple[Any, ...], *, verb: str) -> str:
+        assert member == "restart_unit"
+        assert args == ("palmimo-otelcol.service", "replace")
+        return "/job/queued"
+
+    monkeypatch.setattr(port, "_call", call)
+    port.request_restart()

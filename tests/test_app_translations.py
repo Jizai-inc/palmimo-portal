@@ -79,3 +79,21 @@ def test_asset_translations_remain_display_only_after_include_expansion(tmp_path
     assert manifest.assets["face"].params == {"eye_color": "Eye color"}
     assert "translations" not in manifest_snapshot(manifest)
     assert resolve_command(manifest, {}, host="robot", app_dir="/app") == ["run"]
+
+
+@pytest.mark.parametrize(
+    "tag, valid",
+    [
+        ("dance", True),
+        ("ダンス", True),
+        ("🐶" * 32, True),
+        ("", False),
+        ("a.b", False),
+        ("a\tb", False),
+        ("a\x7f", False),
+        ("あ" * 33, False),
+    ],
+)
+def test_translation_parser_accepts_bounded_tag_keys(tag: str, valid: bool) -> None:
+    key = f"tags.{tag}"
+    assert parse_translations({"ja": {key: "Translated"}}) == {"ja": {key: "Translated"} if valid else {}}

@@ -27,6 +27,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 export const getChangePasswordEndpointApiV1AuthChangePasswordPostUrl = () => {
@@ -90,13 +92,27 @@ export const getChangePasswordEndpointApiV1AuthChangePasswordPostUrl = () => {
  *         timeout.
  * @summary Change Password Endpoint
  */
-export const changePasswordEndpointApiV1AuthChangePasswordPost = async (changePasswordRequest: ChangePasswordRequest, options?: RequestInit): Promise<ChangePasswordResponse> => {
+export const changePasswordEndpointApiV1AuthChangePasswordPost = async (changePasswordRequest: ChangePasswordRequest, options?: Parameters<typeof customFetch>[1]): Promise<ChangePasswordResponse> => {
 
-  return customFetch<ChangePasswordResponse>(getChangePasswordEndpointApiV1AuthChangePasswordPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ChangePasswordResponse>(getChangePasswordEndpointApiV1AuthChangePasswordPostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(changePasswordRequest)
   }
 );}
@@ -105,24 +121,26 @@ export const changePasswordEndpointApiV1AuthChangePasswordPost = async (changePa
 
 
 
-export const getChangePasswordEndpointApiV1AuthChangePasswordPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>, TError,{data: ChangePasswordRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>, TError,{data: ChangePasswordRequest}, TContext> => {
+export const getChangePasswordEndpointApiV1AuthChangePasswordPostMutationKey = () => ['changePasswordEndpointApiV1AuthChangePasswordPost'] as const;
 
-const mutationKey = ['changePasswordEndpointApiV1AuthChangePasswordPost'];
-const {mutation: mutationOptions} = options ?
+export const getChangePasswordEndpointApiV1AuthChangePasswordPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>, TError,ChangePasswordEndpointApiV1AuthChangePasswordPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>, TError,ChangePasswordEndpointApiV1AuthChangePasswordPostMutationVariables, TContext> => {
+
+const mutationKey = getChangePasswordEndpointApiV1AuthChangePasswordPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>, {data: ChangePasswordRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>, ChangePasswordEndpointApiV1AuthChangePasswordPostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  changePasswordEndpointApiV1AuthChangePasswordPost(data,)
+          return  changePasswordEndpointApiV1AuthChangePasswordPost(data,requestOptions)
         }
 
 
@@ -135,16 +153,67 @@ const {mutation: mutationOptions} = options ?
     export type ChangePasswordEndpointApiV1AuthChangePasswordPostMutationResult = NonNullable<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>>
     export type ChangePasswordEndpointApiV1AuthChangePasswordPostMutationBody = ChangePasswordRequest
     export type ChangePasswordEndpointApiV1AuthChangePasswordPostMutationError = HTTPValidationError
+    export type ChangePasswordEndpointApiV1AuthChangePasswordPostMutationVariables = {data: ChangePasswordRequest}
 
     /**
+ * Change the Portal password, from either an initial or a full session.
+ *
+ * This and ``POST /logout`` are the only authenticated endpoints reachable
+ * while the session's mode is ``"initial"`` --
+ * :func:`~palmimo_portal.api.deps.require_full_session`, applied
+ * everywhere else, is deliberately not applied here.
+ *
+ * - **From an initial session**: no ``current_password`` check --
+ *   ``auth.json`` is *created* for the first time
+ *   (:func:`~palmimo_portal.core.auth.change_password_from_initial`, same
+ *   exclusive-create machinery as ``POST /setup``, so two concurrent
+ *   requests from two initial sessions cannot both win). The login rate
+ *   limiter is not touched on this path: an initial session already
+ *   proved sticker-password knowledge at login, the sticker password
+ *   crosses the same plain-HTTP LAN hop either way, and this endpoint is
+ *   the only action an initial session can take -- re-verifying here
+ *   would only let a stolen initial-mode cookie burn the shared login
+ *   budget.
+ * - **From a full session**: ``current_password`` checks against the
+ *   stored hash and shares :class:`~palmimo_portal.core.auth.LoginRateLimiter`
+ *   with ``POST /login`` (same instance, budget, lockout) -- a stolen
+ *   full session cookie must not hand an attacker an unlimited oracle to
+ *   brute-force the current password; ``auth.json`` is rotated in place
+ *   (:func:`~palmimo_portal.core.auth.change_password_from_full`).
+ *
+ * Either way a fresh full-mode session is issued, so the caller need not
+ * log in again -- required for the initial-to-full transition, since
+ * Wi-Fi endpoints are session-gated even while unprovisioned on an
+ * identity-carrying device (see
+ * :func:`~palmimo_portal.api.deps.require_wifi_access`).
+ *
+ * Raises:
+ *     PortalError: 409 ``auth_state_corrupt`` if ``auth.json`` is corrupt,
+ *         or (initial session only) if the identity file backing the
+ *         session has since disappeared; 503 ``identity_unavailable`` if
+ *         the identity file could not be read (initial session only);
+ *         409 ``auth_change_conflict`` if a concurrent change from
+ *         another initial session already won the race to create
+ *         ``auth.json`` (initial session only); 401
+ *         ``invalid_current_password`` (full session only) if
+ *         ``current_password`` is missing or wrong -- checked before
+ *         ``try_attempt()`` when missing, so a malformed request doesn't
+ *         spend budget; 429 ``auth_rate_limited`` while locked out (full
+ *         session only); 409 ``auth_not_set`` (full session only) if
+ *         ``auth.json`` is deleted between the mode check and the verify
+ *         call running (a race, not reachable from a normal request);
+ *         409 ``auth_change_in_progress`` (full session only) if a
+ *         concurrent full-mode change is already holding
+ *         :meth:`~palmimo_portal.ports.StateStore.lock_auth` past its
+ *         timeout.
  * @summary Change Password Endpoint
  */
 export const useChangePasswordEndpointApiV1AuthChangePasswordPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>, TError,{data: ChangePasswordRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>, TError,ChangePasswordEndpointApiV1AuthChangePasswordPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof changePasswordEndpointApiV1AuthChangePasswordPost>>,
         TError,
-        {data: ChangePasswordRequest},
+        ChangePasswordEndpointApiV1AuthChangePasswordPostMutationVariables,
         TContext
       > => {
       return useMutation(getChangePasswordEndpointApiV1AuthChangePasswordPostMutationOptions(options), queryClient);
@@ -182,13 +251,27 @@ export const useChangePasswordEndpointApiV1AuthChangePasswordPost = <TError = HT
  *         read (see :func:`setup`).
  * @summary Login
  */
-export const loginApiV1AuthLoginPost = async (passwordRequest: PasswordRequest, options?: RequestInit): Promise<LoginResponse> => {
+export const loginApiV1AuthLoginPost = async (passwordRequest: PasswordRequest, options?: Parameters<typeof customFetch>[1]): Promise<LoginResponse> => {
 
-  return customFetch<LoginResponse>(getLoginApiV1AuthLoginPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<LoginResponse>(getLoginApiV1AuthLoginPostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(passwordRequest)
   }
 );}
@@ -197,24 +280,26 @@ export const loginApiV1AuthLoginPost = async (passwordRequest: PasswordRequest, 
 
 
 
-export const getLoginApiV1AuthLoginPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>, TError,{data: PasswordRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>, TError,{data: PasswordRequest}, TContext> => {
+export const getLoginApiV1AuthLoginPostMutationKey = () => ['loginApiV1AuthLoginPost'] as const;
 
-const mutationKey = ['loginApiV1AuthLoginPost'];
-const {mutation: mutationOptions} = options ?
+export const getLoginApiV1AuthLoginPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>, TError,LoginApiV1AuthLoginPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>, TError,LoginApiV1AuthLoginPostMutationVariables, TContext> => {
+
+const mutationKey = getLoginApiV1AuthLoginPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>, {data: PasswordRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>, LoginApiV1AuthLoginPostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  loginApiV1AuthLoginPost(data,)
+          return  loginApiV1AuthLoginPost(data,requestOptions)
         }
 
 
@@ -227,16 +312,39 @@ const {mutation: mutationOptions} = options ?
     export type LoginApiV1AuthLoginPostMutationResult = NonNullable<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>>
     export type LoginApiV1AuthLoginPostMutationBody = PasswordRequest
     export type LoginApiV1AuthLoginPostMutationError = HTTPValidationError
+    export type LoginApiV1AuthLoginPostMutationVariables = {data: PasswordRequest}
 
     /**
+ * Verify the password and, on success, issue a session cookie.
+ *
+ * Checks against ``auth.json`` (mode ``"full"``) when a password has been
+ * set, or the identity file's sticker password (mode ``"initial"``) when one
+ * hasn't but an identity file is present -- see
+ * :func:`~palmimo_portal.core.identity.compute_auth_state`. Response
+ * ``mode`` lets the frontend route straight to change-password after an
+ * initial-mode login. Fixed rate limit: 5 failures locks attempts out for
+ * 60s (see :class:`~palmimo_portal.core.auth.LoginRateLimiter`), regardless
+ * of which mode was checked.
+ *
+ * Raises:
+ *     PortalError: 409 ``auth_state_corrupt`` if ``auth.json`` exists but
+ *         cannot be read (see :func:`setup`); 429 ``auth_rate_limited``
+ *         while locked out; 401 ``invalid_credentials`` on a wrong
+ *         password; 409 ``auth_not_set`` if no password has been set yet
+ *         and no identity file is present either (the DIY out-of-box
+ *         state -- ``POST /setup`` first), or if ``auth.json`` is
+ *         deleted between the classification above and the verify call
+ *         running (a race, not reachable from a normal request); 503
+ *         ``identity_unavailable`` if the identity file could not be
+ *         read (see :func:`setup`).
  * @summary Login
  */
 export const useLoginApiV1AuthLoginPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>, TError,{data: PasswordRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>, TError,LoginApiV1AuthLoginPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof loginApiV1AuthLoginPost>>,
         TError,
-        {data: PasswordRequest},
+        LoginApiV1AuthLoginPostMutationVariables,
         TContext
       > => {
       return useMutation(getLoginApiV1AuthLoginPostMutationOptions(options), queryClient);
@@ -261,7 +369,7 @@ export const useLoginApiV1AuthLoginPost = <TError = HTTPValidationError,
  * database of its own.
  * @summary Logout
  */
-export const logoutApiV1AuthLogoutPost = async ( options?: RequestInit): Promise<StatusResponse> => {
+export const logoutApiV1AuthLogoutPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<StatusResponse> => {
 
   return customFetch<StatusResponse>(getLogoutApiV1AuthLogoutPostUrl(),
   {
@@ -276,16 +384,18 @@ export const logoutApiV1AuthLogoutPost = async ( options?: RequestInit): Promise
 
 
 
+export const getLogoutApiV1AuthLogoutPostMutationKey = () => ['logoutApiV1AuthLogoutPost'] as const;
+
 export const getLogoutApiV1AuthLogoutPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logoutApiV1AuthLogoutPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logoutApiV1AuthLogoutPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof logoutApiV1AuthLogoutPost>>, TError,void, TContext> => {
 
-const mutationKey = ['logoutApiV1AuthLogoutPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getLogoutApiV1AuthLogoutPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -293,7 +403,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof logoutApiV1AuthLogoutPost>>, void> = () => {
 
 
-          return  logoutApiV1AuthLogoutPost()
+          return  logoutApiV1AuthLogoutPost(requestOptions)
         }
 
 
@@ -307,11 +417,21 @@ const {mutation: mutationOptions} = options ?
 
     export type LogoutApiV1AuthLogoutPostMutationError = unknown
 
+
     /**
+ * Clear the session cookie.
+ *
+ * Cookie deletion only, not server-side revocation -- there is no session
+ * table; a session is a signed, timestamped token verified purely from the
+ * signing key. A token copied off this browser before logout stays valid
+ * until it expires (:data:`SESSION_MAX_AGE_SECONDS`) or the signing key
+ * rotates (only :func:`change_password` does that). Deliberate trade-off:
+ * no server-side session store on a single-account device with no
+ * database of its own.
  * @summary Logout
  */
 export const useLogoutApiV1AuthLogoutPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logoutApiV1AuthLogoutPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logoutApiV1AuthLogoutPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof logoutApiV1AuthLogoutPost>>,
         TError,
@@ -373,7 +493,7 @@ export const useLogoutApiV1AuthLogoutPost = <TError = unknown,
  *         timeout.
  * @summary Reset
  */
-export const resetApiV1AuthResetPost = async ( options?: RequestInit): Promise<PalmimoPortalApiAuthResetResponse> => {
+export const resetApiV1AuthResetPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<PalmimoPortalApiAuthResetResponse> => {
 
   return customFetch<PalmimoPortalApiAuthResetResponse>(getResetApiV1AuthResetPostUrl(),
   {
@@ -388,16 +508,18 @@ export const resetApiV1AuthResetPost = async ( options?: RequestInit): Promise<P
 
 
 
+export const getResetApiV1AuthResetPostMutationKey = () => ['resetApiV1AuthResetPost'] as const;
+
 export const getResetApiV1AuthResetPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetApiV1AuthResetPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetApiV1AuthResetPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof resetApiV1AuthResetPost>>, TError,void, TContext> => {
 
-const mutationKey = ['resetApiV1AuthResetPost'];
-const {mutation: mutationOptions} = options ?
+const mutationKey = getResetApiV1AuthResetPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
@@ -405,7 +527,7 @@ const {mutation: mutationOptions} = options ?
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetApiV1AuthResetPost>>, void> = () => {
 
 
-          return  resetApiV1AuthResetPost()
+          return  resetApiV1AuthResetPost(requestOptions)
         }
 
 
@@ -419,11 +541,54 @@ const {mutation: mutationOptions} = options ?
 
     export type ResetApiV1AuthResetPostMutationError = unknown
 
+
     /**
+ * Reset the Portal's login credentials -- unauthenticated, identity-carrying devices only.
+ *
+ * Deliberately carries **no** ``require_auth``/``require_provisioned_unless_identity``,
+ * unlike every other endpoint here: a forgotten owner password otherwise
+ * blocks the Wi-Fi setup flow itself (Wi-Fi is session-gated the moment an
+ * identity file exists -- :func:`~palmimo_portal.api.deps.require_wifi_access`),
+ * so a reset must work before Wi-Fi is configured and without a session.
+ * The DIY case is refused by :func:`~palmimo_portal.core.auth.decide_reset`
+ * itself.
+ *
+ * This is the one unauthenticated state-changing action in the API --
+ * anyone on the LAN can trigger it on an identity-carrying device, by
+ * design, as a bounded nuisance/DoS (device lands back in ``initial``
+ * mode, gated to the sticker password, never handed to the caller).
+ * Every accepted reset is logged at WARNING with the caller's address,
+ * and throttled process-wide to one per
+ * :data:`~palmimo_portal.core.auth.RESET_LOCKOUT_SECONDS` via
+ * :meth:`~palmimo_portal.core.auth.ResetRateLimiter.try_acquire` (separate
+ * budget from :class:`~palmimo_portal.core.auth.LoginRateLimiter`, engaged
+ * only on an *accepted* reset, released again if
+ * :meth:`~palmimo_portal.ports.StateStore.delete_auth` then fails).
+ *
+ * Reads identity via :meth:`~palmimo_portal.ports.IdentityStore.read_identity_uncached`,
+ * not the cached read every other endpoint uses -- this decision must
+ * never be made from a stale cache of an identity file since removed.
+ *
+ * Raises:
+ *     PortalError: 403 ``reset_not_allowed_from_device`` for device-local or
+ *         unknown peers; 429 ``auth_rate_limited`` while throttled -- checked
+ *         twice: a cheap non-atomic peek via
+ *         :meth:`~palmimo_portal.core.auth.ResetRateLimiter.is_locked`
+ *         before the identity/auth-state read, and again via
+ *         :meth:`~palmimo_portal.core.auth.ResetRateLimiter.try_acquire`
+ *         right before the delete, which atomically spends the budget;
+ *         403 ``reset_not_available`` on a DIY device (no identity
+ *         file); 503 ``identity_unavailable`` if the identity file
+ *         could not be read (see :func:`setup`); 409 ``auth_not_set`` if
+ *         the device is already in ``initial`` mode (nothing to reset);
+ *         409 ``auth_change_in_progress`` if a concurrent password
+ *         change is already holding
+ *         :meth:`~palmimo_portal.ports.StateStore.lock_auth` past its
+ *         timeout.
  * @summary Reset
  */
 export const useResetApiV1AuthResetPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetApiV1AuthResetPost>>, TError,void, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetApiV1AuthResetPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof resetApiV1AuthResetPost>>,
         TError,
@@ -463,13 +628,27 @@ export const useResetApiV1AuthResetPost = <TError = unknown,
  *         password is already set.
  * @summary Setup
  */
-export const setupApiV1AuthSetupPost = async (passwordRequest: PasswordRequest, options?: RequestInit): Promise<StatusResponse> => {
+export const setupApiV1AuthSetupPost = async (passwordRequest: PasswordRequest, options?: Parameters<typeof customFetch>[1]): Promise<StatusResponse> => {
 
-  return customFetch<StatusResponse>(getSetupApiV1AuthSetupPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<StatusResponse>(getSetupApiV1AuthSetupPostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(passwordRequest)
   }
 );}
@@ -478,24 +657,26 @@ export const setupApiV1AuthSetupPost = async (passwordRequest: PasswordRequest, 
 
 
 
-export const getSetupApiV1AuthSetupPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>, TError,{data: PasswordRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>, TError,{data: PasswordRequest}, TContext> => {
+export const getSetupApiV1AuthSetupPostMutationKey = () => ['setupApiV1AuthSetupPost'] as const;
 
-const mutationKey = ['setupApiV1AuthSetupPost'];
-const {mutation: mutationOptions} = options ?
+export const getSetupApiV1AuthSetupPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>, TError,SetupApiV1AuthSetupPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>, TError,SetupApiV1AuthSetupPostMutationVariables, TContext> => {
+
+const mutationKey = getSetupApiV1AuthSetupPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>, {data: PasswordRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>, SetupApiV1AuthSetupPostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  setupApiV1AuthSetupPost(data,)
+          return  setupApiV1AuthSetupPost(data,requestOptions)
         }
 
 
@@ -508,16 +689,37 @@ const {mutation: mutationOptions} = options ?
     export type SetupApiV1AuthSetupPostMutationResult = NonNullable<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>>
     export type SetupApiV1AuthSetupPostMutationBody = PasswordRequest
     export type SetupApiV1AuthSetupPostMutationError = HTTPValidationError
+    export type SetupApiV1AuthSetupPostMutationVariables = {data: PasswordRequest}
 
     /**
+ * Set the Portal password for the first time -- the DIY (open-setup) flow only.
+ *
+ * Reachable while unprovisioned and requires no session of its own.
+ *
+ * Raises:
+ *     PortalError: 409 ``auth_state_corrupt`` if ``auth.json`` exists but
+ *         cannot be read -- refused rather than treated as unset, so a
+ *         crash-corrupted auth file can't reopen an already-owned device
+ *         to anyone on the LAN; 503 ``identity_unavailable`` if the
+ *         identity file could not be read at all -- a transient error
+ *         (e.g. ``/boot/firmware`` not mounted yet) distinct from clean
+ *         absence, refused rather than treated as "no identity file" so
+ *         this unauthenticated flow can't open on a sticker/OEM device
+ *         for as long as the read keeps failing; 409
+ *         ``initial_credentials_required`` if this device carries a
+ *         manufacturing identity file -- it must go through
+ *         ``POST /login`` with the sticker password and then
+ *         ``POST /change-password`` instead, regardless of whether
+ *         ``auth.json`` happens to be set; 409 ``auth_already_set`` if a
+ *         password is already set.
  * @summary Setup
  */
 export const useSetupApiV1AuthSetupPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>, TError,{data: PasswordRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>, TError,SetupApiV1AuthSetupPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof setupApiV1AuthSetupPost>>,
         TError,
-        {data: PasswordRequest},
+        SetupApiV1AuthSetupPostMutationVariables,
         TContext
       > => {
       return useMutation(getSetupApiV1AuthSetupPostMutationOptions(options), queryClient);

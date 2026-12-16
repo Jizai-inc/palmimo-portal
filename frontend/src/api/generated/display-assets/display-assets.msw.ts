@@ -13,11 +13,14 @@ import {
   http
 } from 'msw';
 import type {
+  HttpResponseResolver,
   RequestHandlerOptions
 } from 'msw';
 
 import type {
+  BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost,
   DisplayAssetPreviewResponse,
+  DisplayAssetPutRequest,
   DisplayAssetSavedResponse,
   DisplaySyncResult,
   StandardAssetsResponse
@@ -34,15 +37,15 @@ export const getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteResponseM
 
 export const getPutStandardAssetApiV1DisplayAssetsStandardNamePutResponseMock = (overrideResponse: Partial<Extract<DisplayAssetSavedResponse, object>> = {}): DisplayAssetSavedResponse => ({sync: {deleted: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), put: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), reason: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), result: faker.helpers.arrayElement(['synced','busy','skipped','failed'] as const)}, ...overrideResponse})
 
-export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostResponseMock = (overrideResponse: Partial<Extract<DisplayAssetPreviewResponse, object>> = {}): DisplayAssetPreviewResponse => ({bytes: faker.number.int(), capacity: {apps_no_longer_fit: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), ok: faker.datatype.boolean(), short_by: faker.number.int()}, crc32: faker.string.alpha({length: {min: 10, max: 20}}), kind: faker.helpers.arrayElement(['vector','image','gif'] as const), params_lost: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), token: faker.string.alpha({length: {min: 10, max: 20}}), warnings: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({code: faker.string.alpha({length: {min: 10, max: 20}}), message: faker.string.alpha({length: {min: 10, max: 20}}), path: faker.helpers.arrayElement([faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), undefined])})), ...overrideResponse})
+export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostResponseMock = (overrideResponse: Partial<Extract<DisplayAssetPreviewResponse, object>> = {}): DisplayAssetPreviewResponse => ({bytes: faker.number.int(), capacity: {apps_no_longer_fit: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), ok: faker.datatype.boolean(), short_by: faker.number.int()}, crc32: faker.string.alpha({length: {min: 10, max: 20}}), kind: faker.helpers.arrayElement(['vector','image','gif'] as const), params_lost: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), token: faker.string.alpha({length: {min: 10, max: 20}}), warnings: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({code: faker.string.alpha({length: {min: 10, max: 20}}), message: faker.string.alpha({length: {min: 10, max: 20}}), path: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])})), ...overrideResponse})
 
-export const getGetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetResponseMock = (): ArrayBuffer => (faker.helpers.arrayElement([new ArrayBuffer(faker.number.int({ min: 1, max: 64 })), new ArrayBuffer(faker.number.int({ min: 1, max: 64 })), new ArrayBuffer(faker.number.int({ min: 1, max: 64 }))]))
+export const getGetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetResponseMock = (): Blob => (faker.helpers.arrayElement([new Blob([new Uint8Array(faker.number.int({ min: 1, max: 64 }))]), new Blob([new Uint8Array(faker.number.int({ min: 1, max: 64 }))]), new Blob([new Uint8Array(faker.number.int({ min: 1, max: 64 }))])]))
 
 export const getSyncDisplayAssetsApiV1DisplayAssetsSyncPostResponseMock = (overrideResponse: Partial<Extract<DisplaySyncResult, object>> = {}): DisplaySyncResult => ({deleted: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), put: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), reason: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), result: faker.helpers.arrayElement(['synced','busy','skipped','failed'] as const), ...overrideResponse})
 
 
-export const getListStandardAssetsApiV1DisplayAssetsStandardGetMockHandler = (overrideResponse?: StandardAssetsResponse | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<StandardAssetsResponse> | StandardAssetsResponse), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/display-assets/standard', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getListStandardAssetsApiV1DisplayAssetsStandardGetMockHandler = (overrideResponse?: StandardAssetsResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<StandardAssetsResponse> | StandardAssetsResponse), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/display-assets/standard', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -53,8 +56,8 @@ export const getListStandardAssetsApiV1DisplayAssetsStandardGetMockHandler = (ov
   }, options)
 }
 
-export const getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMockHandler = (overrideResponse?: DisplayAssetSavedResponse | ((info: Parameters<Parameters<typeof http.delete>[1]>[0]) => Promise<DisplayAssetSavedResponse> | DisplayAssetSavedResponse), options?: RequestHandlerOptions) => {
-  return http.delete('*/api/v1/display-assets/standard/:name', async (info: Parameters<Parameters<typeof http.delete>[1]>[0]) => {
+export const getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMockHandler = (overrideResponse?: DisplayAssetSavedResponse | ((info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => Promise<DisplayAssetSavedResponse> | DisplayAssetSavedResponse), options?: RequestHandlerOptions) => {
+  return http.delete<{ name: string }>('*/api/v1/display-assets/standard/:name', async (info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -65,8 +68,8 @@ export const getDeleteStandardAssetApiV1DisplayAssetsStandardNameDeleteMockHandl
   }, options)
 }
 
-export const getPutStandardAssetApiV1DisplayAssetsStandardNamePutMockHandler = (overrideResponse?: DisplayAssetSavedResponse | ((info: Parameters<Parameters<typeof http.put>[1]>[0]) => Promise<DisplayAssetSavedResponse> | DisplayAssetSavedResponse), options?: RequestHandlerOptions) => {
-  return http.put('*/api/v1/display-assets/standard/:name', async (info: Parameters<Parameters<typeof http.put>[1]>[0]) => {
+export const getPutStandardAssetApiV1DisplayAssetsStandardNamePutMockHandler = (overrideResponse?: DisplayAssetSavedResponse | ((info: Parameters<HttpResponseResolver<{ name: string }, DisplayAssetPutRequest>>[0]) => Promise<DisplayAssetSavedResponse> | DisplayAssetSavedResponse), options?: RequestHandlerOptions) => {
+  return http.put<{ name: string }, DisplayAssetPutRequest>('*/api/v1/display-assets/standard/:name', async (info: Parameters<HttpResponseResolver<{ name: string }, DisplayAssetPutRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -77,8 +80,8 @@ export const getPutStandardAssetApiV1DisplayAssetsStandardNamePutMockHandler = (
   }, options)
 }
 
-export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMockHandler = (overrideResponse?: DisplayAssetPreviewResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<DisplayAssetPreviewResponse> | DisplayAssetPreviewResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/display-assets/standard/:name/preview', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMockHandler = (overrideResponse?: DisplayAssetPreviewResponse | ((info: Parameters<HttpResponseResolver<{ name: string }, BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>[0]) => Promise<DisplayAssetPreviewResponse> | DisplayAssetPreviewResponse), options?: RequestHandlerOptions) => {
+  return http.post<{ name: string }, BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>('*/api/v1/display-assets/standard/:name/preview', async (info: Parameters<HttpResponseResolver<{ name: string }, BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -89,24 +92,21 @@ export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMoc
   }, options)
 }
 
-export const getGetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetMockHandler = (overrideResponse?: ArrayBuffer | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<ArrayBuffer> | ArrayBuffer), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/display-assets/standard/:name/source', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getGetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetMockHandler = (overrideResponse?: Blob | ((info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => Promise<Blob> | Blob), options?: RequestHandlerOptions) => {
+  return http.get<{ name: string }>('*/api/v1/display-assets/standard/:name/source', async (info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => {
 
   const binaryBody = overrideResponse !== undefined
     ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
     : getGetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetResponseMock();
-    return HttpResponse.arrayBuffer(
-      binaryBody instanceof ArrayBuffer
-        ? binaryBody
-        : new ArrayBuffer(0),
+    return new HttpResponse(binaryBody,
       { status: 200,
         headers: { 'Content-Type': 'image/gif' }
       })
   }, options)
 }
 
-export const getSyncDisplayAssetsApiV1DisplayAssetsSyncPostMockHandler = (overrideResponse?: DisplaySyncResult | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<DisplaySyncResult> | DisplaySyncResult), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/display-assets/sync', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getSyncDisplayAssetsApiV1DisplayAssetsSyncPostMockHandler = (overrideResponse?: DisplaySyncResult | ((info: Parameters<HttpResponseResolver>[0]) => Promise<DisplaySyncResult> | DisplaySyncResult), options?: RequestHandlerOptions) => {
+  return http.post('*/api/v1/display-assets/sync', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

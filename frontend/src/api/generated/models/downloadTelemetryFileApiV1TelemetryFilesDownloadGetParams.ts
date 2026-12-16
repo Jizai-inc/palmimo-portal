@@ -6,5 +6,5 @@
  */
 
 export type DownloadTelemetryFileApiV1TelemetryFilesDownloadGetParams = {
-path: string;
+  path: string;
 };

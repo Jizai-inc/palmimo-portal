@@ -7,5 +7,5 @@
 import type { GetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetVariant } from './getStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetVariant';
 
 export type GetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetParams = {
-variant: GetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetVariant;
+  variant: GetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetVariant;
 };

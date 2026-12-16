@@ -35,6 +35,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -64,7 +66,7 @@ export const getListGitCredentialsApiV1GitCredentialsGetUrl = () => {
  * List every registered ``host/owner`` credential's metadata. Never returns a token.
  * @summary List Git Credentials
  */
-export const listGitCredentialsApiV1GitCredentialsGet = async ( options?: RequestInit): Promise<GitCredentialsListResponse> => {
+export const listGitCredentialsApiV1GitCredentialsGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<GitCredentialsListResponse> => {
 
   return customFetch<GitCredentialsListResponse>(getListGitCredentialsApiV1GitCredentialsGetUrl(),
   {
@@ -86,16 +88,16 @@ export const getListGitCredentialsApiV1GitCredentialsGetQueryKey = () => {
     }
 
 
-export const getListGitCredentialsApiV1GitCredentialsGetQueryOptions = <TData = Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError, TData>>, }
+export const getListGitCredentialsApiV1GitCredentialsGetQueryOptions = <TData = Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getListGitCredentialsApiV1GitCredentialsGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>> = ({ signal }) => listGitCredentialsApiV1GitCredentialsGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>> = ({ signal }) => listGitCredentialsApiV1GitCredentialsGet({ signal, ...requestOptions });
 
 
 
@@ -108,6 +110,10 @@ export type ListGitCredentialsApiV1GitCredentialsGetQueryResult = NonNullable<Aw
 export type ListGitCredentialsApiV1GitCredentialsGetQueryError = unknown
 
 
+/**
+ * List every registered ``host/owner`` credential's metadata. Never returns a token.
+ * @summary List Git Credentials
+ */
 export function useListGitCredentialsApiV1GitCredentialsGet<TData = Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -115,9 +121,13 @@ export function useListGitCredentialsApiV1GitCredentialsGet<TData = Awaited<Retu
           TError,
           Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * List every registered ``host/owner`` credential's metadata. Never returns a token.
+ * @summary List Git Credentials
+ */
 export function useListGitCredentialsApiV1GitCredentialsGet<TData = Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -125,19 +135,23 @@ export function useListGitCredentialsApiV1GitCredentialsGet<TData = Awaited<Retu
           TError,
           Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListGitCredentialsApiV1GitCredentialsGet<TData = Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * List every registered ``host/owner`` credential's metadata. Never returns a token.
  * @summary List Git Credentials
  */
-
 export function useListGitCredentialsApiV1GitCredentialsGet<TData = Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * List every registered ``host/owner`` credential's metadata. Never returns a token.
+ * @summary List Git Credentials
+ */
+export function useListGitCredentialsApiV1GitCredentialsGet<TData = Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listGitCredentialsApiV1GitCredentialsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -169,7 +183,7 @@ export const getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteUrl = (host
  *         normalize to ``host/owner`` shape.
  * @summary Delete Git Credential
  */
-export const deleteGitCredentialApiV1GitCredentialsHostOwnerDelete = async (hostOwner: string, options?: RequestInit): Promise<unknown> => {
+export const deleteGitCredentialApiV1GitCredentialsHostOwnerDelete = async (hostOwner: string, options?: Parameters<typeof customFetch>[1]): Promise<unknown> => {
 
   return customFetch<unknown>(getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteUrl(hostOwner),
   {
@@ -184,24 +198,26 @@ export const deleteGitCredentialApiV1GitCredentialsHostOwnerDelete = async (host
 
 
 
-export const getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>, TError,{hostOwner: string}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>, TError,{hostOwner: string}, TContext> => {
+export const getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationKey = () => ['deleteGitCredentialApiV1GitCredentialsHostOwnerDelete'] as const;
 
-const mutationKey = ['deleteGitCredentialApiV1GitCredentialsHostOwnerDelete'];
-const {mutation: mutationOptions} = options ?
+export const getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>, TError,DeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>, TError,DeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationVariables, TContext> => {
+
+const mutationKey = getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>, {hostOwner: string}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>, DeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationVariables> = (props) => {
           const {hostOwner} = props ?? {};
 
-          return  deleteGitCredentialApiV1GitCredentialsHostOwnerDelete(hostOwner,)
+          return  deleteGitCredentialApiV1GitCredentialsHostOwnerDelete(hostOwner,requestOptions)
         }
 
 
@@ -214,16 +230,22 @@ const {mutation: mutationOptions} = options ?
     export type DeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>>
 
     export type DeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationError = HTTPValidationError
+    export type DeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationVariables = {hostOwner: string}
 
     /**
+ * Remove a registered git credential. A no-op if none exists for ``host_owner``.
+ *
+ * Raises:
+ *     PortalError: 422 ``invalid_host_owner`` if ``host_owner`` does not
+ *         normalize to ``host/owner`` shape.
  * @summary Delete Git Credential
  */
 export const useDeleteGitCredentialApiV1GitCredentialsHostOwnerDelete = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>, TError,{hostOwner: string}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>, TError,DeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteGitCredentialApiV1GitCredentialsHostOwnerDelete>>,
         TError,
-        {hostOwner: string},
+        DeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationVariables,
         TContext
       > => {
       return useMutation(getDeleteGitCredentialApiV1GitCredentialsHostOwnerDeleteMutationOptions(options), queryClient);
@@ -258,13 +280,27 @@ export const useDeleteGitCredentialApiV1GitCredentialsHostOwnerDelete = <TError 
  * @summary Put Git Credential
  */
 export const putGitCredentialApiV1GitCredentialsHostOwnerPut = async (hostOwner: string,
-    secretValueRequest: SecretValueRequest, options?: RequestInit): Promise<GitCredentialRecordInfo> => {
+    secretValueRequest: SecretValueRequest, options?: Parameters<typeof customFetch>[1]): Promise<GitCredentialRecordInfo> => {
 
-  return customFetch<GitCredentialRecordInfo>(getPutGitCredentialApiV1GitCredentialsHostOwnerPutUrl(hostOwner),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<GitCredentialRecordInfo>(getPutGitCredentialApiV1GitCredentialsHostOwnerPutUrl(hostOwner),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(secretValueRequest)
   }
 );}
@@ -273,24 +309,26 @@ export const putGitCredentialApiV1GitCredentialsHostOwnerPut = async (hostOwner:
 
 
 
-export const getPutGitCredentialApiV1GitCredentialsHostOwnerPutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>, TError,{hostOwner: string;data: SecretValueRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>, TError,{hostOwner: string;data: SecretValueRequest}, TContext> => {
+export const getPutGitCredentialApiV1GitCredentialsHostOwnerPutMutationKey = () => ['putGitCredentialApiV1GitCredentialsHostOwnerPut'] as const;
 
-const mutationKey = ['putGitCredentialApiV1GitCredentialsHostOwnerPut'];
-const {mutation: mutationOptions} = options ?
+export const getPutGitCredentialApiV1GitCredentialsHostOwnerPutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>, TError,PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>, TError,PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationVariables, TContext> => {
+
+const mutationKey = getPutGitCredentialApiV1GitCredentialsHostOwnerPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>, {hostOwner: string;data: SecretValueRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>, PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationVariables> = (props) => {
           const {hostOwner,data} = props ?? {};
 
-          return  putGitCredentialApiV1GitCredentialsHostOwnerPut(hostOwner,data,)
+          return  putGitCredentialApiV1GitCredentialsHostOwnerPut(hostOwner,data,requestOptions)
         }
 
 
@@ -303,16 +341,35 @@ const {mutation: mutationOptions} = options ?
     export type PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationResult = NonNullable<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>>
     export type PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationBody = SecretValueRequest
     export type PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationError = HTTPValidationError
+    export type PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationVariables = {hostOwner: string;data: SecretValueRequest}
 
     /**
+ * Register or overwrite a GitHub ``host/owner`` credential token (design doc 4.2). Never returned by any endpoint.
+ *
+ * ``host_owner`` is normalized (lowercase host, trimmed) before storage --
+ * see :func:`~palmimo_portal.core.secrets.normalize_host_owner` -- so
+ * ``GitHub.com/Foo/`` and ``github.com/Foo`` land on the same entry.
+ *
+ * Also clears :attr:`~palmimo_portal.ports.AppRecord.credential_rejected`
+ * on every app scoped to ``host_owner`` -- a rewritten credential must
+ * resume periodic update checks (design doc 3.6), not stay skipped until
+ * one happens to succeed. Skipped when ``apps.json`` is corrupt: writing
+ * ``clear_credential_rejected``'s result back would replace the corrupt
+ * file with a fresh empty ledger, destroying whatever ``POST
+ * /apps/reset`` was meant to recover instead of the credential save.
+ *
+ * Raises:
+ *     PortalError: 422 ``invalid_host_owner`` if ``host_owner`` does not
+ *         normalize to ``host/owner`` shape; 422 ``invalid_secret_value``
+ *         if the token contains a newline.
  * @summary Put Git Credential
  */
 export const usePutGitCredentialApiV1GitCredentialsHostOwnerPut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>, TError,{hostOwner: string;data: SecretValueRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>, TError,PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putGitCredentialApiV1GitCredentialsHostOwnerPut>>,
         TError,
-        {hostOwner: string;data: SecretValueRequest},
+        PutGitCredentialApiV1GitCredentialsHostOwnerPutMutationVariables,
         TContext
       > => {
       return useMutation(getPutGitCredentialApiV1GitCredentialsHostOwnerPutMutationOptions(options), queryClient);
@@ -329,7 +386,7 @@ export const usePutGitCredentialApiV1GitCredentialsHostOwnerPut = <TError = HTTP
  * List every registered secret's name and last-update time. Never returns a value.
  * @summary List Secrets
  */
-export const listSecretsApiV1SecretsGet = async ( options?: RequestInit): Promise<SecretsListResponse> => {
+export const listSecretsApiV1SecretsGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<SecretsListResponse> => {
 
   return customFetch<SecretsListResponse>(getListSecretsApiV1SecretsGetUrl(),
   {
@@ -351,16 +408,16 @@ export const getListSecretsApiV1SecretsGetQueryKey = () => {
     }
 
 
-export const getListSecretsApiV1SecretsGetQueryOptions = <TData = Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError, TData>>, }
+export const getListSecretsApiV1SecretsGetQueryOptions = <TData = Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getListSecretsApiV1SecretsGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>> = ({ signal }) => listSecretsApiV1SecretsGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>> = ({ signal }) => listSecretsApiV1SecretsGet({ signal, ...requestOptions });
 
 
 
@@ -373,6 +430,10 @@ export type ListSecretsApiV1SecretsGetQueryResult = NonNullable<Awaited<ReturnTy
 export type ListSecretsApiV1SecretsGetQueryError = unknown
 
 
+/**
+ * List every registered secret's name and last-update time. Never returns a value.
+ * @summary List Secrets
+ */
 export function useListSecretsApiV1SecretsGet<TData = Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -380,9 +441,13 @@ export function useListSecretsApiV1SecretsGet<TData = Awaited<ReturnType<typeof 
           TError,
           Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * List every registered secret's name and last-update time. Never returns a value.
+ * @summary List Secrets
+ */
 export function useListSecretsApiV1SecretsGet<TData = Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -390,19 +455,23 @@ export function useListSecretsApiV1SecretsGet<TData = Awaited<ReturnType<typeof 
           TError,
           Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListSecretsApiV1SecretsGet<TData = Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * List every registered secret's name and last-update time. Never returns a value.
  * @summary List Secrets
  */
-
 export function useListSecretsApiV1SecretsGet<TData = Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * List every registered secret's name and last-update time. Never returns a value.
+ * @summary List Secrets
+ */
+export function useListSecretsApiV1SecretsGet<TData = Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSecretsApiV1SecretsGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -435,7 +504,7 @@ export const getDeleteSecretApiV1SecretsNameDeleteUrl = (name: string,) => {
  *         references it.
  * @summary Delete Secret
  */
-export const deleteSecretApiV1SecretsNameDelete = async (name: string, options?: RequestInit): Promise<unknown> => {
+export const deleteSecretApiV1SecretsNameDelete = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<unknown> => {
 
   return customFetch<unknown>(getDeleteSecretApiV1SecretsNameDeleteUrl(name),
   {
@@ -450,24 +519,26 @@ export const deleteSecretApiV1SecretsNameDelete = async (name: string, options?:
 
 
 
-export const getDeleteSecretApiV1SecretsNameDeleteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>, TError,{name: string}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>, TError,{name: string}, TContext> => {
+export const getDeleteSecretApiV1SecretsNameDeleteMutationKey = () => ['deleteSecretApiV1SecretsNameDelete'] as const;
 
-const mutationKey = ['deleteSecretApiV1SecretsNameDelete'];
-const {mutation: mutationOptions} = options ?
+export const getDeleteSecretApiV1SecretsNameDeleteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>, TError,DeleteSecretApiV1SecretsNameDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>, TError,DeleteSecretApiV1SecretsNameDeleteMutationVariables, TContext> => {
+
+const mutationKey = getDeleteSecretApiV1SecretsNameDeleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>, {name: string}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>, DeleteSecretApiV1SecretsNameDeleteMutationVariables> = (props) => {
           const {name} = props ?? {};
 
-          return  deleteSecretApiV1SecretsNameDelete(name,)
+          return  deleteSecretApiV1SecretsNameDelete(name,requestOptions)
         }
 
 
@@ -480,16 +551,23 @@ const {mutation: mutationOptions} = options ?
     export type DeleteSecretApiV1SecretsNameDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>>
 
     export type DeleteSecretApiV1SecretsNameDeleteMutationError = HTTPValidationError
+    export type DeleteSecretApiV1SecretsNameDeleteMutationVariables = {name: string}
 
     /**
+ * Delete a registered secret.
+ *
+ * Raises:
+ *     PortalError: 404 ``secret_not_found``; 409 ``secret_in_use`` (with
+ *         the apps/request-names still bound to it) if a binding
+ *         references it.
  * @summary Delete Secret
  */
 export const useDeleteSecretApiV1SecretsNameDelete = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>, TError,{name: string}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>, TError,DeleteSecretApiV1SecretsNameDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteSecretApiV1SecretsNameDelete>>,
         TError,
-        {name: string},
+        DeleteSecretApiV1SecretsNameDeleteMutationVariables,
         TContext
       > => {
       return useMutation(getDeleteSecretApiV1SecretsNameDeleteMutationOptions(options), queryClient);
@@ -512,13 +590,27 @@ export const useDeleteSecretApiV1SecretsNameDelete = <TError = HTTPValidationErr
  * @summary Put Secret
  */
 export const putSecretApiV1SecretsNamePut = async (name: string,
-    secretValueRequest: SecretValueRequest, options?: RequestInit): Promise<SecretRecordInfo> => {
+    secretValueRequest: SecretValueRequest, options?: Parameters<typeof customFetch>[1]): Promise<SecretRecordInfo> => {
 
-  return customFetch<SecretRecordInfo>(getPutSecretApiV1SecretsNamePutUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SecretRecordInfo>(getPutSecretApiV1SecretsNamePutUrl(name),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(secretValueRequest)
   }
 );}
@@ -527,24 +619,26 @@ export const putSecretApiV1SecretsNamePut = async (name: string,
 
 
 
-export const getPutSecretApiV1SecretsNamePutMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>, TError,{name: string;data: SecretValueRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>, TError,{name: string;data: SecretValueRequest}, TContext> => {
+export const getPutSecretApiV1SecretsNamePutMutationKey = () => ['putSecretApiV1SecretsNamePut'] as const;
 
-const mutationKey = ['putSecretApiV1SecretsNamePut'];
-const {mutation: mutationOptions} = options ?
+export const getPutSecretApiV1SecretsNamePutMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>, TError,PutSecretApiV1SecretsNamePutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>, TError,PutSecretApiV1SecretsNamePutMutationVariables, TContext> => {
+
+const mutationKey = getPutSecretApiV1SecretsNamePutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>, {name: string;data: SecretValueRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>, PutSecretApiV1SecretsNamePutMutationVariables> = (props) => {
           const {name,data} = props ?? {};
 
-          return  putSecretApiV1SecretsNamePut(name,data,)
+          return  putSecretApiV1SecretsNamePut(name,data,requestOptions)
         }
 
 
@@ -557,16 +651,23 @@ const {mutation: mutationOptions} = options ?
     export type PutSecretApiV1SecretsNamePutMutationResult = NonNullable<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>>
     export type PutSecretApiV1SecretsNamePutMutationBody = SecretValueRequest
     export type PutSecretApiV1SecretsNamePutMutationError = HTTPValidationError
+    export type PutSecretApiV1SecretsNamePutMutationVariables = {name: string;data: SecretValueRequest}
 
     /**
+ * Register or overwrite a secret value.
+ *
+ * Raises:
+ *     PortalError: 422 ``invalid_secret_name`` if ``name`` does not match
+ *         ``^[A-Z][A-Z0-9_]{0,63}$``; 422 ``invalid_secret_value`` if the
+ *         value contains a newline.
  * @summary Put Secret
  */
 export const usePutSecretApiV1SecretsNamePut = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>, TError,{name: string;data: SecretValueRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>, TError,PutSecretApiV1SecretsNamePutMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof putSecretApiV1SecretsNamePut>>,
         TError,
-        {name: string;data: SecretValueRequest},
+        PutSecretApiV1SecretsNamePutMutationVariables,
         TContext
       > => {
       return useMutation(getPutSecretApiV1SecretsNamePutMutationOptions(options), queryClient);

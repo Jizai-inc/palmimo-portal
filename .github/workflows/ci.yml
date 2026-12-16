@@ -101,7 +101,7 @@ jobs:
       OTELCOL_VERSION: "0.166.0"
       OTELCOL_SHA256: e07a857b3e6db1d08c909741e28db7f2e3e0657736e30c67e31432d8d535f508
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true

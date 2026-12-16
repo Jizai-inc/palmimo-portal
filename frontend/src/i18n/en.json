@@ -596,7 +596,8 @@
     "catalogTagsLabel": "Filter by tag",
     "catalogThumbnail": "Thumbnail for {{name}}",
     "catalogFilterLabel": "App catalog",
-    "catalogPublicOption": "Public",
+    "catalogPublicOption": "Community",
+    "communityNotice": "These are community apps. Jizai has not reviewed their contents.",
     "catalogLastFetched": "Last fetched:",
     "catalogNeverFetched": "The app catalog has not been fetched yet.",
     "publicWarning": "This app is published by {{namespace}}. Jizai has not reviewed its contents. Only install it if you trust the publisher and source.",
@@ -630,6 +631,7 @@
     "installingTitle": "Installing {{name}}…"
   },
   "appDetail": {
+    "communityNotice": "This is a community app. Jizai has not reviewed its contents.",
     "updateButton": "Update",
     "updateDisabledAppRunning": "Stop the running app before updating an app.",
     "bindingsTitle": "Environment variable bindings",

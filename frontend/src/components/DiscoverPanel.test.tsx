@@ -33,6 +33,22 @@ async function choosePublic(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("DiscoverPanel", () => {
+  it("shows the community notice only while browsing community apps", async () => {
+    handlers();
+    const user = userEvent.setup();
+    renderWithProviders(<DiscoverPanel />);
+    const notice = i18n.t("appAdd.communityNotice");
+    await screen.findByRole("heading", { name: OFFICIAL.name });
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+
+    await choosePublic(user);
+    expect(screen.getByText(notice)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }));
+    await user.click(await screen.findByRole("option", { name: i18n.t("appAdd.catalogOfficialBadge") }));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+  });
+
   it.each(["https://catalog.example/", null])("links to the public site in a new tab only when available: %s", async (site_url) => {
     handlers({ ...CATALOG, site_url });
     const { queryClient } = renderWithProviders(<DiscoverPanel />);

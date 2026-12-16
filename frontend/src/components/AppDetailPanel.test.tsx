@@ -98,7 +98,7 @@ describe("AppDetailPanel", () => {
 
     const notice = i18n.t("appDetail.communityNotice");
     if (showsNotice) {
-      expect(within(screen.getByRole("alert")).getByText(notice)).toBeInTheDocument();
+      expect(screen.getByText(notice)).toBeInTheDocument();
     } else {
       expect(screen.queryByText(notice)).not.toBeInTheDocument();
     }

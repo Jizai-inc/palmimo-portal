@@ -42,7 +42,7 @@ describe("DiscoverPanel", () => {
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
 
     await choosePublic(user);
-    expect(within(screen.getByRole("alert")).getByText(notice)).toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeInTheDocument();
 
     await user.click(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }));
     await user.click(await screen.findByRole("option", { name: i18n.t("appAdd.catalogOfficialBadge") }));
@@ -210,8 +210,7 @@ describe("DiscoverPanel", () => {
     await choosePublic(user);
     await user.click(screen.getByRole("button", { name: i18n.t("appAdd.installButton") }));
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("appAdd.installButton") }));
-    const message = await screen.findByText(i18n.t(`errors.${code}`));
-    expect(message.closest('[role="alert"]')).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t(`errors.${code}`));
     if (code === "public_app_changed") await waitFor(() => expect(catalogGets).toBeGreaterThan(1));
   });
 

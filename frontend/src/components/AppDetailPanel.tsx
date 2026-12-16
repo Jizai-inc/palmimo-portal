@@ -168,6 +168,9 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
         ) : null}
         {app.name !== appIdNamePart(app.id) ? <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{app.name}</p> : null}
       </div>
+      {app.source.public_app_id && app.public_app_available === true && app.source.official === false ? (
+        <p className="text-sm text-destructive">{t("appDetail.communityNotice")}</p>
+      ) : null}
       <ApiErrorAlert error={startApp.error} />
       <ApiErrorAlert error={stopApp.error} />
 

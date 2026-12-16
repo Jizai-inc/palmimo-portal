@@ -10,6 +10,7 @@ this keeps.
 
 from __future__ import annotations
 
+import re
 import threading
 from dataclasses import dataclass
 from functools import partial
@@ -38,8 +39,11 @@ from palmimo_portal.adapters.systemd import (
     SystemdComitupServicePort,
     SystemdSyncUnitPort,
     SystemdSystemPort,
+    SystemdTelemetryUnitPort,
     SystemdWifiQrUnitPort,
 )
+from palmimo_portal.adapters.telemetry import FileTelemetryConfigPort, FileTelemetryStore, LocalTelemetryRuntimePort
+from palmimo_portal.adapters.telemetry_files import DirectoryTelemetryFilesPort
 from palmimo_portal.adapters.uv_port import SubprocessUvPort
 from palmimo_portal.adapters.wifi_qr_socket import WifiQrSocketClient
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager, connect_legacy
@@ -69,6 +73,11 @@ from palmimo_portal.ports import (
     StateStore,
     SyncUnitPort,
     SystemPort,
+    TelemetryConfigPort,
+    TelemetryFilesPort,
+    TelemetryRuntimePort,
+    TelemetryStore,
+    TelemetryUnitPort,
     Updater,
     UvPort,
     WifiProfilePort,
@@ -101,12 +110,30 @@ from palmimo_portal.testing.fakes import (
     FakeStateStore,
     FakeSyncUnitPort,
     FakeSystemPort,
+    FakeTelemetryConfigPort,
+    FakeTelemetryFilesPort,
+    FakeTelemetryRuntimePort,
+    FakeTelemetryStore,
+    FakeTelemetryUnitPort,
     FakeUpdater,
     FakeUvPort,
     FakeWifiProfilePort,
     FakeWifiQrClientFactory,
     FakeWifiQrUnitPort,
 )
+from palmimo_portal.version import portal_version
+
+
+def telemetry_portal_version(updater: Updater) -> str:
+    installed = updater.installed()
+    base = portal_version()
+    candidates = (
+        installed.tag.removeprefix("v") if installed.tag else "",
+        f"{base}+{installed.commit}" if installed.commit else "",
+        base,
+        "0.0.0",
+    )
+    return next(value for value in candidates if re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", value))
 
 
 # GitHub exposes one releases/latest per repository; devkit mixes SDK and examples releases.
@@ -148,6 +175,11 @@ class AdapterBundle:
     platform_releases: ReleaseSource
     clock: ClockPort
     public_catalog: PublicCatalogSource
+    telemetry_config: TelemetryConfigPort
+    telemetry_store: TelemetryStore
+    telemetry_unit: TelemetryUnitPort
+    telemetry_runtime: TelemetryRuntimePort
+    telemetry_files: TelemetryFilesPort
 
 
 def build_adapters(settings: Settings) -> AdapterBundle:
@@ -166,6 +198,12 @@ def build_adapters(settings: Settings) -> AdapterBundle:
     repair_static_dir(settings.static_dir)
     edit_lock = threading.RLock()
     if settings.adapters == "fake":
+        fake_updater = FakeUpdater()
+        telemetry_config = FakeTelemetryConfigPort()
+        telemetry_config.sync_portal_version(telemetry_portal_version(fake_updater))
+        telemetry_unit = FakeTelemetryUnitPort()
+        telemetry_runtime = FakeTelemetryRuntimePort(telemetry_config, telemetry_unit)
+        telemetry_unit.on_restart = telemetry_runtime.restarted
         fake_state = FakeStateStore()
         fake_platform = FakePlatformPort()
         fake_clock = FakeClockPort()
@@ -187,6 +225,11 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             legacy_status=fake_network.get_status,
         )
         return AdapterBundle(
+            telemetry_config=telemetry_config,
+            telemetry_store=FakeTelemetryStore(),
+            telemetry_unit=telemetry_unit,
+            telemetry_runtime=telemetry_runtime,
+            telemetry_files=FakeTelemetryFilesPort(),
             network=fake_network,
             local_addresses=FakeLocalAddressPort(),
             saved_networks=fake_saved,
@@ -200,7 +243,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             state=fake_state,
             identity=FakeIdentityStore(),
             releases=FakeReleaseSource(),
-            updater=FakeUpdater(),
+            updater=fake_updater,
             secrets=FakeSecretsStore(),
             git=FakeGitPort(),
             uv=FakeUvPort(),
@@ -243,6 +286,19 @@ def build_adapters(settings: Settings) -> AdapterBundle:
         legacy_status=network.get_status,
     )
     return AdapterBundle(
+        telemetry_config=FileTelemetryConfigPort(settings.otelcol_config_path, otelcol_bin=settings.otelcol_bin),
+        telemetry_files=DirectoryTelemetryFilesPort(settings.telemetry_log_dir),
+        telemetry_store=FileTelemetryStore(
+            settings.telemetry_settings_path or settings.state_dir / "telemetry.json",
+            settings.telemetry_lock_path or settings.state_dir / "telemetry.lock",
+            settings.telemetry_pending_path or settings.state_dir / "telemetry.pending.json",
+        ),
+        telemetry_unit=SystemdTelemetryUnitPort(unit=settings.otelcol_unit),
+        telemetry_runtime=LocalTelemetryRuntimePort(
+            otelcol_bin=settings.otelcol_bin,
+            status_path=settings.otelcol_status_path,
+            health_url=settings.otelcol_health_url,
+        ),
         network=network,
         local_addresses=SocketLocalAddressPort(),
         saved_networks=saved_networks,

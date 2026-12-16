@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from palmimo_portal.adapters.static_asset import Opener, StaticAssetError, default_opener, download
 from palmimo_portal.core.app_translations import parse_translations
@@ -17,6 +18,8 @@ from palmimo_portal.ports import (
     PublicAppIdentity,
     PublicCatalogApp,
     PublicCatalogAsset,
+    PublicCatalogEmojiThumbnail,
+    PublicCatalogImageThumbnail,
     PublicCatalogSource,
     PublicCatalogSourceError,
 )
@@ -33,6 +36,17 @@ _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 _URL = r"https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}"
 _REF = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}"
 _TIMESTAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
+MAX_TAGS = 8
+_EMOJI_CATEGORIES = frozenset({"So", "Sk", "Mn", "Me"})
+_PRESENTABLE_CATEGORIES = frozenset(
+    {"Lu", "Ll", "Lt", "Lm", "Lo", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Sm", "Sc"}
+)
+_FORBIDDEN_TAG_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_IMAGE_URL = re.compile(
+    r"https://raw\.githubusercontent\.com/(?P<repo>[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/"
+    r"(?P<commit>[0-9a-f]{40})/(?P<path>[^\s?#\\]+)"
+)
 
 
 def _matches(value: Any, pattern: str) -> bool:
@@ -54,6 +68,44 @@ def _help_url(value: Any) -> bool:
         return bool(parsed.hostname) and not any(char.isspace() for char in parsed.netloc)
     except ValueError:
         return False
+
+
+def _is_emoji_code_point(value: str, index: int) -> bool:
+    char = value[index]
+    if ord(char) < 128:
+        return False
+    if unicodedata.category(char) in _EMOJI_CATEGORIES or char == "\u200d":
+        return True
+    # Any other visible character counts only when U+FE0F asks for emoji presentation (ℹ️, ↔️, ‼️).
+    return unicodedata.category(char) in _PRESENTABLE_CATEGORIES and value[index + 1 : index + 2] == "\ufe0f"
+
+
+def _parse_thumbnail(
+    raw: Any, source: dict[str, Any]
+) -> PublicCatalogEmojiThumbnail | PublicCatalogImageThumbnail | None:
+    if not isinstance(raw, dict):
+        return None
+    emoji = raw.get("emoji")
+    if (
+        set(raw) == {"emoji"}
+        and isinstance(emoji, str)
+        and 1 <= len(emoji) <= 16
+        and unicodedata.category(emoji[0]) not in ("Sk", "Mn", "Me")
+        and emoji[0] != "\u200d"
+        and all(_is_emoji_code_point(emoji, index) for index in range(len(emoji)))
+    ):
+        return PublicCatalogEmojiThumbnail(emoji)
+    image_url = raw.get("image_url")
+    if set(raw) == {"image_url"} and isinstance(image_url, str) and image_url.isascii():
+        match = _IMAGE_URL.fullmatch(image_url)
+        if (
+            match
+            and source["url"].removeprefix("https://github.com/").lower() == match["repo"].lower()
+            and source["commit"] == match["commit"]
+            and all(part not in ("", ".", "..") for part in unquote(match["path"]).split("/"))
+        ):
+            return PublicCatalogImageThumbnail(image_url)
+    return None
 
 
 def _parse_item(raw: Any, index: int) -> PublicCatalogApp:
@@ -122,6 +174,17 @@ def _parse_item(raw: Any, index: int) -> PublicCatalogApp:
     }
     if "translations" in item and raw_translations != translations:
         logger.warning("public catalog item %s: dropped or normalized translation fields", index)
+    raw_tags = item.get("tags")
+    tags_by_key: dict[str, str] = {}
+    for tag in raw_tags if isinstance(raw_tags, list) else []:
+        if (
+            isinstance(tag, str)
+            and 1 <= len(tag) <= 32
+            and "." not in tag
+            and all(unicodedata.category(char) not in _FORBIDDEN_TAG_CATEGORIES for char in tag)
+        ):
+            tags_by_key.setdefault(tag.translate(_ASCII_LOWER), tag)
+    tags = tuple(tags_by_key.values())[:MAX_TAGS]
     return PublicCatalogApp(
         name=item["name"],
         description=item["description"],
@@ -138,6 +201,8 @@ def _parse_item(raw: Any, index: int) -> PublicCatalogApp:
         env=env,
         devices=tuple(devices),
         translations=translations,
+        tags=tags,
+        thumbnail=_parse_thumbnail(item.get("thumbnail"), source),
     )
 
 

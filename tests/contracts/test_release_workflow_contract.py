@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import yaml  # type: ignore[import-untyped]  # no types-PyYAML dev dependency; see pyproject.toml's dev group
+import yaml
 
 from palmimo_portal.core.update import STATIC_ASSET_NAME_TEMPLATE
 

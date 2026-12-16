@@ -6,5 +6,5 @@
  */
 
 export type GetPlatformApiV1PlatformGetParams = {
-verify?: boolean;
+  verify?: boolean;
 };

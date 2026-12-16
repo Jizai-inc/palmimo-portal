@@ -34,6 +34,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -63,7 +65,7 @@ export const getListKeysApiV1SshKeysGetUrl = () => {
  * Return every registered key.
  * @summary List Keys
  */
-export const listKeysApiV1SshKeysGet = async ( options?: RequestInit): Promise<SshKeyResponse[]> => {
+export const listKeysApiV1SshKeysGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<SshKeyResponse[]> => {
 
   return customFetch<SshKeyResponse[]>(getListKeysApiV1SshKeysGetUrl(),
   {
@@ -85,16 +87,16 @@ export const getListKeysApiV1SshKeysGetQueryKey = () => {
     }
 
 
-export const getListKeysApiV1SshKeysGetQueryOptions = <TData = Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError, TData>>, }
+export const getListKeysApiV1SshKeysGetQueryOptions = <TData = Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getListKeysApiV1SshKeysGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>> = ({ signal }) => listKeysApiV1SshKeysGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>> = ({ signal }) => listKeysApiV1SshKeysGet({ signal, ...requestOptions });
 
 
 
@@ -107,6 +109,10 @@ export type ListKeysApiV1SshKeysGetQueryResult = NonNullable<Awaited<ReturnType<
 export type ListKeysApiV1SshKeysGetQueryError = unknown
 
 
+/**
+ * Return every registered key.
+ * @summary List Keys
+ */
 export function useListKeysApiV1SshKeysGet<TData = Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -114,9 +120,13 @@ export function useListKeysApiV1SshKeysGet<TData = Awaited<ReturnType<typeof lis
           TError,
           Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return every registered key.
+ * @summary List Keys
+ */
 export function useListKeysApiV1SshKeysGet<TData = Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -124,19 +134,23 @@ export function useListKeysApiV1SshKeysGet<TData = Awaited<ReturnType<typeof lis
           TError,
           Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListKeysApiV1SshKeysGet<TData = Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Return every registered key.
  * @summary List Keys
  */
-
 export function useListKeysApiV1SshKeysGet<TData = Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return every registered key.
+ * @summary List Keys
+ */
+export function useListKeysApiV1SshKeysGet<TData = Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listKeysApiV1SshKeysGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
@@ -171,13 +185,27 @@ export const getAddKeyApiV1SshKeysPostUrl = () => {
  *         holding it past :data:`~palmimo_portal.adapters.ssh_keys.SSH_KEYS_LOCK_TIMEOUT_SECONDS`).
  * @summary Add Key
  */
-export const addKeyApiV1SshKeysPost = async (addKeyRequest: AddKeyRequest, options?: RequestInit): Promise<SshKeyResponse> => {
+export const addKeyApiV1SshKeysPost = async (addKeyRequest: AddKeyRequest, options?: Parameters<typeof customFetch>[1]): Promise<SshKeyResponse> => {
 
-  return customFetch<SshKeyResponse>(getAddKeyApiV1SshKeysPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SshKeyResponse>(getAddKeyApiV1SshKeysPostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(addKeyRequest)
   }
 );}
@@ -186,24 +214,26 @@ export const addKeyApiV1SshKeysPost = async (addKeyRequest: AddKeyRequest, optio
 
 
 
-export const getAddKeyApiV1SshKeysPostMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>, TError,{data: AddKeyRequest}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>, TError,{data: AddKeyRequest}, TContext> => {
+export const getAddKeyApiV1SshKeysPostMutationKey = () => ['addKeyApiV1SshKeysPost'] as const;
 
-const mutationKey = ['addKeyApiV1SshKeysPost'];
-const {mutation: mutationOptions} = options ?
+export const getAddKeyApiV1SshKeysPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>, TError,AddKeyApiV1SshKeysPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>, TError,AddKeyApiV1SshKeysPostMutationVariables, TContext> => {
+
+const mutationKey = getAddKeyApiV1SshKeysPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>, {data: AddKeyRequest}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>, AddKeyApiV1SshKeysPostMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  addKeyApiV1SshKeysPost(data,)
+          return  addKeyApiV1SshKeysPost(data,requestOptions)
         }
 
 
@@ -216,16 +246,25 @@ const {mutation: mutationOptions} = options ?
     export type AddKeyApiV1SshKeysPostMutationResult = NonNullable<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>>
     export type AddKeyApiV1SshKeysPostMutationBody = AddKeyRequest
     export type AddKeyApiV1SshKeysPostMutationError = HTTPValidationError
+    export type AddKeyApiV1SshKeysPostMutationVariables = {data: AddKeyRequest}
 
     /**
+ * Validate, fingerprint, and register a public key.
+ *
+ * Raises:
+ *     PortalError: 400 ``invalid_key_format`` if the text is not a
+ *         well-formed public key; 409 ``duplicate_key`` if it is already
+ *         registered; 409 ``ssh_keys_busy`` if the ``authorized_keys``
+ *         lock could not be acquired in time (a concurrent add/delete
+ *         holding it past :data:`~palmimo_portal.adapters.ssh_keys.SSH_KEYS_LOCK_TIMEOUT_SECONDS`).
  * @summary Add Key
  */
 export const useAddKeyApiV1SshKeysPost = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>, TError,{data: AddKeyRequest}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>, TError,AddKeyApiV1SshKeysPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof addKeyApiV1SshKeysPost>>,
         TError,
-        {data: AddKeyRequest},
+        AddKeyApiV1SshKeysPostMutationVariables,
         TContext
       > => {
       return useMutation(getAddKeyApiV1SshKeysPostMutationOptions(options), queryClient);
@@ -266,7 +305,7 @@ export const useAddKeyApiV1SshKeysPost = <TError = HTTPValidationError,
  * @summary Delete Key
  */
 export const deleteKeyApiV1SshKeysFingerprintDelete = async (fingerprint: string,
-    params?: DeleteKeyApiV1SshKeysFingerprintDeleteParams, options?: RequestInit): Promise<StatusResponse> => {
+    params?: DeleteKeyApiV1SshKeysFingerprintDeleteParams, options?: Parameters<typeof customFetch>[1]): Promise<StatusResponse> => {
 
   return customFetch<StatusResponse>(getDeleteKeyApiV1SshKeysFingerprintDeleteUrl(fingerprint,params),
   {
@@ -281,24 +320,26 @@ export const deleteKeyApiV1SshKeysFingerprintDelete = async (fingerprint: string
 
 
 
-export const getDeleteKeyApiV1SshKeysFingerprintDeleteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>, TError,{fingerprint: string;params?: DeleteKeyApiV1SshKeysFingerprintDeleteParams}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>, TError,{fingerprint: string;params?: DeleteKeyApiV1SshKeysFingerprintDeleteParams}, TContext> => {
+export const getDeleteKeyApiV1SshKeysFingerprintDeleteMutationKey = () => ['deleteKeyApiV1SshKeysFingerprintDelete'] as const;
 
-const mutationKey = ['deleteKeyApiV1SshKeysFingerprintDelete'];
-const {mutation: mutationOptions} = options ?
+export const getDeleteKeyApiV1SshKeysFingerprintDeleteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>, TError,DeleteKeyApiV1SshKeysFingerprintDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>, TError,DeleteKeyApiV1SshKeysFingerprintDeleteMutationVariables, TContext> => {
+
+const mutationKey = getDeleteKeyApiV1SshKeysFingerprintDeleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
       : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
+      : {mutation: { mutationKey, }, request: undefined};
 
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>, {fingerprint: string;params?: DeleteKeyApiV1SshKeysFingerprintDeleteParams}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>, DeleteKeyApiV1SshKeysFingerprintDeleteMutationVariables> = (props) => {
           const {fingerprint,params} = props ?? {};
 
-          return  deleteKeyApiV1SshKeysFingerprintDelete(fingerprint,params,)
+          return  deleteKeyApiV1SshKeysFingerprintDelete(fingerprint,params,requestOptions)
         }
 
 
@@ -311,16 +352,33 @@ const {mutation: mutationOptions} = options ?
     export type DeleteKeyApiV1SshKeysFingerprintDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>>
 
     export type DeleteKeyApiV1SshKeysFingerprintDeleteMutationError = HTTPValidationError
+    export type DeleteKeyApiV1SshKeysFingerprintDeleteMutationVariables = {fingerprint: string;params?: DeleteKeyApiV1SshKeysFingerprintDeleteParams}
 
     /**
+ * Remove a registered key.
+ *
+ * Deleting the last remaining key requires ``?confirm=last-key`` —
+ * without it, the OS user would be left with no way back in over SSH.
+ * Enforced inside :meth:`~palmimo_portal.ports.SshKeyPort.delete_key`
+ * itself, not by a separate ``list_keys`` pre-check here, so two
+ * concurrent deletes cannot each observe two keys and both proceed,
+ * together emptying the file.
+ *
+ * Raises:
+ *     PortalError: 404 ``key_not_found`` if no key has that fingerprint;
+ *         409 ``last_key_deletion_requires_confirmation`` if it is the
+ *         last key and ``confirm`` was not given; 409 ``ssh_keys_busy``
+ *         if the ``authorized_keys`` lock could not be acquired in time
+ *         (a concurrent add/delete holding it past
+ *         :data:`~palmimo_portal.adapters.ssh_keys.SSH_KEYS_LOCK_TIMEOUT_SECONDS`).
  * @summary Delete Key
  */
 export const useDeleteKeyApiV1SshKeysFingerprintDelete = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>, TError,{fingerprint: string;params?: DeleteKeyApiV1SshKeysFingerprintDeleteParams}, TContext>, }
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>, TError,DeleteKeyApiV1SshKeysFingerprintDeleteMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteKeyApiV1SshKeysFingerprintDelete>>,
         TError,
-        {fingerprint: string;params?: DeleteKeyApiV1SshKeysFingerprintDeleteParams},
+        DeleteKeyApiV1SshKeysFingerprintDeleteMutationVariables,
         TContext
       > => {
       return useMutation(getDeleteKeyApiV1SshKeysFingerprintDeleteMutationOptions(options), queryClient);

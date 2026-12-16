@@ -26,6 +26,8 @@ import type {
 import { customFetch } from '../../client';
 
 
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -55,7 +57,7 @@ export const getGetPublicCatalogApiV1CatalogPublicGetUrl = () => {
  * Return the public catalog, refreshing an unfetched or expired cache before responding.
  * @summary Get Public Catalog
  */
-export const getPublicCatalogApiV1CatalogPublicGet = async ( options?: RequestInit): Promise<PublicCatalogResponse> => {
+export const getPublicCatalogApiV1CatalogPublicGet = async ( options?: Parameters<typeof customFetch>[1]): Promise<PublicCatalogResponse> => {
 
   return customFetch<PublicCatalogResponse>(getGetPublicCatalogApiV1CatalogPublicGetUrl(),
   {
@@ -77,16 +79,16 @@ export const getGetPublicCatalogApiV1CatalogPublicGetQueryKey = () => {
     }
 
 
-export const getGetPublicCatalogApiV1CatalogPublicGetQueryOptions = <TData = Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError, TData>>, }
+export const getGetPublicCatalogApiV1CatalogPublicGetQueryOptions = <TData = Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
-const {query: queryOptions} = options ?? {};
+const {query: queryOptions, request: requestOptions} = options ?? {};
 
   const queryKey =  queryOptions?.queryKey ?? getGetPublicCatalogApiV1CatalogPublicGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>> = ({ signal }) => getPublicCatalogApiV1CatalogPublicGet({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>> = ({ signal }) => getPublicCatalogApiV1CatalogPublicGet({ signal, ...requestOptions });
 
 
 
@@ -99,6 +101,10 @@ export type GetPublicCatalogApiV1CatalogPublicGetQueryResult = NonNullable<Await
 export type GetPublicCatalogApiV1CatalogPublicGetQueryError = unknown
 
 
+/**
+ * Return the public catalog, refreshing an unfetched or expired cache before responding.
+ * @summary Get Public Catalog
+ */
 export function useGetPublicCatalogApiV1CatalogPublicGet<TData = Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError = unknown>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -106,9 +112,13 @@ export function useGetPublicCatalogApiV1CatalogPublicGet<TData = Awaited<ReturnT
           TError,
           Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>
         > , 'initialData'
-      >, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return the public catalog, refreshing an unfetched or expired cache before responding.
+ * @summary Get Public Catalog
+ */
 export function useGetPublicCatalogApiV1CatalogPublicGet<TData = Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -116,19 +126,23 @@ export function useGetPublicCatalogApiV1CatalogPublicGet<TData = Awaited<ReturnT
           TError,
           Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>
         > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetPublicCatalogApiV1CatalogPublicGet<TData = Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError, TData>>, }
+      >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
+ * Return the public catalog, refreshing an unfetched or expired cache before responding.
  * @summary Get Public Catalog
  */
-
 export function useGetPublicCatalogApiV1CatalogPublicGet<TData = Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError, TData>>, }
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return the public catalog, refreshing an unfetched or expired cache before responding.
+ * @summary Get Public Catalog
+ */
+export function useGetPublicCatalogApiV1CatalogPublicGet<TData = Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicCatalogApiV1CatalogPublicGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 

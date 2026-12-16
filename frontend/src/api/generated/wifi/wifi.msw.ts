@@ -13,14 +13,20 @@ import {
   http
 } from 'msw';
 import type {
+  HttpResponseResolver,
+  PathParams,
   RequestHandlerOptions
 } from 'msw';
 
 import type {
   ActivateResponse,
+  ConnectRequest,
   ConnectResponse,
   ForgetResponse,
+  OrderRequest,
+  SaveRequest,
   SavedNetworkResponse,
+  SsidRequest,
   WifiNetworkResponse,
   WifiStatusResponse
 } from '../models';
@@ -45,8 +51,8 @@ export const getReorderSavedApiV1WifiSavedOrderPutResponseMock = (): SavedNetwor
 export const getGetStatusApiV1WifiStatusGetResponseMock = (overrideResponse: Partial<Extract<WifiStatusResponse, object>> = {}): WifiStatusResponse => ({ip_address: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), ssid: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), state: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
 
 
-export const getConnectApiV1WifiConnectPostMockHandler = (overrideResponse?: ConnectResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<ConnectResponse> | ConnectResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/wifi/connect', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getConnectApiV1WifiConnectPostMockHandler = (overrideResponse?: ConnectResponse | ((info: Parameters<HttpResponseResolver<PathParams, ConnectRequest>>[0]) => Promise<ConnectResponse> | ConnectResponse), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, ConnectRequest>('*/api/v1/wifi/connect', async (info: Parameters<HttpResponseResolver<PathParams, ConnectRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -57,8 +63,8 @@ export const getConnectApiV1WifiConnectPostMockHandler = (overrideResponse?: Con
   }, options)
 }
 
-export const getForgetApiV1WifiConnectionDeleteMockHandler = (overrideResponse?: ForgetResponse | ((info: Parameters<Parameters<typeof http.delete>[1]>[0]) => Promise<ForgetResponse> | ForgetResponse), options?: RequestHandlerOptions) => {
-  return http.delete('*/api/v1/wifi/connection', async (info: Parameters<Parameters<typeof http.delete>[1]>[0]) => {
+export const getForgetApiV1WifiConnectionDeleteMockHandler = (overrideResponse?: ForgetResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<ForgetResponse> | ForgetResponse), options?: RequestHandlerOptions) => {
+  return http.delete('*/api/v1/wifi/connection', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -69,8 +75,8 @@ export const getForgetApiV1WifiConnectionDeleteMockHandler = (overrideResponse?:
   }, options)
 }
 
-export const getListNetworksApiV1WifiNetworksGetMockHandler = (overrideResponse?: WifiNetworkResponse[] | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<WifiNetworkResponse[]> | WifiNetworkResponse[]), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/wifi/networks', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getListNetworksApiV1WifiNetworksGetMockHandler = (overrideResponse?: WifiNetworkResponse[] | ((info: Parameters<HttpResponseResolver>[0]) => Promise<WifiNetworkResponse[]> | WifiNetworkResponse[]), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/wifi/networks', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -81,8 +87,8 @@ export const getListNetworksApiV1WifiNetworksGetMockHandler = (overrideResponse?
   }, options)
 }
 
-export const getListSavedApiV1WifiSavedGetMockHandler = (overrideResponse?: SavedNetworkResponse[] | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<SavedNetworkResponse[]> | SavedNetworkResponse[]), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/wifi/saved', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getListSavedApiV1WifiSavedGetMockHandler = (overrideResponse?: SavedNetworkResponse[] | ((info: Parameters<HttpResponseResolver>[0]) => Promise<SavedNetworkResponse[]> | SavedNetworkResponse[]), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/wifi/saved', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -93,8 +99,8 @@ export const getListSavedApiV1WifiSavedGetMockHandler = (overrideResponse?: Save
   }, options)
 }
 
-export const getSaveNetworkApiV1WifiSavedPostMockHandler = (overrideResponse?: SavedNetworkResponse[] | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<SavedNetworkResponse[]> | SavedNetworkResponse[]), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/wifi/saved', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getSaveNetworkApiV1WifiSavedPostMockHandler = (overrideResponse?: SavedNetworkResponse[] | ((info: Parameters<HttpResponseResolver<PathParams, SaveRequest>>[0]) => Promise<SavedNetworkResponse[]> | SavedNetworkResponse[]), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, SaveRequest>('*/api/v1/wifi/saved', async (info: Parameters<HttpResponseResolver<PathParams, SaveRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -105,8 +111,8 @@ export const getSaveNetworkApiV1WifiSavedPostMockHandler = (overrideResponse?: S
   }, options)
 }
 
-export const getActivateSavedApiV1WifiSavedActivatePostMockHandler = (overrideResponse?: ActivateResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<ActivateResponse> | ActivateResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/wifi/saved/activate', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getActivateSavedApiV1WifiSavedActivatePostMockHandler = (overrideResponse?: ActivateResponse | ((info: Parameters<HttpResponseResolver<PathParams, SsidRequest>>[0]) => Promise<ActivateResponse> | ActivateResponse), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, SsidRequest>('*/api/v1/wifi/saved/activate', async (info: Parameters<HttpResponseResolver<PathParams, SsidRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -117,8 +123,8 @@ export const getActivateSavedApiV1WifiSavedActivatePostMockHandler = (overrideRe
   }, options)
 }
 
-export const getDeleteSavedApiV1WifiSavedDeletePostMockHandler = (overrideResponse?: SavedNetworkResponse[] | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<SavedNetworkResponse[]> | SavedNetworkResponse[]), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/wifi/saved/delete', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getDeleteSavedApiV1WifiSavedDeletePostMockHandler = (overrideResponse?: SavedNetworkResponse[] | ((info: Parameters<HttpResponseResolver<PathParams, SsidRequest>>[0]) => Promise<SavedNetworkResponse[]> | SavedNetworkResponse[]), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, SsidRequest>('*/api/v1/wifi/saved/delete', async (info: Parameters<HttpResponseResolver<PathParams, SsidRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -129,8 +135,8 @@ export const getDeleteSavedApiV1WifiSavedDeletePostMockHandler = (overrideRespon
   }, options)
 }
 
-export const getReorderSavedApiV1WifiSavedOrderPutMockHandler = (overrideResponse?: SavedNetworkResponse[] | ((info: Parameters<Parameters<typeof http.put>[1]>[0]) => Promise<SavedNetworkResponse[]> | SavedNetworkResponse[]), options?: RequestHandlerOptions) => {
-  return http.put('*/api/v1/wifi/saved/order', async (info: Parameters<Parameters<typeof http.put>[1]>[0]) => {
+export const getReorderSavedApiV1WifiSavedOrderPutMockHandler = (overrideResponse?: SavedNetworkResponse[] | ((info: Parameters<HttpResponseResolver<PathParams, OrderRequest>>[0]) => Promise<SavedNetworkResponse[]> | SavedNetworkResponse[]), options?: RequestHandlerOptions) => {
+  return http.put<PathParams, OrderRequest>('*/api/v1/wifi/saved/order', async (info: Parameters<HttpResponseResolver<PathParams, OrderRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -141,8 +147,8 @@ export const getReorderSavedApiV1WifiSavedOrderPutMockHandler = (overrideRespons
   }, options)
 }
 
-export const getGetStatusApiV1WifiStatusGetMockHandler = (overrideResponse?: WifiStatusResponse | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<WifiStatusResponse> | WifiStatusResponse), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/wifi/status', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getGetStatusApiV1WifiStatusGetMockHandler = (overrideResponse?: WifiStatusResponse | ((info: Parameters<HttpResponseResolver>[0]) => Promise<WifiStatusResponse> | WifiStatusResponse), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/wifi/status', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

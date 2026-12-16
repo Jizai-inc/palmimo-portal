@@ -13,10 +13,13 @@ import {
   http
 } from 'msw';
 import type {
+  HttpResponseResolver,
+  PathParams,
   RequestHandlerOptions
 } from 'msw';
 
 import type {
+  AddKeyRequest,
   SshKeyResponse,
   StatusResponse
 } from '../models';
@@ -29,8 +32,8 @@ export const getAddKeyApiV1SshKeysPostResponseMock = (overrideResponse: Partial<
 export const getDeleteKeyApiV1SshKeysFingerprintDeleteResponseMock = (overrideResponse: Partial<Extract<StatusResponse, object>> = {}): StatusResponse => ({status: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
 
 
-export const getListKeysApiV1SshKeysGetMockHandler = (overrideResponse?: SshKeyResponse[] | ((info: Parameters<Parameters<typeof http.get>[1]>[0]) => Promise<SshKeyResponse[]> | SshKeyResponse[]), options?: RequestHandlerOptions) => {
-  return http.get('*/api/v1/ssh-keys', async (info: Parameters<Parameters<typeof http.get>[1]>[0]) => {
+export const getListKeysApiV1SshKeysGetMockHandler = (overrideResponse?: SshKeyResponse[] | ((info: Parameters<HttpResponseResolver>[0]) => Promise<SshKeyResponse[]> | SshKeyResponse[]), options?: RequestHandlerOptions) => {
+  return http.get('*/api/v1/ssh-keys', async (info: Parameters<HttpResponseResolver>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -41,8 +44,8 @@ export const getListKeysApiV1SshKeysGetMockHandler = (overrideResponse?: SshKeyR
   }, options)
 }
 
-export const getAddKeyApiV1SshKeysPostMockHandler = (overrideResponse?: SshKeyResponse | ((info: Parameters<Parameters<typeof http.post>[1]>[0]) => Promise<SshKeyResponse> | SshKeyResponse), options?: RequestHandlerOptions) => {
-  return http.post('*/api/v1/ssh-keys', async (info: Parameters<Parameters<typeof http.post>[1]>[0]) => {
+export const getAddKeyApiV1SshKeysPostMockHandler = (overrideResponse?: SshKeyResponse | ((info: Parameters<HttpResponseResolver<PathParams, AddKeyRequest>>[0]) => Promise<SshKeyResponse> | SshKeyResponse), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, AddKeyRequest>('*/api/v1/ssh-keys', async (info: Parameters<HttpResponseResolver<PathParams, AddKeyRequest>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined
@@ -53,8 +56,8 @@ export const getAddKeyApiV1SshKeysPostMockHandler = (overrideResponse?: SshKeyRe
   }, options)
 }
 
-export const getDeleteKeyApiV1SshKeysFingerprintDeleteMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<Parameters<typeof http.delete>[1]>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
-  return http.delete('*/api/v1/ssh-keys/:fingerprint', async (info: Parameters<Parameters<typeof http.delete>[1]>[0]) => {
+export const getDeleteKeyApiV1SshKeysFingerprintDeleteMockHandler = (overrideResponse?: StatusResponse | ((info: Parameters<HttpResponseResolver<{ fingerprint: string }>>[0]) => Promise<StatusResponse> | StatusResponse), options?: RequestHandlerOptions) => {
+  return http.delete<{ fingerprint: string }>('*/api/v1/ssh-keys/:fingerprint', async (info: Parameters<HttpResponseResolver<{ fingerprint: string }>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

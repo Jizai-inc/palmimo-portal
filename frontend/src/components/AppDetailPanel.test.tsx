@@ -146,6 +146,37 @@ describe("AppDetailPanel", () => {
       expect(screen.queryByRole("button", { name: DATA_FILE.name })).not.toBeInTheDocument();
     });
 
+    it("shows a dash in the directory size cell", async () => {
+      const directory = { ...DATA_FILE, name: "settings", kind: "dir" } as const;
+      server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
+        available: true, path: "", entries: [directory], truncated: false,
+      }));
+      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+      const row = await screen.findByRole("row", { name: /settings/ });
+      expect(within(row).getAllByRole("cell")[2]).toHaveTextContent(/^—$/);
+    });
+
+    it.each([
+      { kind: "symlink", name: "state-link", readable: false, openable: false, warns: false },
+      { kind: "symlink", name: "state-link\ufffd", readable: false, openable: false, warns: false },
+      { kind: "file", name: "state\ufffd.txt", readable: true, openable: false, warns: true },
+      { kind: "file", name: "literal\ufffd.txt", readable: true, openable: true, warns: false },
+    ] as const)("sets the invalid-name warning to $warns for $kind $name", async ({ warns, ...entry }) => {
+      server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
+        available: true, path: "", entries: [{ ...DATA_FILE, ...entry }], truncated: false,
+      }));
+      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+      const cell = await screen.findByRole("cell", { name: (name) => name.startsWith(entry.name) });
+      const warning = within(cell).queryByText(i18n.t("appData.unopenable"));
+      if (warns) {
+        expect(warning).toBeInTheDocument();
+      } else {
+        expect(warning).not.toBeInTheDocument();
+      }
+    });
+
     it("marks an unreadable file and never requests its content", async () => {
       const user = userEvent.setup();
       const requestContent = vi.fn(() => ({

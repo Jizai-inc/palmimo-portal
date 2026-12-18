@@ -20,8 +20,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { RECORD_PREVIEW_LINES } from "@/lib/telemetryForm";
+import { formatBytes } from "@/lib/formatBytes";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
+import { RECORD_PREVIEW_LINES } from "@/lib/telemetryForm";
 import { cn } from "@/lib/utils";
 
 const RECORD_GRID = "md:grid-cols-[1.6fr_.7fr_1.2fr_1fr_160px] md:gap-3";
@@ -33,12 +34,6 @@ export function TelemetryRecords() {
   });
   const [selected, setSelected] = useState<string | null>(null);
   const files = query.data?.files ?? [];
-  const size = (bytes: number) => {
-    const unit = bytes >= 1_000_000 ? "MB" : bytes >= 1_000 ? "KB" : "B";
-    const value =
-      bytes / (unit === "MB" ? 1_000_000 : unit === "KB" ? 1_000 : 1);
-    return `${value.toLocaleString(i18n.language, { maximumFractionDigits: value < 10 && unit !== "B" ? 1 : 0 })} ${unit}`;
-  };
   return (
     <section className="flex min-w-0 flex-col gap-3.5">
       <SectionHeader
@@ -100,7 +95,7 @@ export function TelemetryRecords() {
                 </code>
                 <div className="flex flex-wrap items-center gap-1 text-muted-foreground md:contents">
                   <span className="text-muted-foreground">
-                    {size(file.size)}
+                    {formatBytes(file.size, i18n.language)}
                   </span>
                   <span aria-hidden className="md:hidden">
                     ·

@@ -12,6 +12,7 @@ import { useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platfor
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { Button } from "@/components/ui/button";
 import { supportsAppData } from "@/lib/appData";
+import { formatBytes } from "@/lib/formatBytes";
 import { formatLocalTimestamp } from "@/lib/formatTimestamp";
 
 export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: string) => void }) {
@@ -78,8 +79,7 @@ export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: 
     );
   }
 
-  const bytes = new Intl.NumberFormat(i18n.language, { style: "unit", unit: "byte" });
-  const used = bytes.format(usage.data.bytes);
+  const used = formatBytes(usage.data.bytes, i18n.language);
   const kindLabels = {
     dir: t("appData.kinds.dir"),
     file: t("appData.kinds.file"),
@@ -93,7 +93,7 @@ export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: 
         <span>{usage.data.truncated ? t("appData.usageAtLeast", { size: used }) : t("appData.usage", { size: used })}</span>
         {usage.data.unreadable_dirs > 0 ? <span>{t("appData.unreadableDirectories", { count: usage.data.unreadable_dirs })}</span> : null}
       </p>
-      <p role="note" className="text-xs text-muted-foreground">{t("appData.writeNote")}</p>
+      <p role="note" className="text-sm text-muted-foreground">{t("appData.writeNote")}</p>
       {breadcrumb}
       {!listing.data.entries.length ? <p className="text-sm text-muted-foreground">{t("appData.empty")}</p> : (
         <div className="overflow-x-auto rounded-lg border border-border">
@@ -109,7 +109,8 @@ export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: 
             <tbody>
               {listing.data.entries.map((entry, index) => {
                 const path = directory ? `${directory}/${entry.name}` : entry.name;
-                const canOpen = entry.readable && entry.openable && (entry.kind === "dir" || entry.kind === "file");
+                const browsable = entry.kind === "dir" || entry.kind === "file";
+                const canOpen = browsable && entry.readable && entry.openable;
                 const expanded = canOpen && entry.kind === "file" && selectedPath === path;
                 return (
                   <Fragment key={`${entry.name}:${index}`}>
@@ -125,11 +126,23 @@ export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: 
                             {entry.name}
                           </button>
                         ) : entry.name}
-                        {!entry.readable ? <p className="text-xs text-muted-foreground">{t("appData.unreadable")}</p> : null}
-                        {!entry.openable ? <p className="text-xs text-muted-foreground">{t("appData.unopenable")}</p> : null}
+                        {browsable ? (
+                          <>
+                            {!entry.readable ? <p className="text-sm text-muted-foreground">{t("appData.unreadable")}</p> : null}
+                            {!entry.openable && entry.name.includes("\ufffd") ? (
+                              <p className="text-sm text-muted-foreground">{t("appData.unopenable")}</p>
+                            ) : null}
+                          </>
+                        ) : (
+                          <p className="text-sm text-muted-foreground">
+                            {entry.kind === "symlink" ? t("appData.symlinkNotShown") : t("appData.otherNotShown")}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-muted-foreground">{kindLabels[entry.kind]}</td>
-                      <td className="px-3 py-2 text-muted-foreground [overflow-wrap:anywhere]">{bytes.format(entry.size)}</td>
+                      <td className="px-3 py-2 text-muted-foreground [overflow-wrap:anywhere]">
+                        {entry.kind === "dir" ? "—" : formatBytes(entry.size, i18n.language)}
+                      </td>
                       <td className="px-3 py-2 text-muted-foreground">{formatLocalTimestamp(entry.modified_at, { locale: i18n.language })}</td>
                     </tr>
                     {expanded ? (
@@ -141,7 +154,7 @@ export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: 
                             <div className="flex flex-col gap-2">
                               {!content.data.binary ? (
                                 <>
-                                  {content.data.limited ? <p className="text-xs text-muted-foreground">{t("appData.previewLimited")}</p> : null}
+                                  {content.data.limited ? <p className="text-sm text-muted-foreground">{t("appData.previewLimited")}</p> : null}
                                   <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-card p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
                                     {content.data.text}
                                   </pre>

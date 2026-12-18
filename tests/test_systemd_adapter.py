@@ -681,6 +681,61 @@ def test_sync_unit_wait_raises_timeout_error_when_still_running_past_the_budget(
         port.wait("jabc123", timeout_s=0.01)
 
 
+class _FlakyStatusSyncJobAppUnitPort(_ScriptedSyncJobAppUnitPort):
+    def __init__(self, status_failures: int, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._status_failures = status_failures
+
+    def _status_for_unit(self, unit: str) -> UnitStatus:
+        if self._status_failures:
+            self._status_failures -= 1
+            raise AdapterUnavailableError("system_backend_unavailable", "systemd1 unit properties read failed")
+        return super()._status_for_unit(unit)
+
+
+@pytest.mark.parametrize(
+    ("job_states", "status_failures"),
+    [
+        (
+            [
+                AdapterUnavailableError("system_backend_unavailable", "systemd1 get_job() timed out"),
+                "/org/freedesktop/systemd1/job/42",
+                DBusError("org.freedesktop.systemd1.NoSuchJob", "finished"),
+            ],
+            0,
+        ),
+        ([DBusError("org.freedesktop.systemd1.NoSuchJob", "finished")], 1),
+    ],
+    ids=["get_job", "final_status"],
+)
+def test_sync_unit_wait_keeps_waiting_when_systemd_is_briefly_unresponsive(
+    monkeypatch: pytest.MonkeyPatch, job_states: list[Any], status_failures: int
+) -> None:
+    monkeypatch.setattr(systemd_module, "_SYNC_POLL_INTERVAL_SECONDS", 0.0)
+    done = UnitStatus(active_state="inactive", sub_state="dead", result="success", exec_main_status=0)
+    port = SystemdSyncUnitPort()
+    port._unit_port = _FlakyStatusSyncJobAppUnitPort(status_failures, job_states, done)
+    port.start("jabc123")
+
+    assert port.wait("jabc123", timeout_s=5.0) is done
+
+
+def test_sync_unit_wait_raises_when_systemd_stays_unresponsive_past_the_outage_tolerance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(systemd_module, "_SYNC_POLL_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(systemd_module, "_SYNC_OUTAGE_TOLERANCE_SECONDS", 0.01)
+    running = UnitStatus(active_state="activating", sub_state="start", result="success", exec_main_status=0)
+    port = SystemdSyncUnitPort()
+    port._unit_port = _ScriptedSyncJobAppUnitPort(
+        [AdapterUnavailableError("system_backend_unavailable", "systemd1 get_job() timed out")], running
+    )
+    port.start("jabc123")
+
+    with pytest.raises(AdapterUnavailableError):
+        port.wait("jabc123", timeout_s=5.0)
+
+
 class _ComitupManager:
     def __init__(
         self, result: str = "done", error: Exception | None = None, *, early: bool = False, complete: bool = True

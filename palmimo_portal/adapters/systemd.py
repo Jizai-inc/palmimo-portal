@@ -465,6 +465,10 @@ _JOB_NOT_FOUND_DBUS_ERRORS = frozenset(
 #: How often `SystemdSyncUnitPort.wait` checks whether its StartUnit job still exists.
 _SYNC_POLL_INTERVAL_SECONDS = 0.5
 _SYNC_STOP_TIMEOUT_SECONDS = 120.0
+#: How long `SystemdSyncUnitPort.wait` rides out consecutive failed systemd calls. A heavy
+#: dependency sync can starve systemd/dbus-daemon on a Pi past CALL_TIMEOUT_SECONDS; failing
+#: the job then would stop a sync that is still making progress.
+_SYNC_OUTAGE_TOLERANCE_SECONDS = 60.0
 
 
 def sync_unit_name(instance: str) -> str:
@@ -505,20 +509,34 @@ class SystemdSyncUnitPort(SyncUnitPort):
         deadline = time.monotonic() + timeout_s
         job_path = self._jobs[instance]
         job_id = int(job_path.rsplit("/", 1)[-1])
+        job_removed = False
+        outage_since: float | None = None
         while time.monotonic() < deadline:
             try:
-                self._unit_port._call_sync(
-                    "get_job",
-                    job_id,
-                    unit=unit,
-                    verb="wait",
-                    reraise_dbus_errors=_JOB_NOT_FOUND_DBUS_ERRORS,
-                )
-            except DBusError as error:
-                if error.type in _JOB_NOT_FOUND_DBUS_ERRORS:
-                    self._jobs.pop(instance, None)
+                if not job_removed:
+                    try:
+                        self._unit_port._call_sync(
+                            "get_job",
+                            job_id,
+                            unit=unit,
+                            verb="wait",
+                            reraise_dbus_errors=_JOB_NOT_FOUND_DBUS_ERRORS,
+                        )
+                    except DBusError as error:
+                        if error.type not in _JOB_NOT_FOUND_DBUS_ERRORS:
+                            raise
+                        job_removed = True
+                        outage_since = None
+                        self._jobs.pop(instance, None)
+                if job_removed:
                     return self._unit_port._status_for_unit(unit)
-                raise
+                outage_since = None
+            except AdapterUnavailableError as error:
+                now = time.monotonic()
+                outage_since = now if outage_since is None else outage_since
+                if now - outage_since >= _SYNC_OUTAGE_TOLERANCE_SECONDS:
+                    raise
+                logger.warning("systemd: sync unit %s still waiting through an unresponsive systemd: %s", unit, error)
             time.sleep(_SYNC_POLL_INTERVAL_SECONDS)
         raise TimeoutError(f"sync unit {instance} did not finish within {timeout_s:g}s")
 

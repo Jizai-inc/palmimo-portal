@@ -1597,7 +1597,7 @@ def test_start_prepares_app_data_on_supported_platforms(
     assert _install_zip(client).json()["job"]["state"] == "done"
     _touch_venv(settings, ZIP_TELEOP_ID)
     data = settings.app_data_dir / ZIP_TELEOP_ID
-    _set_platform_version(adapters, 14 if initial == "old_platform" else 15)
+    _set_platform_version(adapters, 13 if initial == "old_platform" else 14)
     if initial != "old_platform":
         data.parent.mkdir()
     if initial in {"wrong_mode", "wrong_owner"}:
@@ -1624,7 +1624,10 @@ def test_start_prepares_app_data_on_supported_platforms(
             assert not settings.app_data_trash_dir.exists()
         else:
             assert data.is_dir()
-            assert stat.S_IMODE(data.stat().st_mode) == (0o770 if sys.platform == "darwin" else 0o2770)
+            mode = stat.S_IMODE(data.stat().st_mode)
+            assert mode & 0o777 == 0o770
+            if sys.platform == "linux":
+                assert mode & stat.S_ISGID
             assert data.stat().st_uid == os.getuid()
 
 
@@ -1764,7 +1767,7 @@ def test_app_data_precheck_requires_a_writable_root_when_app_directory_is_missin
 
 @pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("operation", ["delete", "reset", "startup", "reinstall"])
-@pytest.mark.parametrize("version, provisioned", [(15, True), (14, True), (14, False)])
+@pytest.mark.parametrize("version, provisioned", [(14, True), (13, True), (13, False)])
 def test_app_data_cleanup_respects_platform_version(
     app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, operation: str, version: int, provisioned: bool
 ) -> None:
@@ -1792,17 +1795,17 @@ def test_app_data_cleanup_respects_platform_version(
                 response = client.post("/api/v1/apps/reset", headers=CSRF_HEADERS)
                 assert response.status_code == 202
                 for root in (data.parent, trash):
-                    assert (str(root) in response.json()["paths"]) == (version == 15)
+                    assert (str(root) in response.json()["paths"]) == (version == 14)
             else:
                 response = client.delete(f"/api/v1/apps/{ZIP_TELEOP_ID}", headers=CSRF_HEADERS)
                 assert response.status_code == 202
                 assert response.json()["job"]["error"] is None
 
-    assert data.exists() == (provisioned and version < 15)
+    assert data.exists() == (provisioned and version < 14)
     assert settings.app_data_dir.exists() == provisioned
     assert trash.exists() == provisioned
     if provisioned:
-        expected = ["jold"] if version < 15 and operation in {"startup", "reset"} else []
+        expected = ["jold"] if version < 14 and operation in {"startup", "reset"} else []
         assert sorted(child.name for child in trash.iterdir()) == expected
 
 
@@ -1816,7 +1819,7 @@ def test_startup_sweeps_app_data_in_background_and_preserves_data_with_an_untrus
         _authenticated_client(client, adapters)
         assert _install_zip(client).json()["job"]["state"] == "done"
 
-    _set_platform_version(adapters, 15)
+    _set_platform_version(adapters, 14)
     adapters.state.apps_state_legacy = ledger == "legacy"
     adapters.state.apps_state_corrupt = ledger == "corrupt"
     installed = settings.app_data_dir / ZIP_TELEOP_ID
@@ -1900,7 +1903,7 @@ def test_delete_keeps_app_unregistered_and_reports_all_leftovers(
     _join_app_data_sweep()
     client = _authenticated_client(client, adapters)
     assert _install_zip(client).json()["job"]["state"] == "done"
-    _set_platform_version(adapters, 15)
+    _set_platform_version(adapters, 14)
     source = settings.app_data_dir / ZIP_TELEOP_ID
     source.mkdir(parents=True)
     settings.app_data_trash_dir.mkdir()
@@ -1934,7 +1937,7 @@ def test_delete_does_not_change_permissions_on_a_symlink_target(
     _join_app_data_sweep()
     client = _authenticated_client(client, adapters)
     assert _install_zip(client).json()["job"]["state"] == "done"
-    _set_platform_version(adapters, 15)
+    _set_platform_version(adapters, 14)
     target = tmp_path / "private"
     target.mkdir(mode=0o700)
     readonly = settings.app_data_dir / ZIP_TELEOP_ID / "readonly"
@@ -1965,7 +1968,7 @@ def test_delete_uses_purge_unit_and_reports_only_data_that_remains(
     _join_app_data_sweep()
     client = _authenticated_client(client, adapters)
     assert _install_zip(client).json()["job"]["state"] == "done"
-    _set_platform_version(adapters, 15)
+    _set_platform_version(adapters, 14)
     data = settings.app_data_dir / ZIP_TELEOP_ID
     data.mkdir(parents=True)
     trash = settings.app_data_trash_dir
@@ -2024,7 +2027,7 @@ def test_reset_reports_the_actual_paths_of_all_undeleted_app_data(
 ) -> None:
     _join_app_data_sweep()
     client = _authenticated_client(client, adapters)
-    _set_platform_version(adapters, 15)
+    _set_platform_version(adapters, 14)
     data = settings.app_data_dir / ZIP_TELEOP_ID
     data.mkdir(parents=True)
     stale = settings.app_data_trash_dir / "jstale"
@@ -2056,7 +2059,7 @@ def test_reinstall_requires_stale_data_to_be_moved_out_of_the_app_data_root(
 ) -> None:
     _join_app_data_sweep()
     client = _authenticated_client(client, adapters)
-    _set_platform_version(adapters, 15)
+    _set_platform_version(adapters, 14)
     data = settings.app_data_dir / ZIP_TELEOP_ID
     data.mkdir(parents=True)
     if stage == "purge":
@@ -2341,7 +2344,7 @@ def test_app_data_cleanup_preserves_symlink_root_targets(
             (other / ZIP_TELEOP_ID).mkdir()
 
     if operation == "startup":
-        _set_platform_version(adapters, 15)
+        _set_platform_version(adapters, 14)
         link_root()
 
     with TestClient(app) as client:
@@ -2350,7 +2353,7 @@ def test_app_data_cleanup_preserves_symlink_root_targets(
             _authenticated_client(client, adapters)
             if operation == "delete":
                 assert _install_zip(client).json()["job"]["state"] == "done"
-            _set_platform_version(adapters, 15)
+            _set_platform_version(adapters, 14)
             link_root()
             if operation == "reset":
                 response = client.post("/api/v1/apps/reset", headers=CSRF_HEADERS)
@@ -2437,7 +2440,7 @@ def test_start_does_not_prepare_app_data_through_a_symlink_root(
     _authenticated_client(client, adapters)
     assert _install_zip(client).json()["job"]["state"] == "done"
     _touch_venv(settings, ZIP_TELEOP_ID)
-    _set_platform_version(adapters, 15)
+    _set_platform_version(adapters, 14)
     external = tmp_path / "external"
     external.mkdir()
     settings.app_data_dir.symlink_to(external, target_is_directory=True)

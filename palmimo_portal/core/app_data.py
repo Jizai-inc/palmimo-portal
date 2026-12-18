@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from palmimo_portal.core.apps_jobs import AppsJobContext
 
 
-APP_DATA_PLATFORM_VERSION = 15
+APP_DATA_PLATFORM_VERSION = 14
 
 logger = logging.getLogger("palmimo_portal")
 

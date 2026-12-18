@@ -104,7 +104,7 @@ describe("AppDetailPanel", () => {
   beforeEach(() => {
     server.use(
       getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
-      platformAt(14),
+      platformAt(13),
     );
   });
 
@@ -135,16 +135,16 @@ describe("AppDetailPanel", () => {
         getGetAppApiV1AppsNameGetMockHandler(detail({ env: [] })),
         getListAppsApiV1AppsGetMockHandler({ apps: [] }),
         getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
-        platformAt(15),
+        platformAt(14),
         getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler({
           available: true, bytes: 4096, truncated: false, unreadable_dirs: 0,
         }),
       );
     });
 
-    it("requires a newer platform without requesting app data on version 14", async () => {
+    it("requires a newer platform without requesting app data on version 13", async () => {
       const requestData = vi.fn(() => HttpResponse.json({}));
-      server.use(platformAt(14), http.get("*/api/v1/apps/palmimo.teleop/data/:endpoint", requestData));
+      server.use(platformAt(13), http.get("*/api/v1/apps/palmimo.teleop/data/:endpoint", requestData));
       renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
 
       await screen.findByText(i18n.t("appData.needsPlatform"));

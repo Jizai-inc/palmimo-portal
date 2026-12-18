@@ -287,9 +287,9 @@ def download_telemetry_file(
     path: str, files: TelemetryFilesPort = Depends(get_telemetry_files_port)
 ) -> StreamingResponse:
     try:
-        handle = files.open(path)
+        handle, size = files.open(path)
     except TelemetryValidationError as error:
         raise PortalError(422, "validation_error", **error.params) from None
     except TelemetryFileNotFoundError:
         raise PortalError(404, "telemetry_file_not_found") from None
-    return file_download(handle, path, "application/x-ndjson")
+    return file_download(handle, size, path, "application/x-ndjson")

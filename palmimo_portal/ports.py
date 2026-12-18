@@ -1463,6 +1463,12 @@ class NotRegularFileError(Exception):
     pass
 
 
+class InvalidAppDataRootError(OSError):
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        super().__init__(f"{root} must be a directory without symlinks at the root")
+
+
 class AppDataPort(Protocol):
     def prepare(self, path: Path, *, repair: bool) -> None: ...
 
@@ -1985,6 +1991,6 @@ class TelemetryFilesPort(Protocol):
 
     def tail(self, path: str, lines: int) -> TelemetryFileTail: ...
 
-    def open(self, path: str) -> BinaryIO:
-        """Open a regular file without following symlinks; the caller owns the handle."""
+    def open(self, path: str) -> tuple[BinaryIO, int]:
+        """Open a regular file without following symlinks and return its handle and size."""
         ...

@@ -33,13 +33,12 @@ class DirectoryTelemetryFilesPort:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def open(self, path: str) -> BinaryIO:
+    def open(self, path: str) -> tuple[BinaryIO, int]:
         validate_record_path(path)
         components = path.split("/")
         try:
             with directory_at(self.root) as directory, descend_directory(directory, components[:-1]) as parent:
-                handle, _ = open_regular_file(parent, components[-1])
-                return handle
+                return open_regular_file(parent, components[-1])
         except (OSError, NotRegularFileError):
             raise TelemetryFileNotFoundError() from None
 
@@ -82,8 +81,8 @@ class DirectoryTelemetryFilesPort:
         kept = total = 0
         returned_bytes = 0
         try:
-            with self.open(path) as handle:
-                position = handle.seek(0, os.SEEK_END)
+            handle, position = self.open(path)
+            with handle:
                 if not position:
                     return TelemetryFileTail(())
                 first = True

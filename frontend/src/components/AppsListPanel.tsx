@@ -52,7 +52,8 @@ export function AppsListPanel() {
       },
     },
   });
-  const { platform, startUpdate, starting, startError, job: platformJob } = usePlatformUpdate();
+  const { platform, platformError, startUpdate, starting, startError, job: platformJob } = usePlatformUpdate();
+  const installedVersion = platformError ? undefined : platform?.installed_version;
   const [repairJob, setRepairJob] = useState<{ jobId: string; name: string } | null>(null);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [resetLeftovers, setResetLeftovers] = useState<string[]>([]);
@@ -193,7 +194,11 @@ export function AppsListPanel() {
             <AlertDialogTitle>{ledgerDialogTitle}</AlertDialogTitle>
             <AlertDialogDescription>
               {ledgerDialogBody}
-              {supportsAppData(platform?.installed_version) ? ` ${t("appData.deleteWarning")}` : null}
+              {installedVersion == null ? (
+                <span className="mt-2 block">{t("appData.resetWarningUnknown")}</span>
+              ) : supportsAppData(installedVersion) ? (
+                <span className="mt-2 block">{t("appData.resetWarning")}</span>
+              ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {resetLeftovers.length > 0 ? (

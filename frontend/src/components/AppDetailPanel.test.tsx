@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse, http } from "msw";
+import { delay, HttpResponse, http } from "msw";
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,7 @@ import {
   getGetLogsApiV1AppsNameLogsGetMockHandler,
   getListAppsApiV1AppsGetMockHandler,
 } from "@/api/generated/apps/apps.msw";
+import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
 import type { AppDataEntry, AppDetailResponse, AppSummary } from "@/api/generated/models";
@@ -104,6 +105,27 @@ describe("AppDetailPanel", () => {
       getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
       platformAt(14),
     );
+  });
+
+  it.each(["pending", "error"] as const)("warns about possible app data loss when the platform query is %s", async (status) => {
+    const user = userEvent.setup();
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(detail({ env: [] })),
+      getListAppsApiV1AppsGetMockHandler({ apps: [] }),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+      http.get("*/api/v1/platform", async () => {
+        if (status === "pending") await delay("infinite");
+        return HttpResponse.json({}, { status: 500 });
+      }),
+    );
+    const { queryClient } = renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+    await user.click(await screen.findByRole("button", { name: "Delete this app" }));
+    await waitFor(() =>
+      expect(queryClient.getQueryState(getGetPlatformApiV1PlatformGetQueryKey())?.status).toBe(status),
+    );
+
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription(/app data may also be deleted/i);
   });
 
   describe("app data", () => {

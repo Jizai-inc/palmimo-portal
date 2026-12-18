@@ -615,6 +615,9 @@
   "appData": {
     "title": "Data",
     "deleteWarning": "App data will also be deleted. Download any files you want to keep from the Data section first.",
+    "deleteWarningUnknown": "Depending on the platform version, app data may also be deleted. Download any files you want to keep from the Data section first.",
+    "resetWarning": "App data will also be deleted. If you need a backup, use SSH to copy /var/lib/palmimo/app-data before resetting.",
+    "resetWarningUnknown": "Depending on the platform version, app data may also be deleted. If you need a backup, use SSH to copy /var/lib/palmimo/app-data before resetting.",
     "needsPlatform": "Update the device platform to view app data.",
     "usage": "On-disk usage {{size}}",
     "usageAtLeast": "On-disk usage at least {{size}}",

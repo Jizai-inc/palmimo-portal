@@ -61,7 +61,8 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
 
   const [job, setJob] = useState<{ id: string; kind: "update" | "delete" } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const { data: platform } = useGetPlatformApiV1PlatformGet(undefined, { query: { enabled: deleteOpen } });
+  const { data: platform, isError: platformError } = useGetPlatformApiV1PlatformGet(undefined, { query: { enabled: deleteOpen } });
+  const installedVersion = platformError ? undefined : platform?.installed_version;
   // Set once a delete is confirmed and never cleared for this mount -- unlike `job` (cleared when
   // the dialog closes), this is what keeps the app-detail query disabled for the rest of a delete
   // even after "Close" (closing does not cancel the job).
@@ -225,7 +226,11 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
             <AlertDialogTitle>{t("appDetail.deleteDialogTitle", { name: app.name })}</AlertDialogTitle>
             <AlertDialogDescription>
               {t("appDetail.deleteDialogBody")}
-              {supportsAppData(platform?.installed_version) ? ` ${t("appData.deleteWarning")}` : null}
+              {installedVersion == null ? (
+                <span className="mt-2 block">{t("appData.deleteWarningUnknown")}</span>
+              ) : supportsAppData(installedVersion) ? (
+                <span className="mt-2 block">{t("appData.deleteWarning")}</span>
+              ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <ApiErrorAlert error={deleteApp.error} />

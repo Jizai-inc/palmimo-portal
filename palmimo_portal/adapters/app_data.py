@@ -13,11 +13,12 @@ from typing import BinaryIO, Literal
 from palmimo_portal.adapters.relative_files import descend_directory, directory_at, open_regular_file
 from palmimo_portal.core.os_group import apps_gid
 from palmimo_portal.core.relative_paths import display_filename
-from palmimo_portal.ports import AppDataEntry, AppDataUsage, NotRegularFileError
+from palmimo_portal.ports import AppDataEntry, AppDataUsage, InvalidAppDataRootError, NotRegularFileError
 
 
 _MAX_ENTRIES = 1000
 _MAX_USAGE_ENTRIES = 10_000
+_MAX_USAGE_DEPTH = 64
 
 
 class DirectoryAppDataPort:
@@ -25,12 +26,13 @@ class DirectoryAppDataPort:
         self._purge_unit = purge_unit
 
     def prepare(self, path: Path, *, repair: bool) -> None:
+        root = path.parent
+        _require_data_root(root)
         try:
             info = path.lstat()
         except FileNotFoundError as error:
             if not repair:
-                root = path.parent
-                if not root.is_dir() or not os.access(root, os.W_OK | os.X_OK):
+                if not os.access(root, os.W_OK | os.X_OK):
                     raise OSError(f"{root} must be a writable directory") from error
                 return
             path.mkdir(mode=0o770, exist_ok=True)
@@ -48,41 +50,57 @@ class DirectoryAppDataPort:
 
     def children(self, root: Path) -> list[Path]:
         try:
-            return list(root.iterdir())
+            with _data_root(root) as directory:
+                return [root / name for name in os.listdir(directory)]
         except FileNotFoundError:
             return []
 
     def move(self, source: Path, target: Path) -> bool:
-        try:
-            source.rename(target)
-        except FileNotFoundError:
+        with ExitStack() as resources:
             try:
-                source.lstat()
+                source_dir = resources.enter_context(_data_root(source.parent))
             except FileNotFoundError:
                 return False
-            raise
+            if not self._exists(source_dir, source.name):
+                return False
+            target_dir = resources.enter_context(_data_root(target.parent))
+            try:
+                os.rename(source.name, target.name, src_dir_fd=source_dir, dst_dir_fd=target_dir)
+            except FileNotFoundError:
+                if not self._exists(source_dir, source.name):
+                    return False
+                raise
         return True
 
     def purge(self, path: Path) -> None:
+        with ExitStack() as resources:
+            try:
+                directory = resources.enter_context(_data_root(path.parent))
+            except FileNotFoundError:
+                return
+            self._purge_child(directory, path)
+
+    def _purge_child(self, directory: int, path: Path) -> None:
         failure: Exception | None = None
         try:
-            mode = path.lstat().st_mode
+            mode = os.stat(path.name, dir_fd=directory, follow_symlinks=False).st_mode
             if stat.S_ISDIR(mode):
                 if not shutil.rmtree.avoids_symlink_attacks:
                     raise OSError("safe recursive removal is unavailable")
-                shutil.rmtree(path)
+                shutil.rmtree(path.name, dir_fd=directory)
             else:
-                path.unlink()
+                os.unlink(path.name, dir_fd=directory)
         except Exception as error:
             failure = error
-        if not self._exists(path):
+        if not self._exists(directory, path.name):
             return
         if self._purge_unit is not None:
+            _require_data_root(path.parent)
             try:
                 self._purge_unit(path.name)
             except Exception as error:
                 failure = error
-            if not self._exists(path):
+            if not self._exists(directory, path.name):
                 return
         reason = f": {failure}" if failure is not None else ""
         raise OSError(f"could not purge {path}{reason}") from failure
@@ -125,12 +143,24 @@ class DirectoryAppDataPort:
             return open_regular_file(directory, components[-1])
 
     @staticmethod
-    def _exists(path: Path) -> bool:
+    def _exists(directory: int, name: str) -> bool:
         try:
-            path.lstat()
+            os.stat(name, dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
             return False
         return True
+
+
+def _require_data_root(root: Path) -> None:
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise InvalidAppDataRootError(root)
+
+
+@contextmanager
+def _data_root(root: Path) -> Iterator[int]:
+    _require_data_root(root)
+    with directory_at(root) as directory:
+        yield directory
 
 
 @contextmanager
@@ -168,6 +198,7 @@ def _entry_info(directory: int, name: str) -> AppDataEntry:
 def _usage(root: int, entries: Iterator[os.DirEntry[str]]) -> AppDataUsage:
     seen: set[tuple[int, int]] = set()
     total = unreadable = count = 0
+    truncated = False
     stack = [(root, entries, ExitStack())]
     try:
         while stack and count < _MAX_USAGE_ENTRIES:
@@ -183,6 +214,9 @@ def _usage(root: int, entries: Iterator[os.DirEntry[str]]) -> AppDataUsage:
                 inode = (info.st_dev, info.st_ino)
                 if inode not in seen:
                     if stat.S_ISDIR(info.st_mode):
+                        if len(stack) > _MAX_USAGE_DEPTH:
+                            truncated = True
+                            continue
                         with ExitStack() as child_resources:
                             child = child_resources.enter_context(directory_at(entry.name, dir_fd=directory))
                             info = os.fstat(child)
@@ -203,4 +237,4 @@ def _usage(root: int, entries: Iterator[os.DirEntry[str]]) -> AppDataUsage:
     finally:
         for _, _, resources in reversed(stack):
             resources.close()
-    return AppDataUsage(total, count == _MAX_USAGE_ENTRIES, unreadable)
+    return AppDataUsage(total, truncated or count == _MAX_USAGE_ENTRIES, unreadable)

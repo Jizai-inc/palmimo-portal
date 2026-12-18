@@ -15,16 +15,19 @@ import sys
 import threading
 import time
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from palmimo_portal.adapters import app_data
 from palmimo_portal.adapters.app_data import DirectoryAppDataPort
 from palmimo_portal.adapters.state import JsonFileStateStore
 from palmimo_portal.api.apps import _read_upload_bounded
@@ -1937,7 +1940,11 @@ def test_delete_uses_purge_unit_and_reports_only_data_that_remains(
     rmtree = shutil.rmtree
 
     def refuse_local_purge(path: Path, *args: Any, **kwargs: Any) -> None:
-        if Path(path).parent == trash:
+        directory = kwargs.get("dir_fd")
+        in_trash = (
+            Path(path).parent == trash if directory is None else os.path.samestat(os.fstat(directory), trash.stat())
+        )
+        if in_trash:
             if outcome == "removed":
                 return
             raise PermissionError(path)
@@ -2262,3 +2269,139 @@ def test_app_data_download_serves_an_octet_stream_attachment(
     assert response.headers["Content-Disposition"] == f"attachment; {disposition}"
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.content == data
+
+
+@pytest.mark.usefixtures("directory_app_data")
+@pytest.mark.parametrize("operation", ["startup", "reset", "delete", "reinstall"])
+@pytest.mark.parametrize("root_name", ["app_data_dir", "app_data_trash_dir"])
+def test_app_data_cleanup_preserves_symlink_root_targets(
+    app: FastAPI,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    tmp_path: Path,
+    operation: str,
+    root_name: str,
+) -> None:
+    external = tmp_path / "external"
+    external.mkdir()
+    root = getattr(settings, root_name)
+    entry = external / (ZIP_TELEOP_ID if root_name == "app_data_dir" else "jstale")
+    entry.mkdir()
+    payload = entry / "keep"
+    payload.write_bytes(b"keep")
+
+    def link_root() -> None:
+        root.symlink_to(external, target_is_directory=True)
+        other = settings.app_data_trash_dir if root == settings.app_data_dir else settings.app_data_dir
+        other.mkdir(exist_ok=True)
+        if other == settings.app_data_dir:
+            (other / ZIP_TELEOP_ID).mkdir()
+
+    if operation == "startup":
+        _set_platform_version(adapters, 15)
+        link_root()
+
+    with TestClient(app) as client:
+        _join_app_data_sweep()
+        if operation != "startup":
+            _authenticated_client(client, adapters)
+            if operation == "delete":
+                assert _install_zip(client).json()["job"]["state"] == "done"
+            _set_platform_version(adapters, 15)
+            link_root()
+            if operation == "reset":
+                response = client.post("/api/v1/apps/reset", headers=CSRF_HEADERS)
+                assert response.status_code == 202
+                assert str(root) in response.json()["leftover_paths"]
+            elif operation == "delete":
+                response = client.delete(f"/api/v1/apps/{ZIP_TELEOP_ID}", headers=CSRF_HEADERS)
+                assert response.status_code == 202
+                assert str(root) in (response.json()["job"]["error"] or "")
+            else:
+                job = _install_zip(client).json()["job"]
+                assert job["state"] == "failed"
+                assert str(root) in job["error"]
+
+    assert root.is_symlink()
+    assert payload.read_bytes() == b"keep"
+    assert list(external.iterdir()) == [entry]
+
+
+def test_app_data_usage_truncates_deep_subtrees(
+    client: TestClient, app_data_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_data_path.mkdir(parents=True)
+    shallow = app_data_path / "shallow"
+    shallow.write_bytes(b"x")
+    deep = app_data_path.joinpath(*("d" for _ in range(100)))
+    deep.mkdir(parents=True)
+    before = client.get(f"{APP_DATA_URL}/usage")
+    (deep / "omitted").write_bytes(b"x" * 65536)
+    scan = app_data._scan
+    active_scans = peak_scans = 0
+
+    @contextmanager
+    def measure_scans(directory: int) -> Iterator[Iterator[os.DirEntry[str]]]:
+        nonlocal active_scans, peak_scans
+        with scan(directory) as entries:
+            active_scans += 1
+            peak_scans = max(peak_scans, active_scans)
+            try:
+                yield entries
+            finally:
+                active_scans -= 1
+
+    monkeypatch.setattr(app_data, "_scan", measure_scans)
+
+    response = client.get(f"{APP_DATA_URL}/usage")
+
+    assert response.status_code == 200
+    assert response.json()["truncated"]
+    assert response.json()["bytes"] == before.json()["bytes"] >= shallow.stat().st_blocks * 512
+    assert peak_scans <= 65
+    assert active_scans == 0
+
+
+def test_app_data_download_stops_at_the_size_observed_on_open(
+    app: FastAPI, client: TestClient, app_data_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_data_path.mkdir(parents=True)
+    path = app_data_path / "data"
+    original = b"x" * (64 * 1024 + 1)
+    path.write_bytes(original)
+    port = app.state.apps_job_context.app_data_port
+    open_file = port.open_file
+
+    def open_and_append(root: Path, app_id: str, relative_path: str) -> tuple[BinaryIO, int]:
+        handle, size = open_file(root, app_id, relative_path)
+        with path.open("ab") as writer:
+            writer.write(b"appended")
+        return handle, size
+
+    monkeypatch.setattr(port, "open_file", open_and_append)
+
+    response = client.get(f"{APP_DATA_URL}/download", params={"path": path.name})
+
+    assert response.status_code == 200
+    assert response.content == original
+
+
+@pytest.mark.usefixtures("directory_app_data")
+def test_start_does_not_prepare_app_data_through_a_symlink_root(
+    client: TestClient, adapters: FakeAdapterBundle, settings: Settings, tmp_path: Path
+) -> None:
+    _join_app_data_sweep()
+    _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    _set_platform_version(adapters, 15)
+    external = tmp_path / "external"
+    external.mkdir()
+    settings.app_data_dir.symlink_to(external, target_is_directory=True)
+
+    response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", headers=CSRF_HEADERS)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "app_data_unavailable"
+    assert not list(external.iterdir())
+    assert not adapters.app_unit.start_calls

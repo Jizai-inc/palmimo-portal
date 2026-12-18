@@ -1646,16 +1646,18 @@ class FakeTelemetryFilesPort:
             key=lambda info: (-info.modified_at, info.path),
         )[:MAX_RECORD_FILES]
 
-    def open(self, path: str) -> BinaryIO:
+    def open(self, path: str) -> tuple[BinaryIO, int]:
         validate_record_path(path)
         if not self.available or path not in self.files:
             raise TelemetryFileNotFoundError()
-        return io.BytesIO(self.files[path])
+        content = self.files[path]
+        return io.BytesIO(content), len(content)
 
     def tail(self, path: str, lines: int) -> TelemetryFileTail:
         if not 1 <= lines <= 500:
             raise TelemetryValidationError("lines", "integer_out_of_range")
-        with self.open(path) as handle:
+        handle, _ = self.open(path)
+        with handle:
             content = handle.read()
         records = content.split(b"\n")
         if not records[-1]:

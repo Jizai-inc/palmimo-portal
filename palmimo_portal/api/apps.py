@@ -1767,8 +1767,8 @@ def download_app_data(
     with _app_data_errors(path):
         if not available:
             raise PortalError(404, "app_data_not_found")
-        handle, _ = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
-    return file_download(handle, path, "application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
+        handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
+    return file_download(handle, size, path, "application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{name}/logs")

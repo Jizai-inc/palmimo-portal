@@ -84,6 +84,7 @@ from palmimo_portal.ports import (
     DiskFullError,
     DiskPort,
     GitPort,
+    InvalidAppDataRootError,
     InvalidManifestSourceError,
     JournalPort,
     PlatformPort,
@@ -1152,7 +1153,7 @@ def purge_app_files(ctx: AppsJobContext, name: str, on_step: Callable[[str], Non
             leftover = action()
         except Exception as error:
             logger.warning("apps: cleanup failed path=%s: %s", path, error)
-            leftover = str(path)
+            leftover = str(error.root if isinstance(error, InvalidAppDataRootError) else path)
         if leftover is not None:
             leftovers.append(leftover)
 

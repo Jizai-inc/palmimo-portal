@@ -615,6 +615,9 @@
   "appData": {
     "title": "データ",
     "deleteWarning": "アプリのデータも削除されます。残したいファイルは、先に「データ」セクションからダウンロードしてください。",
+    "deleteWarningUnknown": "基盤のバージョンによってはアプリのデータも削除されます。残したいファイルは、先に「データ」セクションからダウンロードしてください。",
+    "resetWarning": "アプリのデータも削除されます。必要に応じて、初期化の前に SSH で /var/lib/palmimo/app-data をコピーしてください。",
+    "resetWarningUnknown": "基盤のバージョンによってはアプリのデータも削除されます。必要に応じて、初期化の前に SSH で /var/lib/palmimo/app-data をコピーしてください。",
     "needsPlatform": "アプリのデータを表示するには基盤の更新が必要です",
     "usage": "ディスク上の使用量 {{size}}",
     "usageAtLeast": "ディスク上の使用量 {{size}} 以上",

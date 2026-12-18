@@ -27,8 +27,11 @@ class DirectoryAppDataPort:
     def prepare(self, path: Path, *, repair: bool) -> None:
         try:
             info = path.lstat()
-        except FileNotFoundError:
+        except FileNotFoundError as error:
             if not repair:
+                root = path.parent
+                if not root.is_dir() or not os.access(root, os.W_OK | os.X_OK):
+                    raise OSError(f"{root} must be a writable directory") from error
                 return
             path.mkdir(mode=0o770, exist_ok=True)
             info = path.lstat()

@@ -871,6 +871,7 @@ def commit_install(
         app_id = f"{namespace}.{suggest_app_name(namespace, prepared.manifest.name, state)}"
     if app_id in state.apps:
         raise AppExistsError(app_id)
+    ctx.secrets.delete_bindings(app_id)
     if app_data_supported(ctx):
         remove_app_data(ctx, ctx.app_data_dir / app_id)
     leftover_cache = _purge_uv_cache(ctx, app_id)

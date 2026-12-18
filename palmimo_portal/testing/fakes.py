@@ -38,6 +38,9 @@ from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
     IDENTITY_UNAVAILABLE,
+    AppDataEntry,
+    AppDataPort,
+    AppDataUsage,
     AppRefKind,
     AppsLockTimeoutError,
     AppsState,
@@ -69,6 +72,7 @@ from palmimo_portal.ports import (
     LastKeyError,
     NetworkPort,
     NotConnectedError,
+    NotRegularFileError,
     PlatformBundleFetchError,
     PlatformBundleSource,
     PlatformCommandError,
@@ -462,16 +466,18 @@ class FakeStateStore(StateStore):
         self._update_state = state
 
     def read_apps_state(self) -> AppsState:
-        if self.apps_state_corrupt or self.apps_state_legacy:
-            return AppsState()
-        return self._apps_state
+        return self.read_apps_state_with_status()[0]
 
     def apps_state_file_state(self) -> AppsStateFileState:
+        return self.read_apps_state_with_status()[1]
+
+    def read_apps_state_with_status(self) -> tuple[AppsState, AppsStateFileState]:
         if self.apps_state_corrupt:
-            return AppsStateFileState.CORRUPT
+            return AppsState(), AppsStateFileState.CORRUPT
         if self.apps_state_legacy:
-            return AppsStateFileState.LEGACY
-        return AppsStateFileState.PRESENT if self._apps_state_written else AppsStateFileState.ABSENT
+            return AppsState(), AppsStateFileState.LEGACY
+        status = AppsStateFileState.PRESENT if self._apps_state_written else AppsStateFileState.ABSENT
+        return self._apps_state, status
 
     def write_apps_state(self, state: AppsState) -> None:
         self._apps_state = state
@@ -1179,6 +1185,72 @@ class FakeLocalAddressPort:
 
     def is_local_address(self, address: str) -> bool:
         return address in self.addresses
+
+
+@dataclass
+class FakeAppDataPort(AppDataPort):
+    paths: dict[Path, bytes | None] = field(default_factory=dict)
+    _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
+
+    def prepare(self, path: Path, *, repair: bool) -> None:
+        with self._lock:
+            if self.paths.get(path) is not None:
+                raise NotADirectoryError(path)
+            if repair:
+                self.paths[path] = None
+
+    def children(self, root: Path) -> list[Path]:
+        with self._lock:
+            return [path for path in self.paths if path.parent == root]
+
+    def move(self, source: Path, target: Path) -> bool:
+        with self._lock:
+            if source not in self.paths:
+                return False
+            for path in list(self.paths):
+                if path.is_relative_to(source):
+                    self.paths[target / path.relative_to(source)] = self.paths.pop(path)
+            return True
+
+    def purge(self, path: Path) -> None:
+        with self._lock:
+            for child in list(self.paths):
+                if child.is_relative_to(path):
+                    del self.paths[child]
+
+    def entries(self, root: Path, app_id: str, path: str) -> tuple[list[AppDataEntry], bool]:
+        directory = root / app_id / path
+        with self._lock:
+            if path and directory not in self.paths:
+                raise FileNotFoundError(directory)
+            if self.paths.get(directory) is not None:
+                raise NotADirectoryError(directory)
+            entries = [
+                AppDataEntry(child.name, "dir" if data is None else "file", len(data or b""), 0, True, True)
+                for child, data in self.paths.items()
+                if child.parent == directory
+            ]
+        return entries, False
+
+    def usage(self, root: Path, app_id: str) -> AppDataUsage:
+        with self._lock:
+            return AppDataUsage(
+                bytes=sum(
+                    len(data)
+                    for path, data in self.paths.items()
+                    if data is not None and path.is_relative_to(root / app_id)
+                )
+            )
+
+    def open_file(self, root: Path, app_id: str, path: str) -> tuple[BinaryIO, int]:
+        file = root / app_id / path
+        with self._lock:
+            if file not in self.paths:
+                raise FileNotFoundError(file)
+            data = self.paths[file]
+        if data is None:
+            raise NotRegularFileError(file)
+        return io.BytesIO(data), len(data)
 
 
 @dataclass(frozen=True)

@@ -106,7 +106,7 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.settings import BINDINGS_FILENAME, Settings, get_settings
 from palmimo_portal.version import portal_version
-from palmimo_portal.wiring import AdapterBundle, app_data_paths, build_adapters, telemetry_portal_version
+from palmimo_portal.wiring import AdapterBundle, build_adapters, telemetry_portal_version
 
 
 # The prefix every API router registers under. The SPA fallback route below
@@ -483,9 +483,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         if orphans_stopped:
             cleanup_staging_and_trash(ctx)
-        apps_state = adapters.state.read_apps_state()
-        # An unreadable or legacy ledger reads as empty; sweeping against it would trash every app.
-        apps_file_state = adapters.state.apps_state_file_state()
+        apps_state, apps_file_state = adapters.state.read_apps_state_with_status()
         if apps_file_state in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}:
             sweep_orphan_app_dirs(ctx, apps_state)
         elif apps_file_state is AppsStateFileState.LEGACY:
@@ -666,8 +664,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = get_settings()
 
-    data_dir, data_trash_dir = app_data_paths(settings)
-    settings = replace(settings, app_data_dir=data_dir, app_data_trash_dir=data_trash_dir)
     adapters = build_adapters(settings)
     always_allowed_hosts = frozenset({"localhost", "127.0.0.1"}) | settings.allowed_hosts
 

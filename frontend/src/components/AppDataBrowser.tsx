@@ -11,16 +11,15 @@ import {
 import { useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platform";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { Button } from "@/components/ui/button";
+import { supportsAppData } from "@/lib/appData";
 import { formatLocalTimestamp } from "@/lib/formatTimestamp";
-
-const APP_DATA_PLATFORM_VERSION = 15;
 
 export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: string) => void }) {
   const { t, i18n } = useTranslation();
   const [directory, setDirectory] = useState("");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const platform = useGetPlatformApiV1PlatformGet();
-  const needsPlatform = platform.data !== undefined && (platform.data.installed_version ?? 0) < APP_DATA_PLATFORM_VERSION;
+  const needsPlatform = platform.data !== undefined && !supportsAppData(platform.data.installed_version);
   const enabled = platform.data !== undefined && !platform.error && !needsPlatform;
   const usage = useGetAppDataUsageApiV1AppsIdDataUsageGet(id, { query: { enabled } });
   const listing = useGetAppDataEntriesApiV1AppsIdDataEntriesGet(id, { path: directory }, { query: { enabled } });

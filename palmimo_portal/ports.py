@@ -801,24 +801,15 @@ class StateStore(Protocol):
         ...
 
     def read_apps_state(self) -> AppsState:
-        """Return the persisted app ledger, defaulting to empty when absent.
+        """Return the app ledger, defaulting to empty when absent or invalid."""
+        ...
 
-        Unlike ``update.json``, a corrupt (present but unparseable) file is
-        never conflated with "no apps installed" here -- see
-        :meth:`apps_state_file_state`. Callers that skip that check first
-        and read a corrupt ledger as empty would make every installed app
-        vanish from the UI and stop autostart from ever firing.
-        """
+    def read_apps_state_with_status(self) -> tuple[AppsState, AppsStateFileState]:
+        """Read and classify one ledger snapshot for decisions that require a valid ledger."""
         ...
 
     def apps_state_file_state(self) -> AppsStateFileState:
-        """Classify ``apps.json`` as :attr:`AppsStateFileState.ABSENT`, :attr:`PRESENT`, or :attr:`CORRUPT`.
-
-        ``api/apps.py`` checks this before every apps-tab request; on
-        :attr:`~AppsStateFileState.CORRUPT` it answers 409
-        ``platform_state_corrupt`` for the whole apps tab rather than
-        guessing. Recovery is ``POST /apps/reset``.
-        """
+        """Classify the ledger without returning its contents."""
         ...
 
     def write_apps_state(self, state: AppsState) -> None:

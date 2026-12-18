@@ -11,11 +11,9 @@ this keeps.
 from __future__ import annotations
 
 import re
-import tempfile
 import threading
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 
 from palmimo_portal.adapters.app_data import DirectoryAppDataPort
 from palmimo_portal.adapters.clock import SystemClockPort
@@ -47,7 +45,6 @@ from palmimo_portal.adapters.telemetry import FileTelemetryConfigPort, FileTelem
 from palmimo_portal.adapters.telemetry_files import DirectoryTelemetryFilesPort
 from palmimo_portal.adapters.uv_port import SubprocessUvPort
 from palmimo_portal.adapters.wifi_qr_socket import WifiQrSocketClient
-from palmimo_portal.core.apps import new_job_id
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager, connect_legacy
 from palmimo_portal.ports import (
     AppDataPort,
@@ -82,8 +79,9 @@ from palmimo_portal.ports import (
     WifiQrClientFactory,
     WifiQrUnitPort,
 )
-from palmimo_portal.settings import DEFAULT_APP_DATA_DIR, DEFAULT_APP_DATA_TRASH_DIR, Settings
+from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import (
+    FakeAppDataPort,
     FakeAppUnitPort,
     FakeClockPort,
     FakeComitupServicePort,
@@ -172,15 +170,6 @@ class AdapterBundle:
     telemetry_files: TelemetryFilesPort
 
 
-def app_data_paths(settings: Settings) -> tuple[Path, Path]:
-    data, trash = settings.app_data_dir, settings.app_data_trash_dir
-    if settings.adapters == "fake" and (data == DEFAULT_APP_DATA_DIR or trash == DEFAULT_APP_DATA_TRASH_DIR):
-        base = Path(tempfile.gettempdir()) / f"palmimo-{new_job_id()}"
-        data = base / data.name if data == DEFAULT_APP_DATA_DIR else data
-        trash = base / trash.name if trash == DEFAULT_APP_DATA_TRASH_DIR else trash
-    return data, trash
-
-
 def build_adapters(settings: Settings) -> AdapterBundle:
     """Build the adapter bundle :func:`~palmimo_portal.api.app.create_app` wires into the app.
 
@@ -244,7 +233,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             git=FakeGitPort(),
             uv=FakeUvPort(),
             sync_unit=FakeSyncUnitPort(),
-            app_data=DirectoryAppDataPort(),
+            app_data=FakeAppDataPort(),
             disk=FakeDiskPort(),
             app_unit=FakeAppUnitPort(),
             run_dir=FakeRunDirPort(),

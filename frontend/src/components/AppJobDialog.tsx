@@ -11,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ProgressBar";
 import { appJobStepLabel } from "@/lib/appStatus";
@@ -86,7 +86,15 @@ export function AppJobDialog({
             </AlertDescription>
           </Alert>
         ) : job?.state === "done" ? (
-          <p role="status" className="text-sm">{completedMessage ?? t("apps.jobCompleted")}</p>
+          <>
+            <p role="status" className="text-sm">{completedMessage ?? t("apps.jobCompleted")}</p>
+            {job.error ? (
+              <Alert className="border-warning-border bg-warning-soft text-warning-foreground">
+                <AlertTitle>{t("apps.jobCleanupWarning")}</AlertTitle>
+                <AlertDescription className="[overflow-wrap:anywhere]">{job.error}</AlertDescription>
+              </Alert>
+            ) : null}
+          </>
         ) : (
           <div className="flex flex-col gap-2">
             <p className="text-sm">{appJobStepLabel(t, job?.step ?? null)}</p>

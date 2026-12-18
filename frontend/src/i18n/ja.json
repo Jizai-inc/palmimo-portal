@@ -551,6 +551,7 @@
     "jobStepRegister": "登録中",
     "jobClose": "閉じる",
     "jobCompleted": "完了しました",
+    "jobCleanupWarning": "削除できなかったファイルがあります",
     "defaultBadge": "デフォルト",
     "missingKeysBadge": "API キーが必要",
     "emptyStateBody": "公式アプリから始めるか、GitHub リポジトリや zip ファイルから自分のアプリを追加しましょう。"
@@ -613,6 +614,7 @@
   },
   "appData": {
     "title": "データ",
+    "deleteWarning": "アプリのデータも削除されます。残したいファイルは、先に「データ」セクションからダウンロードしてください。",
     "needsPlatform": "アプリのデータを表示するには基盤の更新が必要です",
     "usage": "使用量 {{size}}",
     "usageAtLeast": "使用量 {{size}} 以上",

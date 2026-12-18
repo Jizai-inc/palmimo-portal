@@ -25,9 +25,11 @@ import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from palmimo_portal.adapters.app_data import DirectoryAppDataPort
+from palmimo_portal.adapters.state import JsonFileStateStore
 from palmimo_portal.api.apps import _read_upload_bounded
 from palmimo_portal.api.errors import PortalError
-from palmimo_portal.core.app_data import APP_DATA_PLATFORM_VERSION
+from palmimo_portal.core.app_data import APP_DATA_PLATFORM_VERSION, sweep_app_data
 from palmimo_portal.core.periodic import run_git_check_sweep
 from palmimo_portal.ports import (
     AppJob,
@@ -133,6 +135,11 @@ def app(settings: Settings) -> FastAPI:
     from palmimo_portal.api.app import create_app
 
     return create_app(settings)
+
+
+@pytest.fixture
+def directory_app_data(app: FastAPI) -> None:
+    app.state.apps_job_context.app_data = DirectoryAppDataPort()
 
 
 def _authenticated_client(client: TestClient, adapters: FakeAdapterBundle) -> TestClient:
@@ -1577,6 +1584,7 @@ def _set_platform_version(adapters: FakeAdapterBundle, version: int) -> None:
     adapters.platform.installed = replace(installed, version=version)
 
 
+@pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("initial", ["missing", "wrong_mode", "old_platform", "symlink", "wrong_owner", "file"])
 def test_start_prepares_app_data_on_supported_platforms(
     client: TestClient, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch, initial: str
@@ -1624,6 +1632,134 @@ def _join_app_data_sweep() -> None:
             assert not thread.is_alive()
 
 
+@pytest.mark.parametrize("cleanup_still_fails", [True, False])
+def test_reinstall_does_not_inherit_bindings_after_delete_cleanup_fails(
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    cleanup_still_fails: bool,
+) -> None:
+    client = _authenticated_client(client, adapters)
+    assert _install_zip_with_required_key(client).json()["job"]["state"] == "done"
+    app_id = "zip.keyed"
+    adapters.secrets.set_secret("MY_KEY", "old-value")
+    adapters.secrets.write_bindings(app_id, {"API_KEY": "MY_KEY"})
+
+    def fail(app: str) -> None:
+        raise OSError("bindings cleanup failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapters.secrets, "delete_bindings", fail)
+        deleted = client.delete(f"/api/v1/apps/{app_id}", headers=CSRF_HEADERS).json()["job"]
+        assert deleted["state"] == "done"
+        assert deleted["error"]
+        assert app_id not in adapters.state.read_apps_state().apps
+        if cleanup_still_fails:
+            assert _install_zip_with_required_key(client).json()["job"]["state"] == "failed"
+            assert app_id not in adapters.state.read_apps_state().apps
+            return
+
+    assert _install_zip_with_required_key(client).json()["job"]["state"] == "done"
+    _touch_venv(settings, app_id)
+    response = client.post(f"/api/v1/apps/{app_id}/start", headers=CSRF_HEADERS)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "env_unbound"
+    assert app_id not in adapters.run_dir.written
+
+
+@pytest.mark.usefixtures("directory_app_data")
+@pytest.mark.parametrize("sweep", ["app_data", "app_code"])
+def test_startup_sweeps_preserve_installed_apps_when_the_first_ledger_read_fails(
+    app: FastAPI,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sweep: str,
+) -> None:
+    with TestClient(app) as client:
+        _join_app_data_sweep()
+        _authenticated_client(client, adapters)
+        assert _install_zip(client).json()["job"]["state"] == "done"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    store = JsonFileStateStore(state_dir)
+    store.write_apps_state(adapters.state.read_apps_state())
+    ctx = replace(app.state.apps_job_context, state=store)
+    _set_platform_version(adapters, APP_DATA_PLATFORM_VERSION)
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    data.mkdir(parents=True)
+    settings.app_data_trash_dir.mkdir()
+    read_text = Path.read_text
+    ledger_reads = 0
+
+    def read_once_unavailable(path: Path, *args: Any, **kwargs: Any) -> str:
+        nonlocal ledger_reads
+        if path == state_dir / "apps.json":
+            ledger_reads += 1
+            if ledger_reads == 1:
+                raise PermissionError(path)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_once_unavailable)
+    if sweep == "app_data":
+        sweep_app_data(ctx)
+        assert data.is_dir()
+    else:
+        monkeypatch.setattr(app.state, "adapters", replace(app.state.adapters, state=store))
+        with TestClient(app):
+            _join_app_data_sweep()
+        assert (settings.apps_dir / ZIP_TELEOP_ID).is_dir()
+
+    assert ZIP_TELEOP_ID in store.read_apps_state().apps
+
+
+def test_fake_reset_preserves_files_at_configured_app_data_paths(
+    client: TestClient, adapters: FakeAdapterBundle, settings: Settings
+) -> None:
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    _set_platform_version(adapters, APP_DATA_PLATFORM_VERSION)
+    data = settings.app_data_dir / ZIP_TELEOP_ID / "keep"
+    trash = settings.app_data_trash_dir / "old" / "keep"
+    for path in (data, trash):
+        path.parent.mkdir(parents=True)
+        path.write_text("keep")
+
+    response = client.post("/api/v1/apps/reset", headers=CSRF_HEADERS)
+
+    assert response.status_code == 202
+    assert data.is_file()
+    assert trash.is_file()
+
+
+@pytest.mark.usefixtures("directory_app_data")
+@pytest.mark.parametrize("root", ["missing", "read_only", "writable"])
+def test_app_data_precheck_requires_a_writable_root_when_app_directory_is_missing(
+    client: TestClient, adapters: FakeAdapterBundle, settings: Settings, root: str
+) -> None:
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    _set_platform_version(adapters, APP_DATA_PLATFORM_VERSION)
+    if root != "missing":
+        settings.app_data_dir.mkdir(mode=0o555 if root == "read_only" else 0o755)
+    try:
+        response = client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}/diagnostics")
+
+        assert response.status_code == 200
+        expected = "ok" if root == "writable" else "code=app_data_unavailable"
+        assert f"[precheck]\n{expected}\n" in response.text
+        assert not (settings.app_data_dir / ZIP_TELEOP_ID).exists()
+    finally:
+        if root == "read_only":
+            settings.app_data_dir.chmod(0o755)
+
+
+@pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("operation", ["delete", "reset", "startup", "reinstall"])
 @pytest.mark.parametrize("version, provisioned", [(15, True), (14, True), (14, False)])
 def test_app_data_cleanup_respects_platform_version(
@@ -1667,6 +1803,7 @@ def test_app_data_cleanup_respects_platform_version(
         assert sorted(child.name for child in trash.iterdir()) == expected
 
 
+@pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("ledger", ["present", "legacy", "corrupt"])
 def test_startup_sweeps_app_data_in_background_and_preserves_data_with_an_untrusted_ledger(
     app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch, ledger: str
@@ -1713,6 +1850,7 @@ def test_startup_sweeps_app_data_in_background_and_preserves_data_with_an_untrus
     assert orphan.exists() == (ledger != "present")
 
 
+@pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("stage", ["rename", "purge"])
 def test_delete_keeps_app_unregistered_and_reports_all_leftovers(
     app: FastAPI,
@@ -1752,6 +1890,7 @@ def test_delete_keeps_app_unregistered_and_reports_all_leftovers(
     assert str(settings.run_dir / ZIP_TELEOP_ID) in error
 
 
+@pytest.mark.usefixtures("directory_app_data")
 def test_delete_does_not_change_permissions_on_a_symlink_target(
     client: TestClient, adapters: FakeAdapterBundle, settings: Settings, tmp_path: Path
 ) -> None:
@@ -1776,6 +1915,7 @@ def test_delete_does_not_change_permissions_on_a_symlink_target(
             (entry / "readonly").chmod(0o755)
 
 
+@pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("outcome", ["removed", "removed_with_error", "remains"])
 def test_delete_uses_purge_unit_and_reports_only_data_that_remains(
     app: FastAPI,
@@ -1828,6 +1968,7 @@ def test_delete_uses_purge_unit_and_reports_only_data_that_remains(
         assert response.json()["job"]["error"] is None
 
 
+@pytest.mark.usefixtures("directory_app_data")
 def test_reset_reports_the_actual_paths_of_all_undeleted_app_data(
     app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1853,6 +1994,7 @@ def test_reset_reports_the_actual_paths_of_all_undeleted_app_data(
     assert set(response.json()["leftover_paths"]) == {str(path) for path in leftovers}
 
 
+@pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("stage", ["rename", "purge"])
 def test_reinstall_requires_stale_data_to_be_moved_out_of_the_app_data_root(
     app: FastAPI,
@@ -1890,7 +2032,9 @@ def test_reinstall_requires_stale_data_to_be_moved_out_of_the_app_data_root(
 
 
 @pytest.fixture
-def app_data_path(client: TestClient, adapters: FakeAdapterBundle, settings: Settings) -> Path:
+def app_data_path(
+    directory_app_data: None, client: TestClient, adapters: FakeAdapterBundle, settings: Settings
+) -> Path:
     _join_app_data_sweep()
     _authenticated_client(client, adapters)
     assert _install_zip(client).json()["job"]["state"] == "done"
@@ -1940,6 +2084,7 @@ def test_app_data_lists_invalid_names_as_unopenable(client: TestClient, app_data
         (b"a\xe3\x81\x82", 3, "a", False, True),
         (b"a\0b", 3, None, True, False),
         (b"a\xffb", 3, None, True, False),
+        pytest.param(b"\xe3", None, None, True, False, id="incomplete-utf8-at-eof"),
         (b"a" * (64 * 1024 + 1), None, "a" * (64 * 1024), False, True),
     ],
 )

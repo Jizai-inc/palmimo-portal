@@ -31,11 +31,11 @@ def is_app_data_path(path: str) -> bool:
     return not path or (is_relative_path(path) and not {"", "."}.intersection(path.split("/")))
 
 
-def decode_app_data_preview(data: bytes) -> str | None:
+def decode_app_data_preview(data: bytes, *, limited: bool) -> str | None:
     if b"\0" in data:
         return None
     try:
-        return codecs.getincrementaldecoder("utf-8")().decode(data, final=False)
+        return codecs.getincrementaldecoder("utf-8")().decode(data, final=not limited)
     except UnicodeDecodeError:
         return None
 
@@ -87,8 +87,8 @@ def clean_app_data(ctx: AppsJobContext, *, orphan_only: bool = False) -> list[st
 def _remove_orphan(ctx: AppsJobContext, child: Path) -> str | None:
     assert ctx.state is not None
     with ctx.state.lock_apps():
-        state = ctx.state.read_apps_state()
-        if child.name in state.apps or ctx.state.apps_state_file_state() not in {
+        state, status = ctx.state.read_apps_state_with_status()
+        if child.name in state.apps or status not in {
             AppsStateFileState.ABSENT,
             AppsStateFileState.PRESENT,
         }:

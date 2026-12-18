@@ -19,6 +19,22 @@ describe("AppJobDialog", () => {
     vi.useRealTimers();
   });
 
+  it("shows leftover paths as a warning when a delete job completes", async () => {
+    const detail = "could not remove /var/lib/palmimo/app-data-trash/jold";
+    server.use(
+      http.get("*/api/v1/apps/jobs/:jobId", () =>
+        HttpResponse.json({ id: "job-1", kind: "delete", state: "done", error: detail }),
+      ),
+    );
+
+    renderWithProviders(<AppJobDialog jobId="job-1" title="palmimo-teleop" onClose={vi.fn()} onDone={vi.fn()} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.getByRole("status")).toHaveTextContent("Completed");
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
   it("shows a terminal message and stops polling when the job endpoint answers 404", async () => {
     let callCount = 0;
     server.use(

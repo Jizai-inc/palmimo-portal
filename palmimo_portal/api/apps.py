@@ -558,12 +558,13 @@ class LogsResponse(BaseModel):
 _INVOCATION_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 
 
-def _ensure_not_corrupt(state_store: StateStore) -> None:
-    file_state = state_store.apps_state_file_state()
+def _ensure_not_corrupt(state_store: StateStore) -> AppsState:
+    state, file_state = state_store.read_apps_state_with_status()
     if file_state is AppsStateFileState.CORRUPT:
         raise PortalError(409, "platform_state_corrupt")
     if file_state is AppsStateFileState.LEGACY:
         raise PortalError(409, "ledger_legacy")
+    return state
 
 
 def _ensure_no_portal_update_in_progress(state_store: StateStore) -> None:
@@ -1683,8 +1684,7 @@ def _app_data_available(
     state_store: StateStore = Depends(get_state_store),
     ctx: AppsJobContext = Depends(get_apps_job_context),
 ) -> bool:
-    _ensure_not_corrupt(state_store)
-    if id not in state_store.read_apps_state().apps:
+    if id not in _ensure_not_corrupt(state_store).apps:
         raise PortalError(404, "app_not_found")
     return app_data_supported(ctx)
 
@@ -1747,9 +1747,10 @@ def get_app_data_content(
             raise PortalError(404, "app_data_not_found")
         handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
         with handle:
-            data = handle.read(max_bytes)
-    text = decode_app_data_preview(data)
-    return AppDataContentResponse(path=path, size=size, text=text, binary=text is None, limited=len(data) < size)
+            data = handle.read(max_bytes + 1)
+    limited = len(data) > max_bytes
+    text = decode_app_data_preview(data[:max_bytes], limited=limited)
+    return AppDataContentResponse(path=path, size=size, text=text, binary=text is None, limited=limited)
 
 
 @router.get(

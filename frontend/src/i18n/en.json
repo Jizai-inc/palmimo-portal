@@ -551,6 +551,7 @@
     "jobStepRegister": "Registering",
     "jobClose": "Close",
     "jobCompleted": "Completed",
+    "jobCleanupWarning": "Some files could not be removed",
     "defaultBadge": "Default",
     "missingKeysBadge": "Needs API key",
     "emptyStateBody": "Start with an official app, or add your own from a GitHub repository or zip file."
@@ -613,6 +614,7 @@
   },
   "appData": {
     "title": "Data",
+    "deleteWarning": "App data will also be deleted. Download any files you want to keep from the Data section first.",
     "needsPlatform": "Update the device platform to view app data.",
     "usage": "Disk usage {{size}}",
     "usageAtLeast": "Disk usage at least {{size}}",

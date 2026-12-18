@@ -22,6 +22,7 @@ import {
   useUpdateAppApiV1AppsNameUpdatePost,
   useUpdateCheckApiV1AppsNameUpdateCheckPost,
 } from "@/api/generated/apps/apps";
+import { useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platform";
 import { useListSecretsApiV1SecretsGet } from "@/api/generated/secrets/secrets";
 import { getGetStatusApiV1SystemStatusGetQueryKey } from "@/api/generated/system/system";
 import type { PublicUpdateSourceInfo, AppDetailResponse, ParamSpecInfo, SourceUpdateRequestRefKind } from "@/api/generated/models";
@@ -46,6 +47,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { supportsAppData } from "@/lib/appData";
 import { appStatusLabel, appStatusTone, isAppStatusBusy, shouldPollAppStatus } from "@/lib/appStatus";
 import { appText } from "@/lib/appText";
 import { deviceLabel } from "@/lib/deviceLabel";
@@ -59,6 +61,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
 
   const [job, setJob] = useState<{ id: string; kind: "update" | "delete" } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const { data: platform } = useGetPlatformApiV1PlatformGet(undefined, { query: { enabled: deleteOpen } });
   // Set once a delete is confirmed and never cleared for this mount -- unlike `job` (cleared when
   // the dialog closes), this is what keeps the app-detail query disabled for the rest of a delete
   // even after "Close" (closing does not cancel the job).
@@ -220,7 +223,10 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("appDetail.deleteDialogTitle", { name: app.name })}</AlertDialogTitle>
-            <AlertDialogDescription>{t("appDetail.deleteDialogBody")}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {t("appDetail.deleteDialogBody")}
+              {supportsAppData(platform?.installed_version) ? ` ${t("appData.deleteWarning")}` : null}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <ApiErrorAlert error={deleteApp.error} />
           <AlertDialogFooter>

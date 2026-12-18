@@ -36,7 +36,7 @@ the updater downloads and swaps into place (see [Releasing](releasing.md)).
 
 ## Face display
 
-Portal requires platform bundle version 14 or newer. Update the platform
+Portal requires platform bundle version 15 or newer. Update the platform
 from Settings → Software update if app installation or startup reports
 `platform_not_ready`.
 

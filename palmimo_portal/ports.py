@@ -1451,6 +1451,27 @@ class AppUnitPort(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class AppDataEntry:
+    name: str
+    kind: Literal["file", "dir", "symlink", "other"]
+    size: int
+    modified_at: float
+    readable: bool
+    openable: bool
+
+
+@dataclass(frozen=True)
+class AppDataUsage:
+    bytes: int = 0
+    truncated: bool = False
+    unreadable_dirs: int = 0
+
+
+class NotRegularFileError(Exception):
+    pass
+
+
 class AppDataPort(Protocol):
     def prepare(self, path: Path, *, repair: bool) -> None: ...
 
@@ -1462,6 +1483,14 @@ class AppDataPort(Protocol):
 
     def purge(self, path: Path) -> None:
         """Raise if the quarantined path remains."""
+        ...
+
+    def entries(self, root: Path, app_id: str, path: str) -> tuple[list[AppDataEntry], bool]: ...
+
+    def usage(self, root: Path, app_id: str) -> AppDataUsage: ...
+
+    def open_file(self, root: Path, app_id: str, path: str) -> tuple[BinaryIO, int]:
+        """Return a caller-owned handle and the size at open."""
         ...
 
 

@@ -31,6 +31,7 @@ starting a job.
 
 from __future__ import annotations
 
+import errno
 import functools
 import logging
 import os
@@ -38,13 +39,15 @@ import re
 import shutil
 import socket
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, NoReturn, cast
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import (
     BaseModel,
     Field,
@@ -73,8 +76,16 @@ from palmimo_portal.api.deps import (
     require_full_session,
     require_provisioned,
 )
+from palmimo_portal.api.downloads import file_download
 from palmimo_portal.api.errors import PortalError
 from palmimo_portal.core import apps_jobs
+from palmimo_portal.core.app_data import (
+    DEFAULT_APP_DATA_PREVIEW_BYTES,
+    MAX_APP_DATA_PREVIEW_BYTES,
+    app_data_supported,
+    decode_app_data_preview,
+    is_app_data_path,
+)
 from palmimo_portal.core.apps import (
     InvalidGitSourceError,
     app_namespace,
@@ -142,6 +153,8 @@ from palmimo_portal.core.public_catalog import (
 from palmimo_portal.core.secrets import collect_registered_secret_values, mask_known_values
 from palmimo_portal.ports import (
     AdapterUnavailableError,
+    AppDataEntry,
+    AppDataUsage,
     AppExistsError,
     AppJob,
     AppNotFoundError,
@@ -160,6 +173,7 @@ from palmimo_portal.ports import (
     IdentityStore,
     InvalidManifestSourceError,
     JournalPort,
+    NotRegularFileError,
     PolkitDeniedError,
     RunDirPort,
     RunLockTimeoutError,
@@ -1640,6 +1654,120 @@ def put_source(
     new_state = state_store.update_apps_state(update)
     new_record = new_state.apps[name]
     return _detail(new_record, new_state, ctx, secrets, app_unit, deps, _request_host(request))
+
+
+class AppDataEntriesResponse(BaseModel):
+    available: bool
+    path: str
+    entries: list[AppDataEntry]
+    truncated: bool
+
+
+class AppDataUsageResponse(BaseModel):
+    available: bool
+    bytes: int
+    truncated: bool
+    unreadable_dirs: int
+
+
+class AppDataContentResponse(BaseModel):
+    path: str
+    size: int
+    text: str | None = None
+    binary: bool
+    limited: bool
+
+
+def _app_data_available(
+    id: str,
+    state_store: StateStore = Depends(get_state_store),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> bool:
+    _ensure_not_corrupt(state_store)
+    if id not in state_store.read_apps_state().apps:
+        raise PortalError(404, "app_not_found")
+    return app_data_supported(ctx)
+
+
+@contextmanager
+def _app_data_errors(path: str = "") -> Iterator[None]:
+    if not is_app_data_path(path):
+        raise PortalError(422, "validation_error", location="path", reason="invalid_relative_path")
+    try:
+        yield
+    except FileNotFoundError:
+        raise PortalError(404, "app_data_not_found") from None
+    except PermissionError:
+        raise PortalError(403, "app_data_unreadable") from None
+    except NotRegularFileError:
+        raise PortalError(422, "app_data_not_a_file") from None
+    except NotADirectoryError:
+        raise PortalError(422, "app_data_not_a_dir") from None
+    except OSError as error:
+        if error.errno in {errno.ELOOP, errno.ENAMETOOLONG}:
+            raise PortalError(422, "validation_error", location="path", reason="invalid_relative_path") from None
+        raise
+
+
+@router.get("/{id}/data/entries")
+def get_app_data_entries(
+    id: str,
+    path: str = "",
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> AppDataEntriesResponse:
+    with _app_data_errors(path):
+        entries, truncated = ctx.app_data_port.entries(ctx.app_data_dir, id, path) if available else ([], False)
+    return AppDataEntriesResponse(available=available, path=path, entries=entries, truncated=truncated)
+
+
+@router.get("/{id}/data/usage")
+def get_app_data_usage(
+    id: str,
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> AppDataUsageResponse:
+    with _app_data_errors():
+        usage = ctx.app_data_port.usage(ctx.app_data_dir, id) if available else AppDataUsage()
+    return AppDataUsageResponse(
+        available=available, bytes=usage.bytes, truncated=usage.truncated, unreadable_dirs=usage.unreadable_dirs
+    )
+
+
+@router.get("/{id}/data/content", response_model_exclude_none=True)
+def get_app_data_content(
+    id: str,
+    path: str = "",
+    max_bytes: int = Query(default=DEFAULT_APP_DATA_PREVIEW_BYTES, ge=1, le=MAX_APP_DATA_PREVIEW_BYTES, alias="bytes"),
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> AppDataContentResponse:
+    with _app_data_errors(path):
+        if not available:
+            raise PortalError(404, "app_data_not_found")
+        handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
+        with handle:
+            data = handle.read(max_bytes)
+    text = decode_app_data_preview(data)
+    return AppDataContentResponse(path=path, size=size, text=text, binary=text is None, limited=len(data) < size)
+
+
+@router.get(
+    "/{id}/data/download",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"application/octet-stream": {}}}},
+)
+def download_app_data(
+    id: str,
+    path: str = "",
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> StreamingResponse:
+    with _app_data_errors(path):
+        if not available:
+            raise PortalError(404, "app_data_not_found")
+        handle, _ = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
+    return file_download(handle, path, "application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{name}/logs")

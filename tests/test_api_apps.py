@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import threading
 import time
 import zipfile
 from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,7 @@ from starlette.testclient import TestClient
 
 from palmimo_portal.api.apps import _read_upload_bounded
 from palmimo_portal.api.errors import PortalError
+from palmimo_portal.core.app_data import APP_DATA_PLATFORM_VERSION
 from palmimo_portal.core.periodic import run_git_check_sweep
 from palmimo_portal.ports import (
     AppJob,
@@ -1884,3 +1887,233 @@ def test_reinstall_requires_stale_data_to_be_moved_out_of_the_app_data_root(
         assert ZIP_TELEOP_ID in adapters.state.read_apps_state().apps
         assert not data.exists()
         assert len(list(settings.app_data_trash_dir.iterdir())) == 1
+
+
+@pytest.fixture
+def app_data_path(client: TestClient, adapters: FakeAdapterBundle, settings: Settings) -> Path:
+    _join_app_data_sweep()
+    _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    _set_platform_version(adapters, APP_DATA_PLATFORM_VERSION)
+    return settings.app_data_dir / ZIP_TELEOP_ID
+
+
+APP_DATA_URL = f"/api/v1/apps/{ZIP_TELEOP_ID}/data"
+
+
+@pytest.mark.parametrize("path", ["../outside", "/outside", ".", "a/./b", "a//b", "a/", "link/file", "bad\nname"])
+@pytest.mark.parametrize("endpoint", ["entries", "content", "download"])
+def test_app_data_rejects_invalid_paths(client: TestClient, app_data_path: Path, path: str, endpoint: str) -> None:
+    app_data_path.mkdir(parents=True)
+    (app_data_path / "link").symlink_to(app_data_path.parent, target_is_directory=True)
+
+    response = client.get(f"{APP_DATA_URL}/{endpoint}", params={"path": path})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+@pytest.mark.parametrize("name", [b"invalid-\xff", b"invalid-\n"])
+def test_app_data_lists_invalid_names_as_unopenable(client: TestClient, app_data_path: Path, name: bytes) -> None:
+    app_data_path.mkdir(parents=True)
+    try:
+        with open(os.fsencode(app_data_path) + b"/" + name, "wb") as handle:
+            handle.write(b"abc")
+    except OSError as error:
+        if sys.platform == "darwin" and not name.isascii() and error.errno in {errno.EPERM, errno.EILSEQ}:
+            pytest.skip("filesystem requires UTF-8 filenames")
+        raise
+
+    response = client.get(f"{APP_DATA_URL}/entries")
+
+    assert response.status_code == 200
+    [entry] = response.json()["entries"]
+    assert entry["name"] == "invalid-\ufffd"
+    assert entry["kind"] == "file"
+    assert entry["size"] == 3
+    assert entry["openable"] is False
+
+
+@pytest.mark.parametrize(
+    "data,limit,expected_text,binary,limited",
+    [
+        (b"a\xe3\x81\x82", 3, "a", False, True),
+        (b"a\0b", 3, None, True, False),
+        (b"a\xffb", 3, None, True, False),
+        (b"a" * (64 * 1024 + 1), None, "a" * (64 * 1024), False, True),
+    ],
+)
+def test_app_data_content_detects_binary_in_the_preview(
+    client: TestClient,
+    app_data_path: Path,
+    data: bytes,
+    limit: int | None,
+    expected_text: str | None,
+    binary: bool,
+    limited: bool,
+) -> None:
+    app_data_path.mkdir(parents=True)
+    (app_data_path / "data").write_bytes(data)
+    params: dict[str, str | int] = {"path": "data"}
+    if limit is not None:
+        params["bytes"] = limit
+
+    response = client.get(f"{APP_DATA_URL}/content", params=params)
+
+    assert response.status_code == 200
+    expected = {"path": "data", "size": len(data), "binary": binary, "limited": limited}
+    assert response.json() == (expected if expected_text is None else {**expected, "text": expected_text})
+
+
+@pytest.mark.parametrize("limit", [0, 1024 * 1024 + 1])
+def test_app_data_content_rejects_out_of_range_limits(client: TestClient, app_data_path: Path, limit: int) -> None:
+    app_data_path.mkdir(parents=True)
+    (app_data_path / "data").touch()
+
+    response = client.get(f"{APP_DATA_URL}/content", params={"path": "data", "bytes": limit})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_app_data_reports_unreadable_files(client: TestClient, app_data_path: Path) -> None:
+    app_data_path.mkdir(parents=True)
+    path = app_data_path / "private"
+    path.touch(mode=0)
+    if os.access(path, os.R_OK):
+        pytest.skip("process bypasses file permissions")
+
+    response = client.get(f"{APP_DATA_URL}/entries")
+
+    assert response.status_code == 200
+    [entry] = response.json()["entries"]
+    assert entry["readable"] is False
+    for endpoint in ("content", "download"):
+        response = client.get(f"{APP_DATA_URL}/{endpoint}", params={"path": "private"})
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "app_data_unreadable"
+
+
+@pytest.mark.parametrize(
+    "endpoint,limit,count",
+    [("entries", 1000, 1000), ("entries", 1000, 1001), ("usage", 10000, 9999), ("usage", 10000, 10000)],
+)
+def test_app_data_truncates_at_the_entry_limit(
+    client: TestClient, app_data_path: Path, endpoint: str, limit: int, count: int
+) -> None:
+    app_data_path.mkdir(parents=True)
+    for i in range(count):
+        (app_data_path / f"file-{i}").touch()
+
+    response = client.get(f"{APP_DATA_URL}/{endpoint}")
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["truncated"] is (count > limit if endpoint == "entries" else count >= limit)
+    if endpoint == "entries":
+        with os.scandir(app_data_path) as entries:
+            assert [entry["name"] for entry in result["entries"]] == [entry.name for entry in islice(entries, limit)]
+
+
+@pytest.mark.parametrize("version_offset,available", [(-1, False), (0, True)])
+def test_app_data_availability_uses_the_platform_version(
+    client: TestClient, adapters: FakeAdapterBundle, app_data_path: Path, version_offset: int, available: bool
+) -> None:
+    _set_platform_version(adapters, APP_DATA_PLATFORM_VERSION + version_offset)
+    app_data_path.parent.mkdir()
+    if not available:
+        app_data_path.mkdir()
+        (app_data_path / "file").write_text("old platform data")
+
+    entries = client.get(f"{APP_DATA_URL}/entries")
+    usage = client.get(f"{APP_DATA_URL}/usage")
+
+    assert entries.status_code == usage.status_code == 200
+    assert entries.json() == {"available": available, "path": "", "entries": [], "truncated": False}
+    assert usage.json() == {"available": available, "bytes": 0, "truncated": False, "unreadable_dirs": 0}
+
+
+def test_app_data_usage_counts_allocated_blocks_and_skips_unreadable_directories(
+    client: TestClient, app_data_path: Path
+) -> None:
+    nested = app_data_path / "nested"
+    nested.mkdir(parents=True)
+    sparse = nested / "sparse"
+    with sparse.open("wb") as handle:
+        handle.seek(1024 * 1024)
+        handle.write(b"x")
+    (app_data_path / "hardlink").hardlink_to(sparse)
+    unreadable = app_data_path / "private"
+    unreadable.mkdir()
+    (unreadable / "hidden").write_bytes(b"hidden")
+    unreadable.chmod(0)
+    try:
+        if os.access(unreadable, os.R_OK):
+            pytest.skip("process bypasses directory permissions")
+        response = client.get(f"{APP_DATA_URL}/usage")
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "available": True,
+            "bytes": (nested.stat().st_blocks + sparse.stat().st_blocks) * 512,
+            "truncated": False,
+            "unreadable_dirs": 1,
+        }
+    finally:
+        unreadable.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    "endpoint,path,status,code",
+    [
+        ("entries", "file", 422, "app_data_not_a_dir"),
+        ("entries", "missing", 404, "app_data_not_found"),
+        ("content", "missing", 404, "app_data_not_found"),
+        ("content", "dir", 422, "app_data_not_a_file"),
+        ("download", "fifo", 422, "app_data_not_a_file"),
+        ("download", "link", 422, "validation_error"),
+    ],
+)
+def test_app_data_reports_missing_paths_and_wrong_types(
+    client: TestClient, app_data_path: Path, endpoint: str, path: str, status: int, code: str
+) -> None:
+    app_data_path.mkdir(parents=True)
+    (app_data_path / "file").touch()
+    (app_data_path / "dir").mkdir()
+    (app_data_path / "link").symlink_to("file")
+    os.mkfifo(app_data_path / "fifo")
+
+    response = client.get(f"{APP_DATA_URL}/{endpoint}", params={"path": path})
+
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == code
+
+
+def test_app_data_requires_an_app_ledger_entry(client: TestClient, app_data_path: Path) -> None:
+    orphan = app_data_path.with_name("zip.orphan")
+    orphan.mkdir(parents=True)
+
+    response = client.get("/api/v1/apps/zip.orphan/data/entries", params={"path": "../invalid"})
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "app_not_found"
+
+
+@pytest.mark.parametrize(
+    "filename,disposition", [("page.html", 'filename="page.html"'), ("a b.html", "filename*=utf-8''a%20b.html")]
+)
+def test_app_data_download_serves_an_octet_stream_attachment(
+    client: TestClient, app_data_path: Path, filename: str, disposition: str
+) -> None:
+    directory = app_data_path / "nested"
+    directory.mkdir(parents=True)
+    data = b"<script></script>" + bytes(range(256))
+    (directory / filename).write_bytes(data)
+
+    response = client.get(f"{APP_DATA_URL}/download", params={"path": f"nested/{filename}"})
+
+    assert response.status_code == 200
+    assert response.headers["Content-Type"] == "application/octet-stream"
+    assert response.headers["Content-Disposition"] == f"attachment; {disposition}"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.content == data

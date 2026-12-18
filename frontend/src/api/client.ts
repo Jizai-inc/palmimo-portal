@@ -69,6 +69,9 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
   });
 
   const contentType = response.headers.get("content-type") ?? "";
+  if (response.ok && contentType.startsWith("application/octet-stream")) {
+    return (await response.blob()) as T;
+  }
   const body: unknown = contentType.includes("application/json") ? await response.json() : await response.text();
 
   if (!response.ok) {

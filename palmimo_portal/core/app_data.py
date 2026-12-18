@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import codecs
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from palmimo_portal.core.relative_paths import is_relative_path
 from palmimo_portal.ports import AppsStateFileState
 
 
@@ -19,6 +21,23 @@ logger = logging.getLogger("palmimo_portal")
 def app_data_supported(ctx: AppsJobContext) -> bool:
     installed = ctx.platform.read_installed() if ctx.platform is not None else None
     return installed is not None and installed.version >= APP_DATA_PLATFORM_VERSION
+
+
+DEFAULT_APP_DATA_PREVIEW_BYTES = 64 * 1024
+MAX_APP_DATA_PREVIEW_BYTES = 1024 * 1024
+
+
+def is_app_data_path(path: str) -> bool:
+    return not path or (is_relative_path(path) and not {"", "."}.intersection(path.split("/")))
+
+
+def decode_app_data_preview(data: bytes) -> str | None:
+    if b"\0" in data:
+        return None
+    try:
+        return codecs.getincrementaldecoder("utf-8")().decode(data, final=False)
+    except UnicodeDecodeError:
+        return None
 
 
 def trash_app_data(ctx: AppsJobContext, source: Path) -> Path | None:

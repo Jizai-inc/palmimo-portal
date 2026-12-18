@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
+from palmimo_portal.core.app_data import app_data_supported
 from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
 from palmimo_portal.core.manifest import (
@@ -135,6 +136,11 @@ class VenvMissingError(AppStartError):
 class PlatformNotReadyError(AppStartError):
     def __init__(self) -> None:
         super().__init__("platform_not_ready")
+
+
+class AppDataUnavailableError(AppStartError):
+    def __init__(self) -> None:
+        super().__init__("app_data_unavailable")
 
 
 @dataclass(frozen=True)
@@ -287,6 +293,16 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
     )
 
 
+def _prepare_app_data(ctx: AppsJobContext, name: str, *, repair: bool) -> None:
+    if app_data_supported(ctx):
+        try:
+            ctx.app_data_port.prepare(ctx.app_data_dir / name, repair=repair)
+        except OSError as error:
+            if repair:
+                logger.warning("apps: app data unavailable name=%s: %s", name, error)
+            raise AppDataUnavailableError() from error
+
+
 @dataclass(frozen=True)
 class PrecheckResult:
     """The would-be outcome of :func:`start_app`'s prechecks, without starting anything.
@@ -312,6 +328,7 @@ def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
     """
     try:
         _run_prechecks(deps, name, host=host)
+        _prepare_app_data(deps.apps_job_ctx, name, repair=False)
     except AppNotFoundError:
         return PrecheckResult(ok=False, code="app_not_found")
     except AppStartError as error:
@@ -326,6 +343,7 @@ def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
 
 def _start_app_locked(deps: StartDeps, name: str, *, host: str) -> None:
     plan = _run_prechecks(deps, name, host=host)
+    _prepare_app_data(deps.apps_job_ctx, name, repair=True)
     deps.before_start(plan.devices)
     device_specs = [spec for device in plan.devices for spec in DEVICE_ALLOW_SPECS[device]]
 

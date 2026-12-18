@@ -32,11 +32,11 @@ from palmimo_portal.ports import (
     SecretsStore,
     UnknownSecretNameError,
 )
+from palmimo_portal.settings import BINDINGS_FILENAME
 
 
 _SCHEMA_VERSION = 1
 VALUES_FILENAME = "values.json"
-BINDINGS_FILENAME = "bindings.json"
 GIT_CREDENTIALS_FILENAME = "git_credentials.json"
 
 

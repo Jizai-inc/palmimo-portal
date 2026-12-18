@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from palmimo_portal.core.app_data import app_data_supported, clean_app_data
 from palmimo_portal.core.apps_jobs import AppsJobContext, purge_path
 from palmimo_portal.core.apps_start import RUNNING_ACTIVE_STATES
 from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
@@ -112,6 +113,9 @@ def reset_platform(
 
     deleted = [str(ctx.apps_dir), str(ctx.uv_cache_dir)]
     leftover_paths: list[str] = []
+    if app_data_supported(ctx):
+        deleted.extend((str(ctx.app_data_dir), str(ctx.app_data_trash_dir)))
+        leftover_paths.extend(clean_app_data(ctx))
     leftover_paths.extend(_clear_staging_or_trash(ctx, ctx.staging_dir))
     leftover_paths.extend(_clear_staging_or_trash(ctx, ctx.trash_dir))
     for tree in (ctx.apps_dir, ctx.uv_cache_dir):

@@ -1135,7 +1135,7 @@ class FakeRunDirPort(RunDirPort):
             raise self.raise_on_write
         self.written[name] = {"env": dict(env), "argv": list(argv), "cwd": cwd, "project": project, "python": python}
 
-    def remove(self, name: str) -> None:
+    def remove(self, name: str, *, strict: bool = False) -> None:
         self.written.pop(name, None)
 
     def remove_all(self) -> None:

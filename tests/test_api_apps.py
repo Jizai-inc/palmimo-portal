@@ -6,11 +6,17 @@ import asyncio
 import dataclasses
 import io
 import json
+import os
+import re
+import shutil
+import stat
+import sys
 import threading
 import time
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -110,6 +116,10 @@ def settings(tmp_path: Path) -> Settings:
         static_dir=tmp_path / "static-not-built",
         apps_dir=tmp_path / "apps",
         uv_cache_dir=tmp_path / "uv-cache",
+        app_data_dir=tmp_path / "app-data",
+        app_data_trash_dir=tmp_path / "app-data-trash",
+        secrets_dir=tmp_path / "secrets",
+        run_dir=tmp_path / "run",
         platform_dir=platform_dir,
         apps_run_in_thread=False,
     )
@@ -1556,3 +1566,321 @@ def test_deprecated_autostart_enable_keeps_at_most_one_app_on(client: TestClient
 
     apps = adapters.state.read_apps_state().apps
     assert (apps["zip.app-a"].autostart, apps["zip.app-b"].autostart) == (False, True)
+
+
+def _set_platform_version(adapters: FakeAdapterBundle, version: int) -> None:
+    installed = adapters.platform.installed
+    assert installed is not None
+    adapters.platform.installed = replace(installed, version=version)
+
+
+@pytest.mark.parametrize("initial", ["missing", "wrong_mode", "old_platform", "symlink", "wrong_owner", "file"])
+def test_start_prepares_app_data_on_supported_platforms(
+    client: TestClient, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch, initial: str
+) -> None:
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    _set_platform_version(adapters, 14 if initial == "old_platform" else 15)
+    if initial != "old_platform":
+        data.parent.mkdir()
+    if initial in {"wrong_mode", "wrong_owner"}:
+        data.mkdir(mode=0o700)
+    if initial == "symlink":
+        data.symlink_to(settings.apps_dir / ZIP_TELEOP_ID, target_is_directory=True)
+    if initial == "wrong_owner":
+        monkeypatch.setattr("palmimo_portal.adapters.app_data.getuid", lambda: data.lstat().st_uid + 1)
+    if initial == "file":
+        data.touch()
+
+    response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", headers=CSRF_HEADERS)
+
+    if initial in {"symlink", "wrong_owner", "file"}:
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "app_data_unavailable"
+        assert not adapters.app_unit.start_calls
+        assert ZIP_TELEOP_ID not in adapters.run_dir.written
+    else:
+        assert response.status_code == 202
+        assert adapters.app_unit.start_calls == [ZIP_TELEOP_ID]
+        if initial == "old_platform":
+            assert not settings.app_data_dir.exists()
+            assert not settings.app_data_trash_dir.exists()
+        else:
+            assert data.is_dir()
+            assert stat.S_IMODE(data.stat().st_mode) == (0o770 if sys.platform == "darwin" else 0o2770)
+            assert data.stat().st_uid == os.getuid()
+
+
+def _join_app_data_sweep() -> None:
+    for thread in threading.enumerate():
+        if thread.name == "palmimo-app-data-sweep":
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("operation", ["delete", "reset", "startup", "reinstall"])
+@pytest.mark.parametrize("version, provisioned", [(15, True), (14, True), (14, False)])
+def test_app_data_cleanup_respects_platform_version(
+    app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, operation: str, version: int, provisioned: bool
+) -> None:
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    trash = settings.app_data_trash_dir
+    _set_platform_version(adapters, version)
+    if operation == "startup" and provisioned:
+        data.mkdir(parents=True)
+        (trash / "jold").mkdir(parents=True)
+
+    with TestClient(app) as client:
+        _join_app_data_sweep()
+        if operation != "startup":
+            client = _authenticated_client(client, adapters)
+            if operation == "delete":
+                assert _install_zip(client).json()["job"]["state"] == "done"
+            if provisioned:
+                data.mkdir(parents=True)
+                trash.mkdir()
+                if operation == "reset":
+                    (trash / "jold").mkdir()
+            if operation == "reinstall":
+                assert _install_zip(client).json()["job"]["state"] == "done"
+            elif operation == "reset":
+                response = client.post("/api/v1/apps/reset", headers=CSRF_HEADERS)
+                assert response.status_code == 202
+                for root in (data.parent, trash):
+                    assert (str(root) in response.json()["paths"]) == (version == 15)
+            else:
+                response = client.delete(f"/api/v1/apps/{ZIP_TELEOP_ID}", headers=CSRF_HEADERS)
+                assert response.status_code == 202
+                assert response.json()["job"]["error"] is None
+
+    assert data.exists() == (provisioned and version < 15)
+    assert settings.app_data_dir.exists() == provisioned
+    assert trash.exists() == provisioned
+    if provisioned:
+        expected = ["jold"] if version < 15 and operation in {"startup", "reset"} else []
+        assert sorted(child.name for child in trash.iterdir()) == expected
+
+
+@pytest.mark.parametrize("ledger", ["present", "legacy", "corrupt"])
+def test_startup_sweeps_app_data_in_background_and_preserves_data_with_an_untrusted_ledger(
+    app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch, ledger: str
+) -> None:
+    with TestClient(app) as client:
+        _join_app_data_sweep()
+        _authenticated_client(client, adapters)
+        assert _install_zip(client).json()["job"]["state"] == "done"
+
+    _set_platform_version(adapters, 15)
+    adapters.state.apps_state_legacy = ledger == "legacy"
+    adapters.state.apps_state_corrupt = ledger == "corrupt"
+    installed = settings.app_data_dir / ZIP_TELEOP_ID
+    installed.mkdir(parents=True)
+    orphan = settings.app_data_dir / "zip.orphan"
+    orphan.mkdir()
+    stale = settings.app_data_trash_dir / "jstale"
+    stale.mkdir(parents=True)
+    entered = threading.Event()
+    release = threading.Event()
+    port = app.state.apps_job_context.app_data_port
+    purge = port.purge
+
+    def pause_purge(path: Path) -> None:
+        if path == stale:
+            entered.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("startup blocked on app data purge")
+        purge(path)
+
+    monkeypatch.setattr(port, "purge", pause_purge)
+    try:
+        with TestClient(app):
+            assert entered.wait(timeout=5)
+            assert stale.is_dir()
+            assert orphan.is_dir()
+            release.set()
+            _join_app_data_sweep()
+    finally:
+        release.set()
+
+    assert not stale.exists()
+    assert installed.is_dir()
+    assert orphan.exists() == (ledger != "present")
+
+
+@pytest.mark.parametrize("stage", ["rename", "purge"])
+def test_delete_keeps_app_unregistered_and_reports_all_leftovers(
+    app: FastAPI,
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    _set_platform_version(adapters, 15)
+    source = settings.app_data_dir / ZIP_TELEOP_ID
+    source.mkdir(parents=True)
+    settings.app_data_trash_dir.mkdir()
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(adapters.secrets, "delete_bindings", fail)
+    monkeypatch.setattr(adapters.run_dir, "remove", fail)
+    ctx = app.state.apps_job_context
+    monkeypatch.setattr(ctx.app_data_port, "move" if stage == "rename" else "purge", fail)
+
+    response = client.delete(f"/api/v1/apps/{ZIP_TELEOP_ID}", headers=CSRF_HEADERS)
+
+    assert response.status_code == 202
+    assert ZIP_TELEOP_ID not in adapters.state.read_apps_state().apps
+    assert not (settings.apps_dir / ZIP_TELEOP_ID).exists()
+    data_leftover = source if stage == "rename" else next(settings.app_data_trash_dir.iterdir())
+    assert data_leftover.is_dir()
+    assert source.exists() == (stage == "rename")
+    error = response.json()["job"]["error"]
+    assert str(data_leftover) in error
+    assert str(settings.secrets_dir / "bindings.json") in error
+    assert str(settings.run_dir / ZIP_TELEOP_ID) in error
+
+
+def test_delete_does_not_change_permissions_on_a_symlink_target(
+    client: TestClient, adapters: FakeAdapterBundle, settings: Settings, tmp_path: Path
+) -> None:
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    _set_platform_version(adapters, 15)
+    target = tmp_path / "private"
+    target.mkdir(mode=0o700)
+    readonly = settings.app_data_dir / ZIP_TELEOP_ID / "readonly"
+    readonly.mkdir(parents=True)
+    (readonly / "link").symlink_to(target, target_is_directory=True)
+    readonly.chmod(0o555)
+    settings.app_data_trash_dir.mkdir()
+
+    try:
+        response = client.delete(f"/api/v1/apps/{ZIP_TELEOP_ID}", headers=CSRF_HEADERS)
+        assert response.status_code == 202
+        assert stat.S_IMODE(target.stat().st_mode) == 0o700
+    finally:
+        for entry in settings.app_data_trash_dir.iterdir():
+            (entry / "readonly").chmod(0o755)
+
+
+@pytest.mark.parametrize("outcome", ["removed", "removed_with_error", "remains"])
+def test_delete_uses_purge_unit_and_reports_only_data_that_remains(
+    app: FastAPI,
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    _set_platform_version(adapters, 15)
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    data.mkdir(parents=True)
+    trash = settings.app_data_trash_dir
+    trash.mkdir()
+    unit_calls: list[str] = []
+    rmtree = shutil.rmtree
+
+    def refuse_local_purge(path: Path, *args: Any, **kwargs: Any) -> None:
+        if Path(path).parent == trash:
+            if outcome == "removed":
+                return
+            raise PermissionError(path)
+        rmtree(path, *args, **kwargs)
+
+    def purge_unit(token: str) -> None:
+        unit_calls.append(token)
+        if outcome != "remains":
+            rmtree(trash / token)
+        if outcome == "removed_with_error":
+            raise RuntimeError("unit result unavailable")
+
+    monkeypatch.setattr(shutil, "rmtree", refuse_local_purge)
+    monkeypatch.setattr(refuse_local_purge, "avoids_symlink_attacks", True, raising=False)
+    monkeypatch.setattr(app.state.apps_job_context.app_data_port, "_purge_unit", purge_unit)
+    response = client.delete(f"/api/v1/apps/{ZIP_TELEOP_ID}", headers=CSRF_HEADERS)
+
+    assert response.status_code == 202
+    (token,) = unit_calls
+    assert re.fullmatch(r"[a-z][a-z0-9-]{0,39}", token)
+    assert not data.exists()
+    leftover = trash / token
+    if outcome == "remains":
+        assert leftover.is_dir()
+        assert str(leftover) in response.json()["job"]["error"]
+    else:
+        assert not leftover.exists()
+        assert response.json()["job"]["error"] is None
+
+
+def test_reset_reports_the_actual_paths_of_all_undeleted_app_data(
+    app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    _set_platform_version(adapters, 15)
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    data.mkdir(parents=True)
+    stale = settings.app_data_trash_dir / "jstale"
+    stale.mkdir(parents=True)
+
+    def fail(path: Path) -> None:
+        raise RuntimeError("purge failed")
+
+    monkeypatch.setattr(app.state.apps_job_context.app_data_port, "purge", fail)
+    response = client.post("/api/v1/apps/reset", headers=CSRF_HEADERS)
+
+    assert response.status_code == 202
+    assert not data.exists()
+    leftovers = list(settings.app_data_trash_dir.iterdir())
+    assert len(leftovers) == 2
+    assert stale in leftovers
+    assert set(response.json()["leftover_paths"]) == {str(path) for path in leftovers}
+
+
+@pytest.mark.parametrize("stage", ["rename", "purge"])
+def test_reinstall_requires_stale_data_to_be_moved_out_of_the_app_data_root(
+    app: FastAPI,
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    _set_platform_version(adapters, 15)
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    data.mkdir(parents=True)
+    if stage == "purge":
+        settings.app_data_trash_dir.mkdir()
+
+        def fail(path: Path) -> None:
+            raise RuntimeError("purge failed")
+
+        monkeypatch.setattr(app.state.apps_job_context.app_data_port, "purge", fail)
+
+    response = _install_zip(client)
+
+    if stage == "rename":
+        assert response.json()["job"]["state"] == "failed"
+        assert ZIP_TELEOP_ID not in adapters.state.read_apps_state().apps
+        assert data.is_dir()
+        assert not settings.app_data_trash_dir.exists()
+    else:
+        assert response.json()["job"]["state"] == "done"
+        assert ZIP_TELEOP_ID in adapters.state.read_apps_state().apps
+        assert not data.exists()
+        assert len(list(settings.app_data_trash_dir.iterdir())) == 1

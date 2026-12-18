@@ -1814,13 +1814,13 @@ export const usePutSourceApiV1AppsNameSourcePut = <TError = HTTPValidationError,
 }
 
 /**
- * Run the design doc 3.5 prechecks and start ``name``, changing nothing on any failure.
+ * Run the prechecks, prepare persistent app data if supported, and start ``name``.
  *
  * Raises:
  *     PortalError: 404 ``app_not_found``; 409 for every precheck refusal
  *         (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,
  *         ``env_unbound``, ``params_missing``, ``params_invalid``,
- *         ``venv_missing``, ``platform_not_ready``); 503 ``polkit_denied``
+ *         ``venv_missing``, ``platform_not_ready``, ``app_data_unavailable``); 503 ``polkit_denied``
  *         if systemd itself refuses the ``set-property``/``start`` verb;
  *         500 ``start_failed`` (with a ``journal_tail``) for any other
  *         error the unit start itself raises.
@@ -1876,13 +1876,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type StartAppEndpointApiV1AppsNameStartPostMutationVariables = {name: string}
 
     /**
- * Run the design doc 3.5 prechecks and start ``name``, changing nothing on any failure.
+ * Run the prechecks, prepare persistent app data if supported, and start ``name``.
  *
  * Raises:
  *     PortalError: 404 ``app_not_found``; 409 for every precheck refusal
  *         (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,
  *         ``env_unbound``, ``params_missing``, ``params_invalid``,
- *         ``venv_missing``, ``platform_not_ready``); 503 ``polkit_denied``
+ *         ``venv_missing``, ``platform_not_ready``, ``app_data_unavailable``); 503 ``polkit_denied``
  *         if systemd itself refuses the ``set-property``/``start`` verb;
  *         500 ``start_failed`` (with a ``journal_tail``) for any other
  *         error the unit start itself raises.

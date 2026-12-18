@@ -1451,6 +1451,20 @@ class AppUnitPort(Protocol):
         ...
 
 
+class AppDataPort(Protocol):
+    def prepare(self, path: Path, *, repair: bool) -> None: ...
+
+    def children(self, root: Path) -> list[Path]: ...
+
+    def move(self, source: Path, target: Path) -> bool:
+        """Return false if the source is absent."""
+        ...
+
+    def purge(self, path: Path) -> None:
+        """Raise if the quarantined path remains."""
+        ...
+
+
 class RunDirPort(Protocol):
     """Writes/removes ``/run/palmimo/apps/<id>/`` for one app's next start (design doc 2.1/3.5 step 6).
 
@@ -1478,8 +1492,8 @@ class RunDirPort(Protocol):
         """
         ...
 
-    def remove(self, name: str) -> None:
-        """Remove ``name``'s run directory. A no-op if it does not exist."""
+    def remove(self, name: str, *, strict: bool = False) -> None:
+        """Remove ``name``'s run directory, reporting failures when strict."""
         ...
 
     def remove_all(self) -> None:

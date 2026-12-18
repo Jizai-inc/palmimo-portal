@@ -35,6 +35,9 @@ DEFAULT_UPDATE_REPO = "Jizai-inc/palmimo-portal"
 DEFAULT_PORTAL_UNIT = "palmimo-portal.service"
 DEFAULT_UV_BIN = "uv"
 DEFAULT_APPS_DIR = Path("/var/lib/palmimo/apps")
+DEFAULT_APP_DATA_DIR = Path("/var/lib/palmimo/app-data")
+DEFAULT_APP_DATA_TRASH_DIR = Path("/var/lib/palmimo/app-data-trash")
+BINDINGS_FILENAME = "bindings.json"
 DEFAULT_SECRETS_DIR = Path("/var/lib/palmimo/secrets")
 DEFAULT_RUN_DIR = Path("/run/palmimo/apps")
 DEFAULT_UV_CACHE_DIR = Path("/var/lib/palmimo/uv-cache")
@@ -103,6 +106,8 @@ class Settings:
     update_restart_delay_seconds: float = 1.0
     #: Where installed apps live (design doc 2.1's apps/ tree). Env PALMIMO_APPS_DIR.
     apps_dir: Path = DEFAULT_APPS_DIR
+    app_data_dir: Path = DEFAULT_APP_DATA_DIR
+    app_data_trash_dir: Path = DEFAULT_APP_DATA_TRASH_DIR
     #: Where the secret value store / bindings / git credentials live. Env PALMIMO_SECRETS_DIR.
     secrets_dir: Path = DEFAULT_SECRETS_DIR
     #: Where a running app's env/argv.json live (tmpfiles.d, gone on reboot). Env PALMIMO_RUN_DIR.
@@ -228,6 +233,8 @@ def get_settings() -> Settings:
         portal_unit=portal_unit,
         uv_bin=uv_bin,
         apps_dir=apps_dir,
+        app_data_dir=Path(os.environ.get("PALMIMO_APP_DATA_DIR", str(DEFAULT_APP_DATA_DIR))),
+        app_data_trash_dir=Path(os.environ.get("PALMIMO_APP_DATA_TRASH_DIR", str(DEFAULT_APP_DATA_TRASH_DIR))),
         secrets_dir=secrets_dir,
         run_dir=run_dir,
         uv_cache_dir=uv_cache_dir,

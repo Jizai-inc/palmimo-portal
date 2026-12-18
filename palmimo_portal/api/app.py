@@ -54,6 +54,7 @@ from palmimo_portal.api import system as system_api
 from palmimo_portal.api import telemetry as telemetry_api
 from palmimo_portal.api import update as update_api
 from palmimo_portal.api import wifi as wifi_api
+from palmimo_portal.core.app_data import sweep_app_data
 from palmimo_portal.core.apps import finalize_apps_state
 from palmimo_portal.core.apps_job_runner import AppsJobRunner, retain_apps_lock_until_exit
 from palmimo_portal.core.apps_jobs import (
@@ -103,9 +104,9 @@ from palmimo_portal.ports import (
     PolkitDeniedError,
     StateStore,
 )
-from palmimo_portal.settings import Settings, get_settings
+from palmimo_portal.settings import BINDINGS_FILENAME, Settings, get_settings
 from palmimo_portal.version import portal_version
-from palmimo_portal.wiring import AdapterBundle, build_adapters, telemetry_portal_version
+from palmimo_portal.wiring import AdapterBundle, app_data_paths, build_adapters, telemetry_portal_version
 
 
 # The prefix every API router registers under. The SPA fallback route below
@@ -565,6 +566,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             target=app.state.wifi_setup.run_forever, daemon=True, name="palmimo-wifi-setup"
         )
         wifi_setup_thread.start()
+    threading.Thread(target=sweep_app_data, args=(ctx,), daemon=True, name="palmimo-app-data-sweep").start()
     try:
         yield
     finally:
@@ -664,6 +666,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = get_settings()
 
+    data_dir, data_trash_dir = app_data_paths(settings)
+    settings = replace(settings, app_data_dir=data_dir, app_data_trash_dir=data_trash_dir)
     adapters = build_adapters(settings)
     always_allowed_hosts = frozenset({"localhost", "127.0.0.1"}) | settings.allowed_hosts
 
@@ -712,6 +716,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.apps_job_context = AppsJobContext(
         apps_dir=settings.apps_dir,
         uv_cache_dir=settings.uv_cache_dir,
+        app_data_dir=settings.app_data_dir,
+        app_data_trash_dir=settings.app_data_trash_dir,
+        app_data=adapters.app_data,
+        platform=adapters.platform,
+        bindings_path=settings.secrets_dir / BINDINGS_FILENAME,
+        run_dir_root=settings.run_dir,
         git=adapters.git,
         uv=adapters.uv,
         sync_unit=adapters.sync_unit,

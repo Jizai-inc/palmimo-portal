@@ -92,6 +92,7 @@ from palmimo_portal.core.apps_reset import ResetStopError, reset_platform
 from palmimo_portal.core.apps_start import (
     RUNNING_ACTIVE_STATES,
     AppBusyError,
+    AppDataUnavailableError,
     AppJobInProgressStartError,
     AppRunningError,
     AppStartError,
@@ -218,6 +219,8 @@ def _raise_for_start_error(error: Exception) -> NoReturn:
         raise PortalError(409, "params_invalid", names=error.names) from error
     if isinstance(error, VenvMissingError):
         raise PortalError(409, "venv_missing") from error
+    if isinstance(error, AppDataUnavailableError):
+        raise PortalError(409, "app_data_unavailable") from error
     if isinstance(error, PlatformNotReadyError):
         raise PortalError(409, "platform_not_ready") from error
     raise error
@@ -1416,13 +1419,13 @@ def start_app_endpoint(
     journal: JournalPort = Depends(get_journal_port),
     secrets: SecretsStore = Depends(get_secrets_store),
 ) -> StartResponse:
-    """Run the design doc 3.5 prechecks and start ``name``, changing nothing on any failure.
+    """Run the prechecks, prepare persistent app data if supported, and start ``name``.
 
     Raises:
         PortalError: 404 ``app_not_found``; 409 for every precheck refusal
             (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,
             ``env_unbound``, ``params_missing``, ``params_invalid``,
-            ``venv_missing``, ``platform_not_ready``); 503 ``polkit_denied``
+            ``venv_missing``, ``platform_not_ready``, ``app_data_unavailable``); 503 ``polkit_denied``
             if systemd itself refuses the ``set-property``/``start`` verb;
             500 ``start_failed`` (with a ``journal_tail``) for any other
             error the unit start itself raises.
@@ -1689,8 +1692,7 @@ def get_logs(
 
 class ResetResponse(BaseModel):
     paths: list[str]
-    #: Paths reset could not remove even after escalating to the sync unit's privileged
-    #: "purge mode" (`core.apps_jobs.purge_path`) -- empty on a fully clean reset.
+    #: Paths left on disk after cleanup.
     leftover_paths: list[str]
 
 

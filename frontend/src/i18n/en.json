@@ -434,6 +434,7 @@
     "params_invalid": "One or more parameter values are invalid.",
     "params_missing": "This app needs parameter values that have not been set yet.",
     "platform_check_rate_limited": "You just checked for updates. Try again in {{retry_after_seconds}} seconds.",
+    "app_data_unavailable": "The app's persistent data directory could not be prepared.",
     "platform_not_ready": "This device's software platform needs an update before this app can start.",
     "platform_state_corrupt": "The app ledger is corrupt and could not be read. Contact support to reset it.",
     "ledger_legacy": "The app ledger uses an older format. Reset the apps to continue.",

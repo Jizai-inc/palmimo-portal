@@ -434,6 +434,7 @@
     "params_invalid": "パラメータの値が無効です。",
     "params_missing": "このアプリに必要なパラメータがまだ設定されていません。",
     "platform_check_rate_limited": "更新の確認は先ほど行いました。{{retry_after_seconds}} 秒後に再試行してください。",
+    "app_data_unavailable": "アプリの永続データ領域を準備できませんでした。",
     "platform_not_ready": "このアプリを起動する前に、デバイスのソフトウェア基盤の更新が必要です。",
     "platform_state_corrupt": "アプリ台帳が壊れていて読み込めません。サポートにリセットを依頼してください。",
     "ledger_legacy": "アプリの台帳が古い形式です。アプリをリセットしてください。",

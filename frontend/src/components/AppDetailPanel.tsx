@@ -27,6 +27,7 @@ import { getGetStatusApiV1SystemStatusGetQueryKey } from "@/api/generated/system
 import type { PublicUpdateSourceInfo, AppDetailResponse, ParamSpecInfo, SourceUpdateRequestRefKind } from "@/api/generated/models";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { appIdNamePart } from "@/components/AppIdLabel";
+import { AppDataBrowser } from "@/components/AppDataBrowser";
 import { AppJobDialog } from "@/components/AppJobDialog";
 import { AppTitleEditor } from "@/components/AppTitle";
 import { LogViewer } from "@/components/LogViewer";
@@ -64,6 +65,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
   const [deleting, setDeleting] = useState(false);
   const [deleteOutcome, setDeleteOutcome] = useState<"done" | "failed" | null>(null);
   const [redirectedAfterDelete, setRedirectedAfterDelete] = useState(false);
+  const [missingDataAppId, setMissingDataAppId] = useState<string | null>(null);
   const [updateCompleted, setUpdateCompleted] = useState(0);
 
   const { data: app, error } = useGetAppApiV1AppsNameGet(id, {
@@ -86,15 +88,18 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
     },
   });
 
-  const deletedAfterClose = deleting && job === null && error instanceof PortalApiError && error.code === "app_not_found";
+  const detailMissing = error instanceof PortalApiError && error.status === 404 && error.code === "app_not_found";
+  const appMissing = (!deleting || job === null) && (
+    missingDataAppId === id || (detailMissing && (deleting || app !== undefined))
+  );
 
   useEffect(() => {
-    if (deletedAfterClose && !redirectedAfterDelete) {
+    if (appMissing && !redirectedAfterDelete) {
       setRedirectedAfterDelete(true);
       onDeleted();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deletedAfterClose, redirectedAfterDelete]);
+  }, [appMissing, redirectedAfterDelete]);
 
   const invalidateWithStatus = () => {
     invalidate();
@@ -119,7 +124,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
     },
   });
 
-  if (deletedAfterClose) {
+  if (appMissing) {
     return null;
   }
   if (error) {
@@ -186,6 +191,11 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
       <BindingsSection app={app} onSaved={invalidate} />
       <ParamsSection app={app} onSaved={invalidate} />
       <LogsSection id={id} status={app.status} />
+      <section aria-label={t("appData.title")}>
+        <Section title={t("appData.title")}>
+          <AppDataBrowser key={id} id={id} onMissing={setMissingDataAppId} />
+        </Section>
+      </section>
 
       {app.devices.length > 0 ? (
         <Section title={t("appDetail.devicesTitle")}>

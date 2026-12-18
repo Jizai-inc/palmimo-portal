@@ -611,6 +611,32 @@
     "zipChooseFileButton": "Choose file",
     "installingTitle": "Installing {{name}}…"
   },
+  "appData": {
+    "title": "Data",
+    "needsPlatform": "Update the device platform to view app data.",
+    "usage": "Disk usage {{size}}",
+    "usageAtLeast": "Disk usage at least {{size}}",
+    "unreadableDirectories": "Unreadable folders: {{count}}",
+    "writeNote": "Files may show partial content while the app is writing to them.",
+    "breadcrumb": "Data location",
+    "root": "Root",
+    "empty": "There is no data yet.",
+    "name": "Name",
+    "kind": "Type",
+    "size": "Size",
+    "modified": "Last modified",
+    "kinds": {
+      "dir": "Folder",
+      "file": "File",
+      "symlink": "Symbolic link",
+      "other": "Other"
+    },
+    "unreadable": "Cannot read",
+    "unopenable": "Name cannot be displayed",
+    "entriesLimited": "Only the first 1,000 entries are shown.",
+    "previewLimited": "Showing only the beginning of the file.",
+    "download": "Download"
+  },
   "appDetail": {
     "communityNotice": "This is a community app. Jizai has not reviewed its contents.",
     "updateButton": "Update",

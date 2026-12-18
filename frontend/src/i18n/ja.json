@@ -611,6 +611,32 @@
     "zipChooseFileButton": "ファイルを選択",
     "installingTitle": "{{name}} をインストール中…"
   },
+  "appData": {
+    "title": "データ",
+    "needsPlatform": "アプリのデータを表示するには基盤の更新が必要です",
+    "usage": "使用量 {{size}}",
+    "usageAtLeast": "使用量 {{size}} 以上",
+    "unreadableDirectories": "読めないディレクトリ {{count}} 件",
+    "writeNote": "アプリが書いている途中のファイルは途中の状態で見えることがあります",
+    "breadcrumb": "データの場所",
+    "root": "ルート",
+    "empty": "データはまだありません",
+    "name": "名前",
+    "kind": "種類",
+    "size": "サイズ",
+    "modified": "更新日時",
+    "kinds": {
+      "dir": "ディレクトリ",
+      "file": "ファイル",
+      "symlink": "シンボリックリンク",
+      "other": "その他"
+    },
+    "unreadable": "読めません",
+    "unopenable": "表示できない名前",
+    "entriesLimited": "1000 件より後ろは表示していません",
+    "previewLimited": "ファイルの先頭だけを表示しています",
+    "download": "ダウンロード"
+  },
   "appDetail": {
     "communityNotice": "公式アプリではありません。Jizai は中身を確認していません。",
     "updateButton": "更新",

@@ -526,6 +526,7 @@ class SystemdSyncUnitPort(SyncUnitPort):
                         if error.type not in _JOB_NOT_FOUND_DBUS_ERRORS:
                             raise
                         job_removed = True
+                        outage_since = None
                         self._jobs.pop(instance, None)
                 if job_removed:
                     return self._unit_port._status_for_unit(unit)

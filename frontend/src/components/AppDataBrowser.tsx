@@ -15,7 +15,7 @@ import { supportsAppData } from "@/lib/appData";
 import { formatBytes } from "@/lib/formatBytes";
 import { formatLocalTimestamp } from "@/lib/formatTimestamp";
 
-export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: string) => void }) {
+export function AppDataBrowser({ id, onMissing }: { id: string; onMissing?: (id: string) => void }) {
   const { t, i18n } = useTranslation();
   const [directory, setDirectory] = useState("");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -37,7 +37,7 @@ export function AppDataBrowser({ id, onMissing }: { id: string; onMissing: (id: 
   );
 
   useEffect(() => {
-    if (appMissing) onMissing(id);
+    if (appMissing) onMissing?.(id);
   }, [appMissing, id, onMissing]);
 
   if (platform.error) return <ApiErrorAlert error={platform.error} />;

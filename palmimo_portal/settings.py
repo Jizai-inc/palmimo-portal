@@ -151,6 +151,22 @@ class Settings:
     telemetry_lock_path: Path | None = None
     telemetry_pending_path: Path | None = None
     telemetry_log_dir: Path = DEFAULT_TELEMETRY_LOG_DIR
+    app_data_roots_valid: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        try:
+            data = self.app_data_dir.resolve()
+            trash = self.app_data_trash_dir.resolve()
+            valid = not (data.is_relative_to(trash) or trash.is_relative_to(data))
+        except (OSError, RuntimeError):
+            valid = False
+        object.__setattr__(self, "app_data_roots_valid", valid)
+        if not valid:
+            logger.warning(
+                "apps: app data disabled: invalid data/trash roots %s and %s",
+                self.app_data_dir,
+                self.app_data_trash_dir,
+            )
 
 
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})

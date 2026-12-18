@@ -157,6 +157,7 @@ class AppsJobContext:
     platform: PlatformPort | None = None
     bindings_path: Path = DEFAULT_SECRETS_DIR / BINDINGS_FILENAME
     run_dir_root: Path = DEFAULT_RUN_DIR
+    app_data_roots_valid: bool = True
 
     @property
     def app_data_port(self) -> AppDataPort:

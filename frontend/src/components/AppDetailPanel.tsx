@@ -63,38 +63,45 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
   const [deleteOpen, setDeleteOpen] = useState(false);
   const { data: platform, isError: platformError } = useGetPlatformApiV1PlatformGet(undefined, { query: { enabled: deleteOpen } });
   const installedVersion = platformError ? undefined : platform?.installed_version;
-  // Set once a delete is confirmed and never cleared for this mount -- unlike `job` (cleared when
-  // the dialog closes), this is what keeps the app-detail query disabled for the rest of a delete
-  // even after "Close" (closing does not cancel the job).
-  const [deleting, setDeleting] = useState(false);
+  const [deleteRequestedFor, setDeleteRequestedFor] = useState<string | null>(null);
+  const deleteRequested = deleteRequestedFor === id;
   const [deleteOutcome, setDeleteOutcome] = useState<"done" | "failed" | null>(null);
   const [redirectedAfterDelete, setRedirectedAfterDelete] = useState(false);
   const [missingDataAppId, setMissingDataAppId] = useState<string | null>(null);
   const [updateCompleted, setUpdateCompleted] = useState(0);
+  const deleteApp = useDeleteAppApiV1AppsNameDelete({
+    mutation: {
+      onMutate: () => {
+        setDeleteRequestedFor(id);
+        return queryClient.cancelQueries({ queryKey: getGetAppApiV1AppsNameGetQueryKey(id) });
+      },
+      onSuccess: (data) => {
+        setDeleteOpen(false);
+        setDeleteOutcome(null);
+        setJob({ id: data.job.id, kind: "delete" });
+      },
+      onError: () => {
+        setDeleteOutcome("failed");
+        invalidate();
+      },
+    },
+  });
+  const waitingForDelete = deleteApp.isPending || job?.kind === "delete";
 
   const { data: app, error } = useGetAppApiV1AppsNameGet(id, {
     query: {
-      // While the delete job's dialog is open, its own state (not this query) is the source of
-      // truth for "done" -- disabling here avoids a race where this 404s (the app already
-      // dropped from state) before the job's own poll has caught up to "done", which would
-      // otherwise render a raw error while the dialog still claims to be in progress and strand
-      // its "Close" button. Once the dialog is closed the job is no longer polled by anything, so
-      // this re-enables: its eventual 404 (see `deletedAfterClose` below) is the only signal left
-      // that the deletion, which "Close" does not cancel, has actually finished.
-      enabled: !(deleting && job !== null),
+      enabled: !waitingForDelete,
       refetchInterval: (query) => {
-        // Re-enabling alone does not refetch a query whose cached data is not otherwise due for
-        // a refresh -- poll until the eventual 404 resolves the flow, since nothing else is
-        // watching the job once its dialog is gone.
-        if (deleting && job === null) return 3_000;
+        // The job can outlive its dialog and finish while the cached detail is still fresh.
+        if (deleteRequested && !waitingForDelete && deleteOutcome === null) return 3_000;
         return query.state.data && shouldPollAppStatus(query.state.data.status) ? 3_000 : false;
       },
     },
   });
 
   const detailMissing = error instanceof PortalApiError && error.status === 404 && error.code === "app_not_found";
-  const appMissing = (!deleting || job === null) && (
-    missingDataAppId === id || (detailMissing && (deleting || app !== undefined))
+  const appMissing = !waitingForDelete && (
+    (!deleteRequested && missingDataAppId === id) || (detailMissing && (deleteRequested || app !== undefined))
   );
 
   useEffect(() => {
@@ -117,21 +124,10 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
   });
   const { data: appsResponse, error: appsError } = useListAppsApiV1AppsGet();
   const appsData = appsError ? undefined : appsResponse;
-  const deleteApp = useDeleteAppApiV1AppsNameDelete({
-    mutation: {
-      onSuccess: (data) => {
-        setDeleteOpen(false);
-        setDeleting(true);
-        setDeleteOutcome(null);
-        setJob({ id: data.job.id, kind: "delete" });
-      },
-    },
-  });
-
   if (appMissing) {
     return null;
   }
-  if (error) {
+  if (error && !(waitingForDelete && app && detailMissing)) {
     return <ApiErrorAlert error={error} />;
   }
   if (!app) {
@@ -197,7 +193,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
       <LogsSection id={id} status={app.status} />
       <section aria-label={t("appData.title")}>
         <Section title={t("appData.title")}>
-          <AppDataBrowser key={id} id={id} onMissing={setMissingDataAppId} />
+          <AppDataBrowser key={id} id={id} onMissing={deleteRequested ? undefined : setMissingDataAppId} />
         </Section>
       </section>
 
@@ -250,6 +246,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
         onClose={() => {
           setJob(null);
           if (deleteOutcome === "done") onDeleted();
+          if (job?.kind === "delete" && deleteOutcome === "failed") invalidate();
         }}
         onDone={() => {
           const wasDelete = job?.kind === "delete";

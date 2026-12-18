@@ -5,6 +5,7 @@ import { delay, HttpResponse, http } from "msw";
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryKey } from "@/api/generated/apps/apps";
 import {
   getGetAppApiV1AppsNameGetMockHandler,
   getGetAppDataContentApiV1AppsIdDataContentGetMockHandler,
@@ -247,6 +248,45 @@ describe("AppDetailPanel", () => {
       renderWithRouter(<AppDetailPanel id="palmimo.teleop" onDeleted={onDeleted} />);
 
       await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    });
+
+    it("stays on the app detail after a failed delete even if data was temporarily missing", async () => {
+      const user = userEvent.setup();
+      const onDeleted = vi.fn();
+      let finishDelete!: () => void;
+      const pendingDelete = new Promise<void>((resolve) => { finishDelete = resolve; });
+      server.use(
+        getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
+          available: true, path: "", entries: [DATA_FILE], truncated: false,
+        }),
+        http.delete("*/api/v1/apps/palmimo.teleop", () =>
+          HttpResponse.json({ job: { id: "job-del", kind: "delete", state: "running", step: "register", error: null, started_at: 1, finished_at: null, dropped_bindings: [], dropped_params: [], lock_generated: false } }, { status: 202 }),
+        ),
+        http.get("*/api/v1/apps/jobs/job-del", async () => {
+          await pendingDelete;
+          return HttpResponse.json({ id: "job-del", kind: "delete", state: "failed", step: "register", error: "disk full", started_at: 1, finished_at: 2, dropped_bindings: [], dropped_params: [], lock_generated: false });
+        }),
+      );
+      const { queryClient } = renderWithRouter(<AppDetailPanel id="palmimo.teleop" onDeleted={onDeleted} />);
+      await screen.findByText(DATA_FILE.name);
+      await user.click(screen.getByRole("button", { name: "Delete this app" }));
+      await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete app" }));
+      await screen.findByRole("button", { name: "Close" });
+
+      server.use(http.get("*/api/v1/apps/palmimo.teleop/data/entries", () =>
+        HttpResponse.json({ error: { code: "app_not_found", params: {} } }, { status: 404 }),
+      ));
+      const queryKey = getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryKey("palmimo.teleop", { path: "" });
+      await act(() => queryClient.refetchQueries({ queryKey }));
+      expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+      expect(onDeleted).not.toHaveBeenCalled();
+
+      server.use(getGetAppApiV1AppsNameGetMockHandler(detail({ env: [], description: "Restored app detail" })));
+      finishDelete();
+      await screen.findByText(/disk full/);
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      expect(onDeleted).not.toHaveBeenCalled();
+      expect(await screen.findByText("Restored app detail")).toBeInTheDocument();
     });
   });
 

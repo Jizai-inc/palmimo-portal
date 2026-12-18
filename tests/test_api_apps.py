@@ -1853,6 +1853,40 @@ def test_startup_sweeps_app_data_in_background_and_preserves_data_with_an_untrus
     assert orphan.exists() == (ledger != "present")
 
 
+@pytest.mark.parametrize("overlap", ["same", "trash_in_data", "data_in_trash", "symlink"])
+def test_startup_preserves_installed_data_when_data_and_trash_roots_overlap(settings: Settings, overlap: str) -> None:
+    from palmimo_portal.api.app import create_app
+
+    data_root = settings.app_data_dir
+    trash_root = settings.app_data_trash_dir
+    if overlap == "same":
+        trash_root = data_root
+    elif overlap == "trash_in_data":
+        trash_root = data_root / ZIP_TELEOP_ID
+    elif overlap == "data_in_trash":
+        data_root = trash_root / "data"
+    elif overlap == "symlink":
+        trash_root.parent.joinpath("alias").symlink_to(data_root.parent, target_is_directory=True)
+        trash_root = trash_root.parent / "alias" / data_root.name
+    app = create_app(replace(settings, app_data_dir=data_root, app_data_trash_dir=trash_root))
+    app.state.apps_job_context.app_data = DirectoryAppDataPort()
+    adapters: FakeAdapterBundle = app.state.adapters
+    client = TestClient(app)
+    with client:
+        _join_app_data_sweep()
+        _authenticated_client(client, adapters)
+        assert _install_zip(client).json()["job"]["state"] == "done"
+
+    data = data_root / ZIP_TELEOP_ID / "keep"
+    data.parent.mkdir(parents=True)
+    data.write_text("saved")
+    _set_platform_version(adapters, APP_DATA_PLATFORM_VERSION)
+    with client:
+        _join_app_data_sweep()
+        assert data.is_file()
+        assert client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}/data/entries").json()["available"] is False
+
+
 @pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("stage", ["rename", "purge"])
 def test_delete_keeps_app_unregistered_and_reports_all_leftovers(
@@ -1919,7 +1953,7 @@ def test_delete_does_not_change_permissions_on_a_symlink_target(
 
 
 @pytest.mark.usefixtures("directory_app_data")
-@pytest.mark.parametrize("outcome", ["removed", "removed_with_error", "remains"])
+@pytest.mark.parametrize("outcome", ["removed", "removed_with_error", "remains", "custom_trash"])
 def test_delete_uses_purge_unit_and_reports_only_data_that_remains(
     app: FastAPI,
     client: TestClient,
@@ -1936,6 +1970,8 @@ def test_delete_uses_purge_unit_and_reports_only_data_that_remains(
     data.mkdir(parents=True)
     trash = settings.app_data_trash_dir
     trash.mkdir()
+    if outcome != "custom_trash":
+        monkeypatch.setattr(app_data, "DEFAULT_APP_DATA_TRASH_DIR", trash)
     unit_calls: list[str] = []
     rmtree = shutil.rmtree
 
@@ -1963,6 +1999,13 @@ def test_delete_uses_purge_unit_and_reports_only_data_that_remains(
     response = client.delete(f"/api/v1/apps/{ZIP_TELEOP_ID}", headers=CSRF_HEADERS)
 
     assert response.status_code == 202
+    if outcome == "custom_trash":
+        assert not unit_calls
+        assert not data.exists()
+        (leftover,) = trash.iterdir()
+        assert leftover.is_dir()
+        assert str(leftover) in response.json()["job"]["error"]
+        return
     (token,) = unit_calls
     assert re.fullmatch(r"[a-z][a-z0-9-]{0,39}", token)
     assert not data.exists()

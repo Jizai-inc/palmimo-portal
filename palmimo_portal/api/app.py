@@ -714,6 +714,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         uv_cache_dir=settings.uv_cache_dir,
         app_data_dir=settings.app_data_dir,
         app_data_trash_dir=settings.app_data_trash_dir,
+        app_data_roots_valid=settings.app_data_roots_valid,
         app_data=adapters.app_data,
         platform=adapters.platform,
         bindings_path=settings.secrets_dir / BINDINGS_FILENAME,

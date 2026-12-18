@@ -19,6 +19,8 @@ logger = logging.getLogger("palmimo_portal")
 
 
 def app_data_supported(ctx: AppsJobContext) -> bool:
+    if not ctx.app_data_roots_valid:
+        return False
     installed = ctx.platform.read_installed() if ctx.platform is not None else None
     return installed is not None and installed.version >= APP_DATA_PLATFORM_VERSION
 

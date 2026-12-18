@@ -5,8 +5,8 @@ import os
 import shutil
 import stat
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
-from os import chown, getuid
+from contextlib import ExitStack, contextmanager, suppress
+from os import getuid
 from pathlib import Path
 from typing import BinaryIO, Literal
 
@@ -14,6 +14,7 @@ from palmimo_portal.adapters.relative_files import descend_directory, directory_
 from palmimo_portal.core.os_group import apps_gid
 from palmimo_portal.core.relative_paths import display_filename
 from palmimo_portal.ports import AppDataEntry, AppDataUsage, InvalidAppDataRootError, NotRegularFileError
+from palmimo_portal.settings import DEFAULT_APP_DATA_TRASH_DIR
 
 
 _MAX_ENTRIES = 1000
@@ -27,26 +28,28 @@ class DirectoryAppDataPort:
 
     def prepare(self, path: Path, *, repair: bool) -> None:
         root = path.parent
-        _require_data_root(root)
-        try:
-            info = path.lstat()
-        except FileNotFoundError as error:
+        with _data_root(root) as base, ExitStack() as resources:
+            try:
+                directory = resources.enter_context(directory_at(path.name, dir_fd=base))
+            except FileNotFoundError as error:
+                if not repair:
+                    if not os.access(".", os.W_OK | os.X_OK, dir_fd=base):
+                        raise OSError(f"{root} must be a writable directory") from error
+                    return
+                with suppress(FileExistsError):
+                    os.mkdir(path.name, mode=0o770, dir_fd=base)
+                directory = resources.enter_context(directory_at(path.name, dir_fd=base))
+            info = os.fstat(directory)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != getuid():
+                raise OSError(f"{path} must be a directory owned by the Portal")
             if not repair:
-                if not os.access(root, os.W_OK | os.X_OK):
-                    raise OSError(f"{root} must be a writable directory") from error
                 return
-            path.mkdir(mode=0o770, exist_ok=True)
-            info = path.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != getuid():
-            raise OSError(f"{path} must be a directory owned by the Portal")
-        if not repair:
-            return
-        gid = apps_gid()
-        if gid is not None and info.st_gid != gid:
-            chown(path, -1, gid)
-        elif stat.S_IMODE(info.st_mode) == 0o2770:
-            return
-        path.chmod(0o2770)
+            gid = apps_gid()
+            if gid is not None and info.st_gid != gid:
+                os.fchown(directory, -1, gid)
+            elif stat.S_IMODE(info.st_mode) == 0o2770:
+                return
+            os.fchmod(directory, 0o2770)
 
     def children(self, root: Path) -> list[Path]:
         try:
@@ -94,7 +97,7 @@ class DirectoryAppDataPort:
             failure = error
         if not self._exists(directory, path.name):
             return
-        if self._purge_unit is not None:
+        if self._purge_unit is not None and path.parent == DEFAULT_APP_DATA_TRASH_DIR:
             _require_data_root(path.parent)
             try:
                 self._purge_unit(path.name)

@@ -54,6 +54,8 @@ export * from './fileDestinationSettings';
 export * from './forgetResponse';
 export * from './getLogsApiV1AppsNameLogsGetParams';
 export * from './getPlatformApiV1PlatformGetParams';
+export * from './getStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetParams';
+export * from './getStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetVariant';
 export * from './getTelemetryFileContentApiV1TelemetryFilesContentGetParams';
 export * from './gitCredentialRecordInfo';
 export * from './gitCredentialsListResponse';

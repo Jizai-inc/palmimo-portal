@@ -64,16 +64,21 @@ export function AppDataPreview(props: PreviewProps) {
   ) : <FilePreview {...props} />;
 }
 
-function PreviewPane({ entry, actions, children }: { entry: AppDataEntry; actions?: ReactNode; children: ReactNode }) {
+function PreviewPane({ entry, size = entry.size, actions, children }: {
+  entry: AppDataEntry;
+  size?: number;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   const { t, i18n } = useTranslation();
-  const size = entry.kind === "dir" ? "—" : formatBytes(entry.size, i18n.language);
+  const displaySize = entry.kind === "dir" ? "—" : formatBytes(size, i18n.language);
   const date = formatLocalTimestamp(entry.modified_at, { locale: i18n.language });
   return (
     <section aria-label={entry.name} className="flex min-h-0 min-w-0 flex-col overflow-hidden">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2">
         <div className="min-w-0">
           <h3 className="font-mono text-sm font-semibold [overflow-wrap:anywhere]">{entry.name}</h3>
-          <p className="text-xs text-muted-foreground">{t("appData.fileMetadata", { size, date })}</p>
+          <p className="text-xs text-muted-foreground">{t("appData.fileMetadata", { size: displaySize, date })}</p>
         </div>
         {actions ? <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div> : null}
       </header>
@@ -84,23 +89,27 @@ function PreviewPane({ entry, actions, children }: { entry: AppDataEntry; action
 
 function FilePreview({ id, path, entry, onError }: PreviewProps) {
   const { t } = useTranslation();
-  const [bytes, setBytes] = useState<number>();
-  const content = useGetAppDataContentApiV1AppsIdDataContentGet(id, { path, bytes }, {
+  const [moreRequested, setMoreRequested] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const content = useGetAppDataContentApiV1AppsIdDataContentGet(id, { path }, {
     query: { refetchOnMount: "always", refetchOnWindowFocus: false },
+  });
+  const more = useGetAppDataContentApiV1AppsIdDataContentGet(id, { path, bytes: MAX_PREVIEW_BYTES }, {
+    query: { enabled: moreRequested, refetchOnWindowFocus: false },
   });
 
   useEffect(() => {
     if (content.error) onError(content.error);
   }, [content.error, onError]);
 
-  const data = content.data?.path === path ? content.data : undefined;
-  if (content.error || content.isFetching || !data) {
+  const initialData = content.data?.path === path ? content.data : undefined;
+  if (content.error || content.isFetching || !initialData) {
     const unreadable = content.error instanceof PortalApiError && content.error.code === "app_data_unreadable";
     return (
       <PreviewPane entry={entry}>
         <div className="p-4">
           {content.error && !unreadable ? <ApiErrorAlert error={content.error} /> : (
-            <p className="text-sm text-muted-foreground">
+            <p role={unreadable ? undefined : "status"} className="text-sm text-muted-foreground">
               {t(unreadable ? "appData.unreadable" : "common.loading")}
             </p>
           )}
@@ -114,62 +123,82 @@ function FilePreview({ id, path, entry, onError }: PreviewProps) {
       <a href={getDownloadAppDataApiV1AppsIdDataDownloadGetUrl(id, { path })} download>{t("appData.download")}</a>
     </Button>
   );
-  if (data.image_type || data.binary) {
+  const moreData = moreRequested && more.data?.path === path ? more.data : undefined;
+  const data = moreData ?? initialData;
+  if (data.image_type && !imageFailed) {
     return (
-      <PreviewPane entry={entry} actions={download}>
-        {data.image_type ? <ImagePreview id={id} path={path} name={entry.name} /> : (
-          <p className="p-4 text-sm text-muted-foreground">{t("appData.binaryNotShown")}</p>
-        )}
+      <PreviewPane entry={entry} size={data.size} actions={download}>
+        <ImagePreview id={id} path={path} name={entry.name} onError={() => setImageFailed(true)} />
       </PreviewPane>
     );
   }
+
+  const noPreview = data.image_too_large ? t("errors.app_data_too_large")
+    : imageFailed && data.text == null ? t("appData.imageFailed")
+    : data.binary && data.text == null ? t("appData.binaryNotShown") : null;
+  if (noPreview) {
+    return (
+      <PreviewPane entry={entry} size={data.size} actions={download}>
+        <p className="p-4 text-sm text-muted-foreground">{noPreview}</p>
+      </PreviewPane>
+    );
+  }
+
+  function loadMore() {
+    if (more.isFetching) return;
+    if (moreRequested) void more.refetch();
+    else setMoreRequested(true);
+  }
+
   return (
     <TextPreview
       entry={entry}
       content={data}
       download={download}
-      loadMore={bytes === undefined ? () => setBytes(MAX_PREVIEW_BYTES) : undefined}
+      loadMore={moreData ? undefined : loadMore}
+      loadingMore={moreRequested && more.isFetching}
+      loadMoreError={moreRequested ? more.error : null}
     />
   );
 }
 
-function ImagePreview({ id, path, name }: { id: string; path: string; name: string }) {
-  const { t } = useTranslation();
-  const [failed, setFailed] = useState(false);
-  return failed ? <p className="p-4 text-sm text-muted-foreground">{t("appData.imageFailed")}</p> : (
+function ImagePreview({ id, path, name, onError }: { id: string; path: string; name: string; onError: () => void }) {
+  return (
     <div className="flex min-h-0 flex-1 items-center justify-center p-4">
       <img
         className="max-h-full min-h-0 max-w-full object-contain"
         src={getGetAppDataImageApiV1AppsIdDataImageGetUrl(id, { path })}
         alt={name}
-        onError={() => setFailed(true)}
+        onError={onError}
       />
     </div>
   );
 }
 
 function TextPreview({
-  entry, content, download, loadMore,
+  entry, content, download, loadMore, loadingMore, loadMoreError,
 }: {
   entry: AppDataEntry;
   content: AppDataContentResponse;
   download: ReactNode;
   loadMore?: () => void;
+  loadingMore: boolean;
+  loadMoreError: unknown;
 }) {
   const { t } = useTranslation();
-  const [original, setOriginal] = useState(false);
+  const [showFormatted, setShowFormatted] = useState(false);
   const [copyResult, setCopyResult] = useState<boolean>();
   const text = content.text ?? "";
   const language = getFiletypeFromFileName(entry.name);
-  const formatted = useMemo(() => {
+  const parsed = useMemo(() => {
     if (language !== "json" || content.limited) return undefined;
     try {
-      return JSON.stringify(JSON.parse(text), null, 2);
+      return { value: JSON.parse(text) as unknown };
     } catch {
       return undefined;
     }
   }, [content.limited, language, text]);
-  const contents = original ? text : formatted ?? text;
+  const contents = showFormatted && parsed ? JSON.stringify(parsed.value, null, 2) : text;
   const name = entry.name;
   const file = useMemo(() => ({
     name,
@@ -178,19 +207,19 @@ function TextPreview({
   }), [contents, language, name]);
 
   return (
-    <PreviewPane entry={entry} actions={
+    <PreviewPane entry={entry} size={content.size} actions={
       <>
-        {formatted !== undefined ? (
+        {parsed !== undefined ? (
           <div role="group" aria-label={t("appData.display")} className="flex rounded-md border border-muted-foreground">
-            <Button variant={original ? "ghost" : "default"} size="sm" className="focus-visible:z-10 focus-visible:ring-foreground" aria-pressed={!original} onClick={() => setOriginal(false)}>
+            <Button variant={showFormatted ? "default" : "ghost"} size="sm" className="focus-visible:z-10 focus-visible:ring-foreground" aria-pressed={showFormatted} onClick={() => setShowFormatted(true)}>
               {t("appData.formatted")}
             </Button>
-            <Button variant={original ? "default" : "ghost"} size="sm" className="focus-visible:z-10 focus-visible:ring-foreground" aria-pressed={original} onClick={() => setOriginal(true)}>
+            <Button variant={showFormatted ? "ghost" : "default"} size="sm" className="focus-visible:z-10 focus-visible:ring-foreground" aria-pressed={!showFormatted} onClick={() => setShowFormatted(false)}>
               {t("appData.original")}
             </Button>
           </div>
         ) : null}
-        <Button variant="outline" size="sm" className="border-muted-foreground focus-visible:ring-foreground" onClick={async () => setCopyResult(await copyText(contents))}>
+        <Button variant="outline" size="sm" className="border-muted-foreground focus-visible:ring-foreground" onClick={async () => setCopyResult(await copyText(text))}>
           {t("appData.copy")}
         </Button>
         {download}
@@ -200,9 +229,11 @@ function TextPreview({
       {content.limited ? (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-subtle px-4 py-2">
           <p role="note" className="text-sm text-muted-foreground">{t(loadMore ? "appData.previewLimited" : "appData.largePreviewLimited")}</p>
-          {loadMore ? <Button variant="outline" size="sm" className="border-muted-foreground focus-visible:ring-foreground" onClick={loadMore}>{t("appData.loadMore")}</Button> : null}
+          {loadMore ? <Button variant="outline" size="sm" className="border-muted-foreground focus-visible:ring-foreground" aria-busy={loadingMore} onClick={loadMore}>{t("appData.loadMore")}</Button> : null}
         </div>
       ) : null}
+      {loadingMore ? <p role="status" className="sr-only">{t("common.loading")}</p> : null}
+      {loadMoreError ? <div className="px-4 py-2"><ApiErrorAlert error={loadMoreError} /></div> : null}
       <div className="min-h-0 flex-1 overflow-auto">
         <File file={file} options={fileOptions} disableWorkerPool />
       </div>

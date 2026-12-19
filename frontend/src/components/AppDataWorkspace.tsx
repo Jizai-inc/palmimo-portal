@@ -1,5 +1,5 @@
 import { FileTree, useFileTree } from "@pierre/trees/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PortalApiError } from "@/api/client";
@@ -36,14 +36,14 @@ const treeCSS = `
     color: var(--muted-foreground);
   }
   [data-item-section="decoration"] {
-    flex: 0 0 10rem;
+    flex: 0 0 11rem;
     margin-inline-start: auto;
     font-variant-numeric: tabular-nums;
     font-size: 0.75rem;
   }
   [data-item-section="decoration"] > span {
     display: grid;
-    grid-template-columns: 3.5rem minmax(0, 6rem);
+    grid-template-columns: 4.5rem minmax(0, 6rem);
     gap: 0.5rem;
   }
   [data-item-section="decoration"] > span > span {
@@ -73,10 +73,12 @@ function indexEntries(listing: AppDataEntriesResponse, entries: Map<string, AppD
 }
 
 export default function AppDataWorkspace({
-  id, listing, path, onSelect, onMissing, onUnavailable,
+  id, listing, listingUpdatedAt, expandedPaths, path, onSelect, onMissing, onUnavailable,
 }: {
   id: string;
   listing: AppDataEntriesResponse;
+  listingUpdatedAt: number;
+  expandedPaths: RefObject<readonly string[]>;
   path: string;
   onSelect: (path: string) => void;
   onMissing: (error: PortalApiError) => void;
@@ -86,10 +88,19 @@ export default function AppDataWorkspace({
   const locale = useRef(i18n.language);
   const entries = useRef(new Map<string, AppDataEntry>());
   const folderErrors = useRef(new Map<string, unknown>());
+  const initialExpansion = useRef<{ updatedAt: number; paths: readonly string[] } | null>(null);
+  const pendingExpansion = useRef<readonly string[] | null>(null);
   const syncingSelection = useRef(false);
-  const [pathError, setPathError] = useState<{ path: string; error: unknown } | null>(null);
-  const [selection, setSelection] = useState<{ path: string; entry: AppDataEntry; restored: boolean } | null>(null);
-  const [truncated, setTruncated] = useState(listing.truncated);
+  const [pathError, setPathError] = useState<{ path: string; error: unknown; updatedAt: number } | null>(null);
+  const [selectedFile, setSelectedFile] = useState<{
+    path: string;
+    entry: AppDataEntry;
+    restored: boolean;
+    updatedAt: number;
+  } | null>(null);
+  const [truncatedAt, setTruncatedAt] = useState<number>();
+  const selection = selectedFile?.updatedAt === listingUpdatedAt ? selectedFile : null;
+  const truncated = listing.truncated || truncatedAt === listingUpdatedAt;
   const { model } = useFileTree({
     paths: [],
     initialExpansion: "closed",
@@ -105,15 +116,22 @@ export default function AppDataWorkspace({
       if (!entry) return null;
       const size = entry.kind === "dir" ? "—" : formatBytes(entry.size, locale.current);
       const date = formatLocalTimestamp(entry.modified_at, { withYear: false, locale: locale.current });
-      return { text: `${size} · ${date}`, parts: [{ text: size }, { text: date }] };
+      const status = entry.kind === "symlink" ? i18n.t("appData.rowLink")
+        : !entry.readable ? i18n.t("appData.rowUnreadable")
+        : !entry.openable ? i18n.t("appData.rowUnopenable") : null;
+      return {
+        text: status ? `${status} · ${size} · ${date}` : `${size} · ${date}`,
+        parts: [{ text: status ?? size }, { text: date }],
+      };
     },
     onSelectionChange: (paths) => {
       const path = paths.at(-1);
       const entry = path ? entries.current.get(path) : undefined;
-      const file = path && entry && entry.kind !== "dir"
-        ? { path, entry, restored: syncingSelection.current }
+      const updatedAt = initialExpansion.current?.updatedAt;
+      const file = path && entry && entry.kind !== "dir" && updatedAt !== undefined
+        ? { path, entry, restored: syncingSelection.current, updatedAt }
         : null;
-      setSelection(file);
+      setSelectedFile(file);
       if (!syncingSelection.current) {
         setPathError(null);
         onSelect(file?.path ?? "");
@@ -132,9 +150,16 @@ export default function AppDataWorkspace({
   }, [i18n.language, model, t]);
 
   useEffect(() => {
+    const previousExpansion = initialExpansion.current;
+    if (previousExpansion?.updatedAt !== listingUpdatedAt) {
+      initialExpansion.current = { updatedAt: listingUpdatedAt, paths: expandedPaths.current };
+    }
+    pendingExpansion.current = initialExpansion.current?.paths ?? [];
     entries.current.clear();
     folderErrors.current.clear();
+    syncingSelection.current = true;
     model.resetPaths([]);
+    syncingSelection.current = false;
     model.replaceChildren(null, indexEntries(listing, entries.current));
     const connection = model.loadOnExpand(async (directory, { signal }) => {
       try {
@@ -142,7 +167,7 @@ export default function AppDataWorkspace({
         signal.throwIfAborted();
         folderErrors.current.delete(directory);
         if (!children.available) onUnavailable(true);
-        if (children.truncated) setTruncated(true);
+        if (children.truncated) setTruncatedAt(listingUpdatedAt);
         return indexEntries(children, entries.current);
       } catch (error) {
         if (!signal.aborted) {
@@ -152,26 +177,32 @@ export default function AppDataWorkspace({
         throw error;
       }
     });
-    model.openSearch();
-    return () => connection.dispose();
-  }, [id, listing, model, onMissing, onUnavailable]);
+    if (!previousExpansion || model.isSearchOpen()) model.openSearch();
+    return () => {
+      expandedPaths.current = model.getExpandedPaths();
+      connection.dispose();
+    };
+  }, [expandedPaths, id, listing, listingUpdatedAt, model, onMissing, onUnavailable]);
 
   useEffect(() => {
+    const savedExpansion = pendingExpansion.current;
+    pendingExpansion.current = null;
     const selectedPaths = model.getSelectedPaths();
     if (selectedPaths.at(-1) === path) return;
 
     syncingSelection.current = true;
     for (const selected of selectedPaths) model.getItem(selected)?.deselect();
     syncingSelection.current = false;
-    if (!path) return;
-
     const ancestors = [...path.matchAll(/\//g)].map(({ index }) => path.slice(0, index + 1));
-    model.setExpandedPaths([...new Set([...model.getExpandedPaths(), ...ancestors])]);
+    if (savedExpansion || path) {
+      model.setExpandedPaths([...new Set([...(savedExpansion ?? model.getExpandedPaths()), ...ancestors])]);
+    }
+    if (!path) return;
 
     function fail(error: unknown) {
       stopRestoring();
       model.setExpandedPaths([]);
-      setPathError({ path, error });
+      setPathError({ path, error, updatedAt: listingUpdatedAt });
     }
 
     const notFound = new PortalApiError(404, "app_data_not_found", {});
@@ -210,7 +241,7 @@ export default function AppDataWorkspace({
     const stopRestoring = model.subscribe(restoreSelection);
     restoreSelection();
     return stopRestoring;
-  }, [model, path]);
+  }, [listing, listingUpdatedAt, model, path]);
 
   const restored = selection?.restored;
   const onPreviewError = useCallback((error: unknown) => {
@@ -220,9 +251,9 @@ export default function AppDataWorkspace({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(10rem,2fr)_minmax(10rem,3fr)] md:grid-cols-[minmax(14rem,21rem)_minmax(0,1fr)] md:grid-rows-1">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(10rem,2fr)_minmax(10rem,3fr)] md:grid-cols-[minmax(16rem,clamp(22rem,32%,30rem))_minmax(0,1fr)] md:grid-rows-1">
         <div className="flex min-h-0 min-w-0 flex-col border-b border-border md:border-r md:border-b-0">
-          <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_3.5rem_6rem] gap-2 border-b border-border bg-subtle px-3 py-2 text-xs text-muted-foreground">
+          <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_4.5rem_6rem] gap-2 border-b border-border bg-subtle px-3 py-2 text-xs text-muted-foreground">
             <span>{t("appData.name")}</span>
             <span className="text-right">{t("appData.size")}</span>
             <span className="text-right">{t("appData.modified")}</span>
@@ -233,7 +264,7 @@ export default function AppDataWorkspace({
             <p role="note" className="shrink-0 border-t border-border px-3 py-2 text-xs text-muted-foreground">{t("appData.entriesLimited")}</p>
           ) : null}
         </div>
-        {pathError?.path === path ? (
+        {pathError?.path === path && pathError.updatedAt === listingUpdatedAt ? (
           <div className="p-4"><ApiErrorAlert error={pathError.error} /></div>
         ) : selection ? (
           <AppDataPreview

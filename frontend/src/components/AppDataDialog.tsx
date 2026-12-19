@@ -1,6 +1,6 @@
 import { CatchBoundary } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PortalApiError } from "@/api/client";
@@ -27,28 +27,43 @@ export function AppDataDialog({ id, path, onSelect, onClose }: {
   const { t, i18n } = useTranslation();
   const [missing, setMissing] = useState<PortalApiError | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const refreshing = useRef(false);
+  const expandedPaths = useRef<readonly string[]>([]);
   const platform = useGetPlatformApiV1PlatformGet();
   const app = useGetAppApiV1AppsNameGet(id);
   const supported = platform.data !== undefined && supportsAppData(platform.data.installed_version);
-  const enabled = supported && !platform.error && !isAppDataAppMissing(app.error);
+  const appMissing = isAppDataAppMissing(app.error) ? app.error : null;
+  const enabled = supported && !appMissing;
   const usage = useGetAppDataUsageApiV1AppsIdDataUsageGet(id, { query: { enabled } });
   const listing = useGetAppDataEntriesApiV1AppsIdDataEntriesGet(id, { path: "" }, {
     query: {
-      enabled: enabled && usage.data?.available === true && !usage.error,
+      enabled: enabled && usage.data?.available === true,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
     },
   });
-  const error = missing ?? app.error ?? platform.error ?? usage.error ?? listing.error;
+  const error = missing ?? appMissing ?? usage.error ?? listing.error ?? (listing.data ? null : platform.error);
+  const canRefresh = !isAppDataAppMissing(error) && (supported || !platform.data || platform.isError);
+  const fetching = app.isFetching || platform.isFetching || usage.isFetching || listing.isFetching;
   const needsPlatform = unavailable || (platform.data && !supported) ||
     usage.data?.available === false || listing.data?.available === false;
-  const loading = !app.data || !usage.data || !listing.data || listing.isFetching;
+  const loading = !usage.data || !listing.data;
 
-  function refresh() {
-    setMissing(null);
-    setUnavailable(false);
-    void usage.refetch();
-    if (listing.data || listing.error) void listing.refetch();
+  async function refresh() {
+    if (fetching || refreshing.current) return;
+    refreshing.current = true;
+    try {
+      setMissing(null);
+      setUnavailable(false);
+      await Promise.all([
+        app.error && app.refetch(),
+        platform.error && platform.refetch(),
+        (supported || usage.error) && usage.refetch(),
+        (listing.data || listing.error) && listing.refetch(),
+      ]);
+    } finally {
+      refreshing.current = false;
+    }
   }
 
   return (
@@ -56,14 +71,14 @@ export function AppDataDialog({ id, path, onSelect, onClose }: {
       <DialogContent className="inset-[16px] flex min-h-0 flex-col overflow-hidden">
         <header className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-2 border-b border-border px-4 py-2">
           <DialogTitle className="min-w-0 text-base font-bold [overflow-wrap:anywhere]">
-            {t("appData.dialogTitle", { name: app.data?.name ?? id })}
+            {t("appData.dialogTitle", { name: (app.error ? undefined : app.data?.name) ?? id })}
           </DialogTitle>
           {!error && !needsPlatform && usage.data ? (
             <p className="text-sm text-muted-foreground">{formatAppDataUsage(t, i18n.language, usage.data)}</p>
           ) : null}
           <div className="ml-auto flex gap-2">
-            {enabled && !isAppDataAppMissing(error) ? (
-              <Button variant="outline" size="sm" className="border-muted-foreground focus-visible:ring-foreground" disabled={usage.isFetching || listing.isFetching} onClick={refresh}>
+            {canRefresh ? (
+              <Button variant="outline" size="sm" className="border-muted-foreground focus-visible:ring-foreground" aria-busy={fetching} onClick={refresh}>
                 {t("appData.refresh")}
               </Button>
             ) : null}
@@ -78,19 +93,24 @@ export function AppDataDialog({ id, path, onSelect, onClose }: {
         ) : loading ? (
           <p role="status" className="p-4 text-sm text-muted-foreground">{t("common.loading")}</p>
         ) : (
-          <CatchBoundary getResetKey={() => id} errorComponent={AppDataLoadError}>
-            <Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">{t("common.loading")}</p>}>
-              <AppDataWorkspace
-                key={listing.dataUpdatedAt}
-                id={id}
-                listing={listing.data}
-                path={path}
-                onSelect={onSelect}
-                onMissing={setMissing}
-                onUnavailable={setUnavailable}
-              />
-            </Suspense>
-          </CatchBoundary>
+          <>
+            {platform.error ? <div className="px-4 pb-2"><ApiErrorAlert error={platform.error} /></div> : null}
+            {fetching ? <p role="status" className="sr-only">{t("common.loading")}</p> : null}
+            <CatchBoundary getResetKey={() => id} errorComponent={AppDataLoadError}>
+              <Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">{t("common.loading")}</p>}>
+                <AppDataWorkspace
+                  id={id}
+                  listing={listing.data}
+                  listingUpdatedAt={listing.dataUpdatedAt}
+                  expandedPaths={expandedPaths}
+                  path={path}
+                  onSelect={onSelect}
+                  onMissing={setMissing}
+                  onUnavailable={setUnavailable}
+                />
+              </Suspense>
+            </CatchBoundary>
+          </>
         )}
       </DialogContent>
     </Dialog>

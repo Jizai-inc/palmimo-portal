@@ -8,6 +8,7 @@ import type { AppDataContentResponseImageType } from './appDataContentResponseIm
 
 export interface AppDataContentResponse {
   binary: boolean;
+  image_too_large?: boolean | null;
   image_type?: AppDataContentResponseImageType;
   limited: boolean;
   path: string;

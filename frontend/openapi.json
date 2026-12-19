@@ -31,6 +31,17 @@
             "title": "Binary",
             "type": "boolean"
           },
+          "image_too_large": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Too Large"
+          },
           "image_type": {
             "anyOf": [
               {

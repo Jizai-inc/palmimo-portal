@@ -1,11 +1,12 @@
 import type { useFileTree } from "@pierre/trees/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getGetAppApiV1AppsNameGetQueryKey } from "@/api/generated/apps/apps";
 import {
   getGetAppApiV1AppsNameGetMockHandler,
   getGetAppApiV1AppsNameGetResponseMock,
@@ -16,6 +17,7 @@ import {
   getListAppsApiV1AppsGetMockHandler,
 } from "@/api/generated/apps/apps.msw";
 import type { AppDataContentResponse, AppDataEntry } from "@/api/generated/models";
+import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
 import { getGetStatusApiV1SystemStatusGetMockHandler } from "@/api/generated/system/system.msw";
@@ -26,14 +28,23 @@ import { routeTree } from "@/routeTree.gen";
 import { server } from "@/test/server";
 
 let tree: ReturnType<typeof useFileTree>["model"] | undefined;
+type TreeOptions = Parameters<typeof useFileTree>[0];
+let decorate: TreeOptions["renderRowDecoration"];
 
-vi.mock(import("@pierre/trees/react"), async (importOriginal) => ({
-  ...await importOriginal(),
-  FileTree: ({ model }) => {
-    tree = model;
-    return <div role="tree" />;
-  },
-}));
+vi.mock(import("@pierre/trees/react"), async (importOriginal) => {
+  const primitives = await importOriginal();
+  return {
+    ...primitives,
+    useFileTree: (options) => {
+      decorate = options.renderRowDecoration;
+      return primitives.useFileTree(options);
+    },
+    FileTree: ({ model }) => {
+      tree = model;
+      return <div role="tree" />;
+    },
+  };
+});
 
 vi.mock(import("@pierre/diffs/react"), () => ({
   File: ({ file }) => <pre>{file.contents}</pre>,
@@ -45,6 +56,7 @@ const FILE: AppDataEntry = {
 };
 const FOLDER: AppDataEntry = { ...FILE, name: "profiles #1", kind: "dir" };
 const TEXT = '{"mode":"ready"}';
+const EXACT_JSON = '{"id":12345678901234567890,"x":1.0,"a":1,"a":2,"10":0,"2":0}';
 
 function content(path: string, overrides: Partial<AppDataContentResponse> = {}): AppDataContentResponse {
   return { path, size: FILE.size, text: TEXT, binary: false, limited: false, ...overrides };
@@ -63,17 +75,20 @@ async function select(path: string) {
   act(() => item.select());
 }
 
-function renderAt(search = "?data=") {
+function renderAt(search = "?data=", {
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }),
+  strictMode = false,
+}: { queryClient?: QueryClient; strictMode?: boolean } = {}) {
   const history = createMemoryHistory({ initialEntries: [`/apps/${ID}${search}`] });
   const router = createRouter({ routeTree, history });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
+  render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>, { reactStrictMode: strictMode });
   return history;
 }
 
 describe("app data dialog", () => {
   beforeEach(() => {
     tree = undefined;
+    decorate = undefined;
     server.use(
       getGetStatusApiV1SystemStatusGetMockHandler({
         state: "connected", hostname: "palmimo-1234", auth_state: "set",
@@ -261,6 +276,66 @@ describe("app data dialog", () => {
     expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download");
   });
 
+  it.each([true, false])("handles an image request failure with text available: %s", async (hasText) => {
+    const text = "GIF89a broken image";
+    server.use(getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(FILE.name, {
+      text: hasText ? text : null, binary: !hasText, image_type: "image/gif",
+    })));
+    renderAt();
+
+    await select(FILE.name);
+    fireEvent.error(await screen.findByRole("img", { name: FILE.name }));
+
+    if (hasText) expect(await screen.findByText(text)).toBeInTheDocument();
+    else expect(await screen.findByText(i18n.t("appData.imageFailed"))).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download");
+  });
+
+  it("offers a download and explains why an oversized image has no preview", async () => {
+    server.use(getGetAppDataContentApiV1AppsIdDataContentGetMockHandler({
+      ...content(FILE.name, { size: 16 * 1024 * 1024 + 1, text: null, binary: true }),
+      image_too_large: true,
+    }));
+    renderAt();
+
+    await select(FILE.name);
+
+    expect(await screen.findByText(i18n.t("errors.app_data_too_large"))).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download");
+  });
+
+  it("uses the content response size in the preview header", async () => {
+    server.use(getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(FILE.name, {
+      size: 2400,
+    })));
+    renderAt();
+
+    await select(FILE.name);
+
+    await waitFor(() => {
+      const preview = within(screen.getByRole("region", { name: FILE.name }));
+      expect(preview.getByText(/^2\.4 KB/)).toBeInTheDocument();
+    });
+  });
+
+  it.each([
+    { kind: "dir", readable: false, openable: true, label: "Unreadable" },
+    { kind: "symlink", readable: false, openable: false, label: "Link" },
+    { kind: "file", readable: true, openable: false, label: "Blocked" },
+  ] as const)("communicates the $label row status in text", async ({ kind, readable, openable, label }) => {
+    server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(listing([{ ...FILE, kind, readable, openable }])));
+    renderAt();
+
+    await screen.findByRole("tree");
+
+    const row = tree!.getVisibleRows(0, 0)[0]!;
+    const decoration = decorate?.({ row, item: { kind: kind === "dir" ? "directory" : "file", name: FILE.name, path: row.path } });
+    expect(decoration).toMatchObject({
+      text: expect.stringContaining(label),
+      parts: expect.arrayContaining([expect.objectContaining({ text: label })]),
+    });
+  });
+
   it("shows why a file is unreadable without requesting content", async () => {
     const requestContent = vi.fn(() => content(FILE.name));
     server.use(
@@ -316,11 +391,51 @@ describe("app data dialog", () => {
     renderAt();
 
     await select(FILE.name);
-    await user.click(await screen.findByRole("button", { name: "Original" }));
-    const preview = screen.getByText(TEXT);
-    expect(preview.textContent).toBe(TEXT);
-    await user.click(screen.getByRole("button", { name: "Formatted" }));
-    expect(preview.textContent).toBe(JSON.stringify(JSON.parse(TEXT), null, 2));
+    await user.click(await screen.findByRole("button", { name: "Formatted" }));
+    const preview = within(screen.getByRole("region", { name: FILE.name }));
+    expect(preview.getByText(/"mode"/).textContent).toBe('{\n  "mode": "ready"\n}');
+    await user.click(preview.getByRole("button", { name: "Original" }));
+    expect(preview.getByText(TEXT)).toBeInTheDocument();
+  });
+
+  it("displays the exact source by default for JSON", async () => {
+    server.use(getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(FILE.name, { text: EXACT_JSON })));
+    renderAt();
+
+    await select(FILE.name);
+
+    expect(await screen.findByText(EXACT_JSON)).toBeInTheDocument();
+  });
+
+  it("copies the exact JSON source even while displaying formatted JSON", async () => {
+    const user = userEvent.setup();
+    server.use(getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(FILE.name, { text: EXACT_JSON })));
+    renderAt();
+
+    await select(FILE.name);
+    await user.click(await screen.findByRole("button", { name: "Formatted" }));
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+
+    expect(await navigator.clipboard.readText()).toBe(EXACT_JSON);
+  });
+
+  it("keeps the first preview alongside a failed load-more request", async () => {
+    const user = userEvent.setup();
+    const first = "x".repeat(64 * 1024);
+    server.use(http.get(`*/api/v1/apps/${ID}/data/content`, ({ request }) => {
+      if (new URL(request.url).searchParams.has("bytes")) {
+        return HttpResponse.json({ error: { code: "http_error", params: {} } }, { status: 500 });
+      }
+      return HttpResponse.json(content(FILE.name, { text: first, limited: true, size: first.length + 1 }));
+    }));
+    renderAt();
+
+    await select(FILE.name);
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+
+    const preview = within(screen.getByRole("region", { name: FILE.name }));
+    await preview.findByRole("alert");
+    expect(preview.getByText(first)).toBeInTheDocument();
   });
 
   it("does not offer JSON formatting for JSONL", async () => {
@@ -381,6 +496,154 @@ describe("app data dialog", () => {
     await waitFor(() => expect(requestContent).toHaveBeenCalledTimes(2));
     expect(requests).toEqual(["", FOLDER.name, "", FOLDER.name]);
     expect(await screen.findByText("nested preview")).toBeInTheDocument();
+  });
+
+  it("keeps the preview and restores the name after a temporary app error", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderAt(`?data=${FILE.name}`, { queryClient, strictMode: true });
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText(/"mode":\s*"ready"/);
+    server.use(http.get(`*/api/v1/apps/${ID}`, () => HttpResponse.json({}, { status: 500 }), { once: true }));
+
+    await act(() => queryClient.invalidateQueries({ queryKey: getGetAppApiV1AppsNameGetQueryKey(ID) }));
+
+    expect(await dialog.findByRole("heading", { name: `${ID} data` })).toBeInTheDocument();
+    expect(dialog.getByRole("tree")).toBeInTheDocument();
+    expect(dialog.getByText(/"mode":\s*"ready"/)).toBeInTheDocument();
+    await userEvent.setup().click(dialog.getByRole("button", { name: "Refresh" }));
+    expect(await dialog.findByRole("heading", { name: "Teleop data" })).toBeInTheDocument();
+  });
+
+  it("keeps the preview and retries platform status on refresh", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderAt(`?data=${FILE.name}`, { queryClient, strictMode: true });
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText(/"mode":\s*"ready"/);
+    server.use(http.get("*/api/v1/platform", () => HttpResponse.json({}, { status: 500 })));
+
+    const queryKey = getGetPlatformApiV1PlatformGetQueryKey();
+    await act(() => queryClient.invalidateQueries({ queryKey }));
+
+    expect(dialog.getByRole("tree")).toBeInTheDocument();
+    expect(dialog.getByText(/"mode":\s*"ready"/)).toBeInTheDocument();
+    await dialog.findByRole("alert");
+    server.use(getGetPlatformApiV1PlatformGetMockHandler({
+      installed_at: null, installed_version: 14, latest: null, latest_error: null,
+      ready: true, reason: null, required_version: 1, verify_diffs: [],
+    }));
+    await userEvent.setup().click(dialog.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(dialog.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("keeps the refresh button focused while retrying an initial platform error", async () => {
+    const user = userEvent.setup();
+    server.use(http.get("*/api/v1/platform", () => HttpResponse.json({}, { status: 500 })));
+    renderAt();
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByRole("alert");
+    const refresh = dialog.getByRole("button", { name: "Refresh" });
+
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    server.use(getGetPlatformApiV1PlatformGetMockHandler(async () => {
+      await pending;
+      return {
+        installed_at: null, installed_version: 14, latest: null, latest_error: null,
+        ready: true, reason: null, required_version: 1, verify_diffs: [],
+      };
+    }));
+
+    try {
+      await user.click(refresh);
+      expect(refresh).toHaveFocus();
+      expect(refresh).toHaveAttribute("aria-busy", "true");
+      expect(dialog.getByRole("status")).toBeInTheDocument();
+    } finally {
+      finish();
+    }
+    expect(await dialog.findByRole("tree")).toBeInTheDocument();
+  });
+
+  it("reopens expanded folders with no selected file after refresh", async () => {
+    const nested = { ...FOLDER, name: "nested" };
+    const requests: string[] = [];
+    server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(({ request }) => {
+      const dir = new URL(request.url).searchParams.get("path") ?? "";
+      requests.push(dir);
+      return listing(dir === "" ? [FOLDER] : dir === FOLDER.name ? [nested] : [FILE], dir);
+    }));
+    renderAt("?data=", { strictMode: true });
+    await screen.findByRole("tree");
+    const child = `${FOLDER.name}/${nested.name}/`;
+    act(() => tree?.setExpandedPaths([`${FOLDER.name}/`, child]));
+    await waitFor(() => expect(tree?.getItem(child + FILE.name)).toBeTruthy());
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(requests).toEqual([
+      "", FOLDER.name, child.slice(0, -1), "", FOLDER.name, child.slice(0, -1),
+    ]));
+    expect(tree?.getExpandedPaths()).toEqual([`${FOLDER.name}/`, child]);
+  });
+
+  it("keeps refresh focused and ignores a second activation while fetching", async () => {
+    const user = userEvent.setup();
+    renderAt();
+    await screen.findByRole("tree");
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const requestEntries = vi.fn(async () => {
+      await pending;
+      return listing([FILE]);
+    });
+    server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(requestEntries));
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+
+    try {
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(requestEntries).toHaveBeenCalledTimes(1));
+      expect(refresh).toHaveAttribute("aria-busy", "true");
+      expect(refresh).toBeEnabled();
+      expect(refresh).toHaveFocus();
+      await user.keyboard("{Enter}");
+    } finally {
+      finish();
+    }
+
+    await waitFor(() => expect(refresh).not.toHaveAttribute("aria-busy", "true"));
+    expect(refresh).toHaveFocus();
+    expect(requestEntries).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["missing", "unavailable"] as const)("reports a child listing as %s", async (failure) => {
+    server.use(http.get(`*/api/v1/apps/${ID}/data/entries`, ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path");
+      if (!path) return HttpResponse.json(listing([FOLDER]));
+      if (failure === "unavailable") return HttpResponse.json({ ...listing([], path), available: false });
+      return HttpResponse.json({ error: { code: "app_not_found", params: {} } }, { status: 404 });
+    }));
+    renderAt();
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByRole("tree");
+
+    act(() => tree?.setExpandedPaths([`${FOLDER.name}/`]));
+
+    if (failure === "unavailable") await dialog.findByText(i18n.t("appData.needsPlatform"));
+    else await dialog.findByRole("alert");
+    expect(dialog.queryByRole("tree")).not.toBeInTheDocument();
+  });
+
+  it("keeps the openable entry when duplicate names are listed", async () => {
+    server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(listing([
+      FILE, { ...FILE, openable: false },
+    ])));
+    renderAt();
+
+    await select(FILE.name);
+
+    expect(await screen.findByText(/"mode":\s*"ready"/)).toBeInTheDocument();
+    expect(tree?.getVisibleCount()).toBe(1);
   });
 
   it("keeps the dialog dismissible if the data API reports a deleted app", async () => {

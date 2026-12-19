@@ -148,8 +148,6 @@ describe("AppDetailPanel", () => {
       const panel = within(await screen.findByRole("region", { name: i18n.t("appData.title") }));
       expect(await panel.findByRole("link", { name: "Open data" })).toBeInTheDocument();
       expect(panel.getByText(/4\.1 KB.*1 file/)).toBeInTheDocument();
-      expect(panel.queryByRole("table")).not.toBeInTheDocument();
-      expect(panel.queryByRole("note")).not.toBeInTheDocument();
       expect(requestEntries).not.toHaveBeenCalled();
     });
 

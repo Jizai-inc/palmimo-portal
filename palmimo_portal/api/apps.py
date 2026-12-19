@@ -1684,6 +1684,7 @@ class AppDataContentResponse(BaseModel):
     binary: bool
     limited: bool
     image_type: AppDataImageType | None = None
+    image_too_large: bool | None = None
 
 
 def _app_data_available(
@@ -1761,8 +1762,16 @@ def get_app_data_content(
             data = handle.read(max(max_bytes + 1, APP_DATA_IMAGE_SIGNATURE_BYTES))
     limited = len(data) > max_bytes
     text = decode_app_data_preview(data[:max_bytes], limited=limited)
+    image_type = sniff_app_data_image(data)
+    image_too_large = image_type is not None and size > MAX_APP_DATA_IMAGE_BYTES
     return AppDataContentResponse(
-        path=path, size=size, text=text, binary=text is None, limited=limited, image_type=sniff_app_data_image(data)
+        path=path,
+        size=size,
+        text=text,
+        binary=text is None,
+        limited=limited,
+        image_type=None if image_too_large else image_type,
+        image_too_large=True if image_too_large else None,
     )
 
 
@@ -1824,6 +1833,7 @@ def get_app_data_image(
         headers={
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cross-Origin-Resource-Policy": "same-origin",
             "Cache-Control": "no-store",
             "Content-Disposition": "inline",
         },

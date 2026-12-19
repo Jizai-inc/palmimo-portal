@@ -2196,6 +2196,27 @@ def test_app_data_content_detects_images_from_the_file_header(
     assert response.json()["image_type"] == image_type
 
 
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_app_data_content_only_advertises_images_within_the_size_limit(
+    client: TestClient, app_data_path: Path, extra_bytes: int
+) -> None:
+    app_data_path.mkdir(parents=True)
+    with (app_data_path / "data").open("wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n")
+        handle.truncate(16 * 1024 * 1024 + extra_bytes)
+
+    response = client.get(f"{APP_DATA_URL}/content", params={"path": "data"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    if extra_bytes:
+        assert "image_type" not in payload
+        assert payload["image_too_large"] is True
+    else:
+        assert payload["image_type"] == "image/png"
+        assert "image_too_large" not in payload
+
+
 @pytest.mark.parametrize(
     "data", [b"plain text", b"RIFF\x00\x00\x00\x00WAVE", b'<svg xmlns="http://www.w3.org/2000/svg"/>']
 )
@@ -2227,8 +2248,22 @@ def test_app_data_image_streams_the_file_inline_with_restrictive_headers(
     assert response.headers["Content-Disposition"].split(";", 1)[0] == "inline"
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert response.headers["Cross-Origin-Resource-Policy"] == "same-origin"
     assert response.headers["Cache-Control"] == "no-store"
     assert response.content == data
+
+
+def test_app_data_image_returns_not_found_when_platform_is_unsupported(
+    client: TestClient, adapters: FakeAdapterBundle, app_data_path: Path
+) -> None:
+    _set_platform_version(adapters, APP_DATA_PLATFORM_VERSION - 1)
+    app_data_path.mkdir(parents=True)
+    (app_data_path / "data").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    response = client.get(f"{APP_DATA_URL}/image", params={"path": "data"})
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "app_data_not_found"
 
 
 def test_app_data_image_rejects_files_over_the_size_limit(client: TestClient, app_data_path: Path) -> None:

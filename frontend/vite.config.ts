@@ -60,6 +60,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
+      "shiki/langs": new URL("./src/lib/appDataLanguages.ts", import.meta.url).pathname,
       "@": new URL("./src", import.meta.url).pathname,
     },
   },

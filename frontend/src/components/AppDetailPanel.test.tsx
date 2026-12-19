@@ -5,11 +5,9 @@ import { delay, HttpResponse, http } from "msw";
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryKey } from "@/api/generated/apps/apps";
+import { getGetAppDataUsageApiV1AppsIdDataUsageGetQueryKey } from "@/api/generated/apps/apps";
 import {
   getGetAppApiV1AppsNameGetMockHandler,
-  getGetAppDataContentApiV1AppsIdDataContentGetMockHandler,
-  getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler,
   getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler,
   getGetLogsApiV1AppsNameLogsGetMockHandler,
   getListAppsApiV1AppsGetMockHandler,
@@ -17,7 +15,7 @@ import {
 import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
-import type { AppDataEntry, AppDetailResponse, AppSummary } from "@/api/generated/models";
+import type { AppDetailResponse, AppSummary } from "@/api/generated/models";
 import { AppDetailPanel } from "@/components/AppDetailPanel";
 import { renderWithRouter } from "@/test/render";
 import { chooseOption, selectedOptionIndex } from "@/test/select";
@@ -89,15 +87,6 @@ function platformAt(installed_version: number) {
   });
 }
 
-const DATA_FILE: AppDataEntry = {
-  name: "state.txt",
-  kind: "file",
-  size: 20,
-  modified_at: 1_700_000_000,
-  readable: true,
-  openable: true,
-};
-
 describe("AppDetailPanel", () => {
   // LogsSection always fetches on mount regardless of which behavior a test targets; give every
   // test a default empty response so only the logs-specific tests need to know its shape.
@@ -151,98 +140,32 @@ describe("AppDetailPanel", () => {
       expect(requestData).not.toHaveBeenCalled();
     });
 
-    it("opens a directory and returns to the root through the breadcrumb", async () => {
-      const user = userEvent.setup();
-      const directory = { ...DATA_FILE, name: "settings #1", kind: "dir" } as const;
-      server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(({ request }) => {
-        const path = new URL(request.url).searchParams.get("path") ?? "";
-        const entries = path === directory.name ? [DATA_FILE] : [directory];
-        return { available: true, path, entries, truncated: false };
-      }));
+    it("shows only the usage summary and the link without requesting entries", async () => {
+      const requestEntries = vi.fn(() => HttpResponse.json({ entries: [] }));
+      server.use(http.get("*/api/v1/apps/palmimo.teleop/data/entries", requestEntries));
       renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
 
-      await user.click(await screen.findByRole("button", { name: directory.name }));
-      expect(await screen.findByRole("button", { name: DATA_FILE.name })).toBeInTheDocument();
-      const breadcrumb = screen.getByRole("navigation", { name: i18n.t("appData.breadcrumb") });
-      await user.click(within(breadcrumb).getByRole("button", { name: i18n.t("appData.root") }));
-      expect(await screen.findByRole("button", { name: directory.name })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: DATA_FILE.name })).not.toBeInTheDocument();
+      const panel = within(await screen.findByRole("region", { name: i18n.t("appData.title") }));
+      expect(await panel.findByRole("link", { name: "Open data" })).toHaveAttribute("href", "/apps/palmimo.teleop/data");
+      expect(panel.getByText(/4\.1 KB.*1 file/)).toBeInTheDocument();
+      expect(panel.queryByRole("table")).not.toBeInTheDocument();
+      expect(panel.queryByRole("note")).not.toBeInTheDocument();
+      expect(requestEntries).not.toHaveBeenCalled();
     });
 
-    it("shows a dash in the directory size cell", async () => {
-      const directory = { ...DATA_FILE, name: "settings", kind: "dir" } as const;
-      server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
-        available: true, path: "", entries: [directory], truncated: false,
+    it("requires a platform update when the data endpoint is unavailable", async () => {
+      server.use(getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler({
+        available: false, bytes: 0, files: 0, truncated: false, unreadable_dirs: 0,
       }));
       renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
 
-      const row = await screen.findByRole("row", { name: /settings/ });
-      expect(within(row).getAllByRole("cell")[2]).toHaveTextContent(/^—$/);
-    });
-
-    it.each([
-      { kind: "symlink", name: "state-link", readable: false, openable: false, warns: false },
-      { kind: "symlink", name: "state-link\ufffd", readable: false, openable: false, warns: false },
-      { kind: "file", name: "state\ufffd.txt", readable: true, openable: false, warns: true },
-      { kind: "file", name: "literal\ufffd.txt", readable: true, openable: true, warns: false },
-    ] as const)("sets the invalid-name warning to $warns for $kind $name", async ({ warns, ...entry }) => {
-      server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
-        available: true, path: "", entries: [{ ...DATA_FILE, ...entry }], truncated: false,
-      }));
-      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
-
-      const cell = await screen.findByRole("cell", { name: (name) => name.startsWith(entry.name) });
-      const warning = within(cell).queryByText(i18n.t("appData.unopenable"));
-      if (warns) {
-        expect(warning).toBeInTheDocument();
-      } else {
-        expect(warning).not.toBeInTheDocument();
-      }
-    });
-
-    it("marks an unreadable file and never requests its content", async () => {
-      const user = userEvent.setup();
-      const requestContent = vi.fn(() => ({
-        path: DATA_FILE.name, size: DATA_FILE.size, text: "private", binary: false, limited: false,
-      }));
-      server.use(
-        getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
-          available: true, path: "", entries: [{ ...DATA_FILE, readable: false }], truncated: false,
-        }),
-        getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(requestContent),
-      );
-      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
-
-      await user.click(await screen.findByText(DATA_FILE.name));
-      const row = screen.getByRole("row", { name: new RegExp(DATA_FILE.name) });
-      expect(within(row).getByText(i18n.t("appData.unreadable"))).toBeInTheDocument();
-      expect(within(row).queryByRole("button")).not.toBeInTheDocument();
-      expect(requestContent).not.toHaveBeenCalled();
-    });
-
-    it("replaces cached entries with an error when a refetch fails", async () => {
-      server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
-        available: true, path: "", entries: [DATA_FILE], truncated: false,
-      }));
-      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
-      await screen.findByText(DATA_FILE.name);
-
-      server.use(http.get("*/api/v1/apps/palmimo.teleop/data/entries", () =>
-        HttpResponse.json({ error: { code: "app_data_unreadable", params: {} } }, { status: 403 }),
-      ));
-      await act(async () => {
-        focusManager.setFocused(false);
-        focusManager.setFocused(true);
-      });
-
-      const panel = screen.getByRole("region", { name: i18n.t("appData.title") });
-      expect(await within(panel).findByRole("alert")).toBeInTheDocument();
-      expect(within(panel).queryByText(DATA_FILE.name)).not.toBeInTheDocument();
+      await screen.findByText(i18n.t("appData.needsPlatform"));
+      expect(screen.queryByRole("link", { name: "Open data" })).not.toBeInTheDocument();
     });
 
     it("returns to the app list when the data API reports a deleted app", async () => {
       const onDeleted = vi.fn();
-      server.use(http.get("*/api/v1/apps/palmimo.teleop/data/entries", () =>
+      server.use(http.get("*/api/v1/apps/palmimo.teleop/data/usage", () =>
         HttpResponse.json({ error: { code: "app_not_found", params: {} } }, { status: 404 }),
       ));
       renderWithRouter(<AppDetailPanel id="palmimo.teleop" onDeleted={onDeleted} />);
@@ -256,9 +179,6 @@ describe("AppDetailPanel", () => {
       let finishDelete!: () => void;
       const pendingDelete = new Promise<void>((resolve) => { finishDelete = resolve; });
       server.use(
-        getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
-          available: true, path: "", entries: [DATA_FILE], truncated: false,
-        }),
         http.delete("*/api/v1/apps/palmimo.teleop", () =>
           HttpResponse.json({ job: { id: "job-del", kind: "delete", state: "running", step: "register", error: null, started_at: 1, finished_at: null, dropped_bindings: [], dropped_params: [], lock_generated: false } }, { status: 202 }),
         ),
@@ -268,15 +188,15 @@ describe("AppDetailPanel", () => {
         }),
       );
       const { queryClient } = renderWithRouter(<AppDetailPanel id="palmimo.teleop" onDeleted={onDeleted} />);
-      await screen.findByText(DATA_FILE.name);
+      await screen.findByRole("link", { name: "Open data" });
       await user.click(screen.getByRole("button", { name: "Delete this app" }));
       await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete app" }));
       await screen.findByRole("button", { name: "Close" });
 
-      server.use(http.get("*/api/v1/apps/palmimo.teleop/data/entries", () =>
+      server.use(http.get("*/api/v1/apps/palmimo.teleop/data/usage", () =>
         HttpResponse.json({ error: { code: "app_not_found", params: {} } }, { status: 404 }),
       ));
-      const queryKey = getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryKey("palmimo.teleop", { path: "" });
+      const queryKey = getGetAppDataUsageApiV1AppsIdDataUsageGetQueryKey("palmimo.teleop");
       await act(() => queryClient.refetchQueries({ queryKey }));
       expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
       expect(onDeleted).not.toHaveBeenCalled();

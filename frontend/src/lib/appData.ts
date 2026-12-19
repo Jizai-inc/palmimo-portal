@@ -1,5 +1,22 @@
+import type { TFunction } from "i18next";
+
+import { PortalApiError } from "@/api/client";
+import type { AppDataUsageResponse } from "@/api/generated/models";
+import { formatBytes } from "@/lib/formatBytes";
+
 const APP_DATA_PLATFORM_VERSION = 14;
 
 export function supportsAppData(installedVersion: number | null | undefined): boolean {
   return (installedVersion ?? 0) >= APP_DATA_PLATFORM_VERSION;
+}
+
+export function isAppDataAppMissing(error: unknown): error is PortalApiError {
+  return error instanceof PortalApiError && error.status === 404 && error.code === "app_not_found";
+}
+
+export function formatAppDataUsage(t: TFunction, locale: string, usage: AppDataUsageResponse) {
+  const size = formatBytes(usage.bytes, locale);
+  const used = t(usage.truncated ? "appData.usageAtLeast" : "appData.usage", { size });
+  const files = t(usage.truncated ? "appData.filesAtLeast" : "appData.files", { count: usage.files });
+  return t("appData.usageSummary", { used, files });
 }

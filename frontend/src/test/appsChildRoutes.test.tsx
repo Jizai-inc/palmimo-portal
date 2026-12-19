@@ -4,7 +4,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { getGetAppApiV1AppsNameGetMockHandler, getGetLogsApiV1AppsNameLogsGetMockHandler, getListAppsApiV1AppsGetMockHandler } from "@/api/generated/apps/apps.msw";
+import {
+  getGetAppApiV1AppsNameGetMockHandler,
+  getGetAppApiV1AppsNameGetResponseMock,
+  getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler,
+  getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler,
+  getGetLogsApiV1AppsNameLogsGetMockHandler,
+  getListAppsApiV1AppsGetMockHandler,
+} from "@/api/generated/apps/apps.msw";
 import { getGetPublicCatalogApiV1CatalogPublicGetMockHandler } from "@/api/generated/catalog/catalog.msw";
 import type { AppDetailResponse } from "@/api/generated/models";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
@@ -145,6 +152,36 @@ describe("apps child routes through the real route tree", () => {
     await user.click(screen.getByRole("link", { name: "Close" }));
 
     expect(await screen.findByRole("button", { name: "Delete this app" })).toBeInTheDocument();
+  });
+
+  it("opens the data page from a dotted app ID and returns to its details", async () => {
+    const id = "palmimo.teleop";
+    stubAppsPage();
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(getGetAppApiV1AppsNameGetResponseMock({
+        id, name: "Teleop", status: "stopped", env: [],
+      })),
+      getGetPlatformApiV1PlatformGetMockHandler({
+        installed_at: null, installed_version: 14, latest: null, latest_error: null,
+        ready: true, reason: null, required_version: 1, verify_diffs: [],
+      }),
+      getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler({
+        available: true, bytes: 0, files: 0, truncated: false, unreadable_dirs: 0,
+      }),
+      getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
+        available: false, path: "", entries: [], truncated: false,
+      }),
+      getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
+    );
+    const router = renderAt(`/apps/${id}`);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("link", { name: "Open data" }));
+    expect(await screen.findByRole("heading", { name: "Teleop data" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/apps/${id}/data`);
+
+    await user.click(screen.getByRole("link", { name: "Back to details" }));
+    expect(await screen.findByRole("link", { name: "Open data" })).toBeInTheDocument();
   });
 
   // direct navigation or a reload -- only a route parameter named `$id` (not `$name`) routes a

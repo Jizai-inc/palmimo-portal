@@ -2099,7 +2099,7 @@ APP_DATA_URL = f"/api/v1/apps/{ZIP_TELEOP_ID}/data"
 
 
 @pytest.mark.parametrize("path", ["../outside", "/outside", ".", "a/./b", "a//b", "a/", "link/file", "bad\nname"])
-@pytest.mark.parametrize("endpoint", ["entries", "content", "download"])
+@pytest.mark.parametrize("endpoint", ["entries", "content", "download", "image"])
 def test_app_data_rejects_invalid_paths(client: TestClient, app_data_path: Path, path: str, endpoint: str) -> None:
     app_data_path.mkdir(parents=True)
     (app_data_path / "link").symlink_to(app_data_path.parent, target_is_directory=True)
@@ -2174,6 +2174,75 @@ def test_app_data_content_rejects_out_of_range_limits(client: TestClient, app_da
     assert response.json()["error"]["code"] == "validation_error"
 
 
+APP_DATA_IMAGES = [
+    pytest.param(b"\x89PNG\r\n\x1a\n", "image/png", id="png"),
+    pytest.param(b"\xff\xd8\xff", "image/jpeg", id="jpeg"),
+    pytest.param(b"GIF87a", "image/gif", id="gif87a"),
+    pytest.param(b"GIF89a", "image/gif", id="gif89a"),
+    pytest.param(b"RIFF\x01\x02\x03\x04WEBP", "image/webp", id="webp"),
+]
+
+
+@pytest.mark.parametrize("data,image_type", APP_DATA_IMAGES)
+def test_app_data_content_detects_images_from_the_file_header(
+    client: TestClient, app_data_path: Path, data: bytes, image_type: str
+) -> None:
+    app_data_path.mkdir(parents=True)
+    (app_data_path / "data.txt").write_bytes(data)
+
+    response = client.get(f"{APP_DATA_URL}/content", params={"path": "data.txt", "bytes": 1})
+
+    assert response.status_code == 200
+    assert response.json()["image_type"] == image_type
+
+
+@pytest.mark.parametrize(
+    "data", [b"plain text", b"RIFF\x00\x00\x00\x00WAVE", b'<svg xmlns="http://www.w3.org/2000/svg"/>']
+)
+def test_app_data_does_not_treat_other_files_as_images(client: TestClient, app_data_path: Path, data: bytes) -> None:
+    app_data_path.mkdir(parents=True)
+    (app_data_path / "data.png").write_bytes(data)
+
+    content = client.get(f"{APP_DATA_URL}/content", params={"path": "data.png"})
+    image = client.get(f"{APP_DATA_URL}/image", params={"path": "data.png"})
+
+    assert content.status_code == 200
+    assert content.json().get("image_type") is None
+    assert image.status_code == 422
+    assert image.json()["error"]["code"] == "app_data_not_an_image"
+
+
+@pytest.mark.parametrize("signature,image_type", APP_DATA_IMAGES)
+def test_app_data_image_streams_the_file_inline_with_restrictive_headers(
+    client: TestClient, app_data_path: Path, signature: bytes, image_type: str
+) -> None:
+    app_data_path.mkdir(parents=True)
+    data = signature + bytes(range(256)) * 300
+    (app_data_path / "data").write_bytes(data)
+
+    response = client.get(f"{APP_DATA_URL}/image", params={"path": "data"})
+
+    assert response.status_code == 200
+    assert response.headers["Content-Type"] == image_type
+    assert response.headers["Content-Disposition"].split(";", 1)[0] == "inline"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.content == data
+
+
+def test_app_data_image_rejects_files_over_the_size_limit(client: TestClient, app_data_path: Path) -> None:
+    app_data_path.mkdir(parents=True)
+    with (app_data_path / "data").open("wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n")
+        handle.truncate(16 * 1024 * 1024 + 1)
+
+    response = client.get(f"{APP_DATA_URL}/image", params={"path": "data"})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "app_data_too_large"
+
+
 def test_app_data_reports_unreadable_files(client: TestClient, app_data_path: Path) -> None:
     app_data_path.mkdir(parents=True)
     path = app_data_path / "private"
@@ -2186,7 +2255,7 @@ def test_app_data_reports_unreadable_files(client: TestClient, app_data_path: Pa
     assert response.status_code == 200
     [entry] = response.json()["entries"]
     assert entry["readable"] is False
-    for endpoint in ("content", "download"):
+    for endpoint in ("content", "download", "image"):
         response = client.get(f"{APP_DATA_URL}/{endpoint}", params={"path": "private"})
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "app_data_unreadable"
@@ -2194,7 +2263,13 @@ def test_app_data_reports_unreadable_files(client: TestClient, app_data_path: Pa
 
 @pytest.mark.parametrize(
     "endpoint,limit,count",
-    [("entries", 1000, 1000), ("entries", 1000, 1001), ("usage", 10000, 9999), ("usage", 10000, 10000)],
+    [
+        ("entries", 1000, 1000),
+        ("entries", 1000, 1001),
+        ("usage", 10000, 9999),
+        ("usage", 10000, 10000),
+        ("usage", 10000, 10001),
+    ],
 )
 def test_app_data_truncates_at_the_entry_limit(
     client: TestClient, app_data_path: Path, endpoint: str, limit: int, count: int
@@ -2211,6 +2286,8 @@ def test_app_data_truncates_at_the_entry_limit(
     if endpoint == "entries":
         with os.scandir(app_data_path) as entries:
             assert [entry["name"] for entry in result["entries"]] == [entry.name for entry in islice(entries, limit)]
+    else:
+        assert result["files"] == min(count, limit)
 
 
 @pytest.mark.parametrize("version_offset,available", [(-1, False), (0, True)])
@@ -2228,7 +2305,7 @@ def test_app_data_availability_uses_the_platform_version(
 
     assert entries.status_code == usage.status_code == 200
     assert entries.json() == {"available": available, "path": "", "entries": [], "truncated": False}
-    assert usage.json() == {"available": available, "bytes": 0, "truncated": False, "unreadable_dirs": 0}
+    assert usage.json() == {"available": available, "bytes": 0, "truncated": False, "unreadable_dirs": 0, "files": 0}
 
 
 def test_app_data_usage_counts_allocated_blocks_and_skips_unreadable_directories(
@@ -2256,6 +2333,7 @@ def test_app_data_usage_counts_allocated_blocks_and_skips_unreadable_directories
             "bytes": (nested.stat().st_blocks + sparse.stat().st_blocks) * 512,
             "truncated": False,
             "unreadable_dirs": 1,
+            "files": 1,
         }
     finally:
         unreadable.chmod(0o700)
@@ -2270,6 +2348,7 @@ def test_app_data_usage_counts_allocated_blocks_and_skips_unreadable_directories
         ("content", "dir", 422, "app_data_not_a_file"),
         ("download", "fifo", 422, "app_data_not_a_file"),
         ("download", "link", 422, "validation_error"),
+        ("image", "missing", 404, "app_data_not_found"),
     ],
 )
 def test_app_data_reports_missing_paths_and_wrong_types(

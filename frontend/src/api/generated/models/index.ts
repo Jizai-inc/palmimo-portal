@@ -8,6 +8,7 @@
 export * from './activateResponse';
 export * from './addKeyRequest';
 export * from './appDataContentResponse';
+export * from './appDataContentResponseImageType';
 export * from './appDataEntriesResponse';
 export * from './appDataEntry';
 export * from './appDataEntryKind';
@@ -48,6 +49,7 @@ export * from './fileDestinationSettings';
 export * from './forgetResponse';
 export * from './getAppDataContentApiV1AppsIdDataContentGetParams';
 export * from './getAppDataEntriesApiV1AppsIdDataEntriesGetParams';
+export * from './getAppDataImageApiV1AppsIdDataImageGetParams';
 export * from './getLogsApiV1AppsNameLogsGetParams';
 export * from './getPlatformApiV1PlatformGetParams';
 export * from './getTelemetryFileContentApiV1TelemetryFilesContentGetParams';

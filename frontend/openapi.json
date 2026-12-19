@@ -31,6 +31,23 @@
             "title": "Binary",
             "type": "boolean"
           },
+          "image_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "image/png",
+                  "image/jpeg",
+                  "image/gif",
+                  "image/webp"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Type"
+          },
           "limited": {
             "title": "Limited",
             "type": "boolean"
@@ -149,6 +166,10 @@
             "title": "Bytes",
             "type": "integer"
           },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
           "truncated": {
             "title": "Truncated",
             "type": "boolean"
@@ -162,7 +183,8 @@
           "available",
           "bytes",
           "truncated",
-          "unreadable_dirs"
+          "unreadable_dirs",
+          "files"
         ],
         "title": "AppDataUsageResponse",
         "type": "object"
@@ -4057,6 +4079,57 @@
           }
         },
         "summary": "Get App Data Entries",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/image": {
+      "get": {
+        "operationId": "get_app_data_image_api_v1_apps__id__data_image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/gif": {},
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Image",
         "tags": [
           "apps"
         ]

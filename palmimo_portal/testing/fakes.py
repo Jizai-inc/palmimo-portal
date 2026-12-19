@@ -1233,14 +1233,14 @@ class FakeAppDataPort(AppDataPort):
         return entries, False
 
     def usage(self, root: Path, app_id: str) -> AppDataUsage:
+        directory = root / app_id
+        total = files = 0
         with self._lock:
-            return AppDataUsage(
-                bytes=sum(
-                    len(data)
-                    for path, data in self.paths.items()
-                    if data is not None and path.is_relative_to(root / app_id)
-                )
-            )
+            for path, data in self.paths.items():
+                if data is not None and path.is_relative_to(directory):
+                    total += len(data)
+                    files += 1
+        return AppDataUsage(bytes=total, files=files)
 
     def open_file(self, root: Path, app_id: str, path: str) -> tuple[BinaryIO, int]:
         file = root / app_id / path

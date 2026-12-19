@@ -38,6 +38,7 @@ import type {
   DownloadAppDataApiV1AppsIdDataDownloadGetParams,
   GetAppDataContentApiV1AppsIdDataContentGetParams,
   GetAppDataEntriesApiV1AppsIdDataEntriesGetParams,
+  GetAppDataImageApiV1AppsIdDataImageGetParams,
   GetLogsApiV1AppsNameLogsGetParams,
   HTTPValidationError,
   LabelRequest,
@@ -1120,6 +1121,121 @@ export function useGetAppDataEntriesApiV1AppsIdDataEntriesGet<TData = Awaited<Re
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getGetAppDataImageApiV1AppsIdDataImageGetUrl = (id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/apps/${id}/data/image?${stringifiedParams}` : `/api/v1/apps/${id}/data/image`
+}
+
+/**
+ * @summary Get App Data Image
+ */
+export const getAppDataImageApiV1AppsIdDataImageGet = async (id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: Parameters<typeof customFetch>[1]): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetAppDataImageApiV1AppsIdDataImageGetUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAppDataImageApiV1AppsIdDataImageGetQueryKey = (id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams,) => {
+    return [
+    `/api/v1/apps/${id}/data/image`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAppDataImageApiV1AppsIdDataImageGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAppDataImageApiV1AppsIdDataImageGetQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>> = ({ signal }) => getAppDataImageApiV1AppsIdDataImageGet(id,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAppDataImageApiV1AppsIdDataImageGetQueryResult = NonNullable<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>>
+export type GetAppDataImageApiV1AppsIdDataImageGetQueryError = HTTPValidationError
+
+
+/** @summary Get App Data Image */
+export function useGetAppDataImageApiV1AppsIdDataImageGet<TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(
+ id: string,
+    params: undefined |  GetAppDataImageApiV1AppsIdDataImageGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Image */
+export function useGetAppDataImageApiV1AppsIdDataImageGet<TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Image */
+export function useGetAppDataImageApiV1AppsIdDataImageGet<TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Image */
+export function useGetAppDataImageApiV1AppsIdDataImageGet<TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAppDataImageApiV1AppsIdDataImageGetQueryOptions(id,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

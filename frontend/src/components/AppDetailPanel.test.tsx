@@ -137,7 +137,7 @@ describe("AppDetailPanel", () => {
         getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
         platformAt(14),
         getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler({
-          available: true, bytes: 4096, truncated: false, unreadable_dirs: 0,
+          available: true, bytes: 4096, files: 1, truncated: false, unreadable_dirs: 0,
         }),
       );
     });

@@ -3,7 +3,7 @@ from __future__ import annotations
 import codecs
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from palmimo_portal.core.relative_paths import is_relative_path
 from palmimo_portal.ports import AppsStateFileState
@@ -27,6 +27,10 @@ def app_data_supported(ctx: AppsJobContext) -> bool:
 
 DEFAULT_APP_DATA_PREVIEW_BYTES = 64 * 1024
 MAX_APP_DATA_PREVIEW_BYTES = 1024 * 1024
+MAX_APP_DATA_IMAGE_BYTES = 16 * 1024 * 1024
+APP_DATA_IMAGE_SIGNATURE_BYTES = 12
+
+AppDataImageType = Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
 
 
 def is_app_data_path(path: str) -> bool:
@@ -40,6 +44,18 @@ def decode_app_data_preview(data: bytes, *, limited: bool) -> str | None:
         return codecs.getincrementaldecoder("utf-8")().decode(data, final=not limited)
     except UnicodeDecodeError:
         return None
+
+
+def sniff_app_data_image(data: bytes) -> AppDataImageType | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 def trash_app_data(ctx: AppsJobContext, source: Path) -> Path | None:

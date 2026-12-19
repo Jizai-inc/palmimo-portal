@@ -59,6 +59,7 @@ from pydantic import (
 )
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
+from starlette.background import BackgroundTask
 
 from palmimo_portal.api.deps import (
     get_app_unit_port,
@@ -80,11 +81,15 @@ from palmimo_portal.api.downloads import file_download
 from palmimo_portal.api.errors import PortalError
 from palmimo_portal.core import apps_jobs
 from palmimo_portal.core.app_data import (
+    APP_DATA_IMAGE_SIGNATURE_BYTES,
     DEFAULT_APP_DATA_PREVIEW_BYTES,
+    MAX_APP_DATA_IMAGE_BYTES,
     MAX_APP_DATA_PREVIEW_BYTES,
+    AppDataImageType,
     app_data_supported,
     decode_app_data_preview,
     is_app_data_path,
+    sniff_app_data_image,
 )
 from palmimo_portal.core.apps import (
     InvalidGitSourceError,
@@ -1669,6 +1674,7 @@ class AppDataUsageResponse(BaseModel):
     bytes: int
     truncated: bool
     unreadable_dirs: int
+    files: int
 
 
 class AppDataContentResponse(BaseModel):
@@ -1677,6 +1683,7 @@ class AppDataContentResponse(BaseModel):
     text: str | None = None
     binary: bool
     limited: bool
+    image_type: AppDataImageType | None = None
 
 
 def _app_data_available(
@@ -1730,7 +1737,11 @@ def get_app_data_usage(
     with _app_data_errors():
         usage = ctx.app_data_port.usage(ctx.app_data_dir, id) if available else AppDataUsage()
     return AppDataUsageResponse(
-        available=available, bytes=usage.bytes, truncated=usage.truncated, unreadable_dirs=usage.unreadable_dirs
+        available=available,
+        bytes=usage.bytes,
+        truncated=usage.truncated,
+        unreadable_dirs=usage.unreadable_dirs,
+        files=usage.files,
     )
 
 
@@ -1747,10 +1758,12 @@ def get_app_data_content(
             raise PortalError(404, "app_data_not_found")
         handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
         with handle:
-            data = handle.read(max_bytes + 1)
+            data = handle.read(max(max_bytes + 1, APP_DATA_IMAGE_SIGNATURE_BYTES))
     limited = len(data) > max_bytes
     text = decode_app_data_preview(data[:max_bytes], limited=limited)
-    return AppDataContentResponse(path=path, size=size, text=text, binary=text is None, limited=limited)
+    return AppDataContentResponse(
+        path=path, size=size, text=text, binary=text is None, limited=limited, image_type=sniff_app_data_image(data)
+    )
 
 
 @router.get(
@@ -1769,6 +1782,53 @@ def download_app_data(
             raise PortalError(404, "app_data_not_found")
         handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
     return file_download(handle, size, path, "application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.get(
+    "/{id}/data/image",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"image/png": {}, "image/jpeg": {}, "image/gif": {}, "image/webp": {}}}},
+)
+def get_app_data_image(
+    id: str,
+    path: str = "",
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> StreamingResponse:
+    with _app_data_errors(path):
+        if not available:
+            raise PortalError(404, "app_data_not_found")
+        handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
+        try:
+            if size > MAX_APP_DATA_IMAGE_BYTES:
+                raise PortalError(422, "app_data_too_large")
+            prefix = handle.read(min(size, APP_DATA_IMAGE_SIGNATURE_BYTES))
+            image_type = sniff_app_data_image(prefix)
+            if image_type is None:
+                raise PortalError(422, "app_data_not_an_image")
+        except BaseException:
+            handle.close()
+            raise
+
+    def chunks() -> Iterator[bytes]:
+        with handle:
+            yield prefix
+            remaining = size - len(prefix)
+            while remaining > 0 and (chunk := handle.read(min(remaining, 64 * 1024))):
+                remaining -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(
+        chunks(),
+        media_type=image_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "no-store",
+            "Content-Disposition": "inline",
+        },
+        background=BackgroundTask(handle.close),
+    )
 
 
 @router.get("/{name}/logs")

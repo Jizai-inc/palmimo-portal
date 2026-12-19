@@ -1457,6 +1457,7 @@ class AppDataUsage:
     bytes: int = 0
     truncated: bool = False
     unreadable_dirs: int = 0
+    files: int = 0
 
 
 class NotRegularFileError(Exception):

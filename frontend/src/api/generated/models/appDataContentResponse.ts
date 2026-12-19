@@ -4,9 +4,11 @@
  * Palmimo Portal
  * OpenAPI spec version: 0.1.0
  */
+import type { AppDataContentResponseImageType } from './appDataContentResponseImageType';
 
 export interface AppDataContentResponse {
   binary: boolean;
+  image_type?: AppDataContentResponseImageType;
   limited: boolean;
   path: string;
   size: number;

@@ -8,6 +8,7 @@
 export interface AppDataUsageResponse {
   available: boolean;
   bytes: number;
+  files: number;
   truncated: boolean;
   unreadable_dirs: number;
 }

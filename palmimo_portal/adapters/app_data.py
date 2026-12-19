@@ -200,7 +200,7 @@ def _entry_info(directory: int, name: str) -> AppDataEntry:
 
 def _usage(root: int, entries: Iterator[os.DirEntry[str]]) -> AppDataUsage:
     seen: set[tuple[int, int]] = set()
-    total = unreadable = count = 0
+    total = unreadable = count = files = 0
     truncated = False
     stack = [(root, entries, ExitStack())]
     try:
@@ -230,14 +230,16 @@ def _usage(root: int, entries: Iterator[os.DirEntry[str]]) -> AppDataUsage:
                             stack.append((child, children, child_resources.pop_all()))
                     seen.add(inode)
                     total += info.st_blocks * 512
+                    if stat.S_ISREG(info.st_mode):
+                        files += 1
             except PermissionError:
                 unreadable += 1
             except OSError as error:
                 if error.errno in {errno.EMFILE, errno.ENFILE}:
-                    return AppDataUsage(total, True, unreadable)
+                    return AppDataUsage(total, True, unreadable, files)
                 if error.errno not in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
                     raise
     finally:
         for _, _, resources in reversed(stack):
             resources.close()
-    return AppDataUsage(total, truncated or count == _MAX_USAGE_ENTRIES, unreadable)
+    return AppDataUsage(total, truncated or count == _MAX_USAGE_ENTRIES, unreadable, files)

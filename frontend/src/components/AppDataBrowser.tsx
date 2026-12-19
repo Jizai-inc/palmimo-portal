@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useGetAppDataUsageApiV1AppsIdDataUsageGet } from "@/api/generated/apps/apps";
@@ -8,7 +8,11 @@ import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { Button } from "@/components/ui/button";
 import { formatAppDataUsage, isAppDataAppMissing, supportsAppData } from "@/lib/appData";
 
-export function AppDataBrowser({ id, onMissing }: { id: string; onMissing?: (id: string) => void }) {
+export function AppDataBrowser({ id, onMissing, openDataLinkRef }: {
+  id: string;
+  onMissing?: (id: string) => void;
+  openDataLinkRef?: Ref<HTMLAnchorElement>;
+}) {
   const { t, i18n } = useTranslation();
   const platform = useGetPlatformApiV1PlatformGet();
   const supported = platform.data !== undefined && supportsAppData(platform.data.installed_version);
@@ -32,7 +36,7 @@ export function AppDataBrowser({ id, onMissing }: { id: string; onMissing?: (id:
     <>
       <p className="text-sm text-muted-foreground">{formatAppDataUsage(t, i18n.language, usage.data)}</p>
       <Button size="sm" className="w-fit" asChild>
-        <Link to="/apps/$id" params={{ id }} search={{ data: "" }} resetScroll={false}>{t("appData.open")}</Link>
+        <Link ref={openDataLinkRef} to="/apps/$id" params={{ id }} search={{ data: "" }} state={{ appDataOpenedFrom: id }} resetScroll={false}>{t("appData.open")}</Link>
       </Button>
     </>
   );

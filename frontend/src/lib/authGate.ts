@@ -194,19 +194,37 @@ export function shouldSkipAuthGate(pathname: string): boolean {
   return pathname === "/wifi/waiting";
 }
 
+export function validateAuthRedirectSearch({ redirect: target }: Record<string, unknown>): { redirect?: string } {
+  if (typeof target !== "string" || !target.startsWith("/") || target.startsWith("//") || target.startsWith("/\\")) {
+    return { redirect: undefined };
+  }
+  try {
+    const origin = window.location.origin;
+    const url = new URL(target, origin);
+    if (url.origin === origin && !url.pathname.startsWith("//")) {
+      return { redirect: url.pathname + url.search };
+    }
+  } catch {
+    return { redirect: undefined };
+  }
+  return { redirect: undefined };
+}
+
 /**
  * The root guard's decision for one navigation to `pathname`: resolve the gate (unless
  * {@link shouldSkipAuthGate} applies) and redirect away if `pathname` isn't allowed under it.
  * Factored out of `routes/__root.tsx`'s `beforeLoad` so it's callable, and testable, without a
  * full TanStack Router `beforeLoad` context.
  */
-export async function runAuthGate(pathname: string): Promise<void> {
+export async function runAuthGate(pathname: string, searchStr = ""): Promise<void> {
   if (shouldSkipAuthGate(pathname)) {
     return;
   }
   const gate = await resolveAuthGateSafely();
-  const search = gate.screen === "status-error" ? { reason: gate.reason } : undefined;
   if (!isPathAllowedForGate(gate, pathname)) {
+    const search = gate.screen === "status-error" ? { reason: gate.reason }
+      : gate.screen === "login" || gate.screen === "change-password" ? { redirect: pathname + searchStr }
+      : undefined;
     throw redirect({ to: GATE_PATHS[gate.screen], search });
   }
 }

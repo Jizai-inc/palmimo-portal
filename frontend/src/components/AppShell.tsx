@@ -41,6 +41,7 @@ export function AppShell({
   actions,
   breadcrumbs,
   fitViewport = false,
+  inert,
   children,
 }: {
   title?: string;
@@ -49,6 +50,7 @@ export function AppShell({
   actions?: React.ReactNode;
   breadcrumbs?: React.ReactNode[];
   fitViewport?: boolean;
+  inert?: boolean;
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
@@ -184,7 +186,7 @@ export function AppShell({
   );
 
   return (
-    <div className={cn("flex flex-col bg-background [&>header]:sticky [&>header]:top-0 [&>header]:z-40", fitViewport ? "h-dvh overflow-hidden [&>header]:shrink-0" : "min-h-screen")}>
+    <div inert={inert} className={cn("flex flex-col bg-background [&>header]:sticky [&>header]:top-0 [&>header]:z-40", fitViewport ? "h-dvh overflow-hidden [&>header]:shrink-0" : "min-h-screen")}>
       <AppHeader
         onToggleSidebar={handleToggleClick}
         actions={headerActions}

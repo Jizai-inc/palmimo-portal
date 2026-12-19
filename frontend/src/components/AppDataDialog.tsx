@@ -16,13 +16,18 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { formatAppDataUsage, isAppDataAppMissing, supportsAppData } from "@/lib/appData";
 
-const AppDataWorkspace = lazy(() => import("@/components/AppDataWorkspace"));
+class AppDataChunkLoadError extends Error {}
 
-export function AppDataDialog({ id, path, onSelect, onClose }: {
+const AppDataWorkspace = lazy(() => import("@/components/AppDataWorkspace").catch((cause: unknown) => {
+  throw new AppDataChunkLoadError("Could not load the app data workspace", { cause });
+}));
+
+export function AppDataDialog({ id, path, onSelect, onClose, restoreFocus }: {
   id: string;
   path: string;
   onSelect: (path: string) => void;
   onClose: () => void;
+  restoreFocus: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const [missing, setMissing] = useState<PortalApiError | null>(null);
@@ -68,7 +73,20 @@ export function AppDataDialog({ id, path, onSelect, onClose }: {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="inset-[16px] flex min-h-0 flex-col overflow-hidden">
+      <DialogContent
+        className="inset-[16px] flex min-h-0 flex-col overflow-hidden"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocus();
+        }}
+        onEscapeKeyDown={(event) => {
+          if (event.isComposing || event.composedPath().some((target) =>
+            target instanceof HTMLInputElement &&
+            target.hasAttribute("data-file-tree-search-input") &&
+            target.value !== ""
+          )) event.preventDefault();
+        }}
+      >
         <header className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-2 border-b border-border px-4 py-2">
           <DialogTitle className="min-w-0 text-base font-bold [overflow-wrap:anywhere]">
             {t("appData.dialogTitle", { name: (app.error ? undefined : app.data?.name) ?? id })}
@@ -117,12 +135,19 @@ export function AppDataDialog({ id, path, onSelect, onClose }: {
   );
 }
 
-function AppDataLoadError() {
+function AppDataLoadError({ error }: { error: unknown }) {
   const { t } = useTranslation();
+  const chunkFailed = error instanceof AppDataChunkLoadError;
   return (
     <div className="space-y-3 p-4">
-      <Alert variant="destructive"><AlertDescription>{t("appData.loadFailed")}</AlertDescription></Alert>
-      <Button variant="outline" onClick={() => window.location.reload()}>{t("common.reloadPage")}</Button>
+      <Alert variant="destructive">
+        <AlertDescription>{chunkFailed ? t("appData.loadFailed") : t("app.unexpectedErrorTitle")}</AlertDescription>
+      </Alert>
+      {chunkFailed ? (
+        <Button variant="outline" onClick={() => window.location.reload()}>{t("common.reloadPage")}</Button>
+      ) : (
+        <DialogClose asChild><Button variant="outline">{t("common.close")}</Button></DialogClose>
+      )}
     </div>
   );
 }

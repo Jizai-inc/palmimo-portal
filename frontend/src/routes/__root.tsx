@@ -11,7 +11,7 @@ import { runAuthGate } from "@/lib/authGate";
  * shapes the UX -- a bug here is a UX regression, not a security hole.
  */
 export const Route = createRootRoute({
-  beforeLoad: ({ location }) => runAuthGate(location.pathname),
+  beforeLoad: ({ location }) => runAuthGate(location.pathname, location.searchStr),
   component: () => (
     <div className="min-h-screen bg-background text-foreground">
       <Outlet />

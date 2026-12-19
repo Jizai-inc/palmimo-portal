@@ -95,7 +95,6 @@ export default function AppDataWorkspace({
   const [selectedFile, setSelectedFile] = useState<{
     path: string;
     entry: AppDataEntry;
-    restored: boolean;
     updatedAt: number;
   } | null>(null);
   const [truncatedAt, setTruncatedAt] = useState<number>();
@@ -127,9 +126,10 @@ export default function AppDataWorkspace({
     onSelectionChange: (paths) => {
       const path = paths.at(-1);
       const entry = path ? entries.current.get(path) : undefined;
+      if (entry?.kind === "dir") return;
       const updatedAt = initialExpansion.current?.updatedAt;
-      const file = path && entry && entry.kind !== "dir" && updatedAt !== undefined
-        ? { path, entry, restored: syncingSelection.current, updatedAt }
+      const file = path && entry && updatedAt !== undefined
+        ? { path, entry, updatedAt }
         : null;
       setSelectedFile(file);
       if (!syncingSelection.current) {
@@ -201,7 +201,6 @@ export default function AppDataWorkspace({
 
     function fail(error: unknown) {
       stopRestoring();
-      model.setExpandedPaths([]);
       setPathError({ path, error, updatedAt: listingUpdatedAt });
     }
 
@@ -212,14 +211,16 @@ export default function AppDataWorkspace({
         return;
       }
       const item = model.getItem(path);
-      if (item && !item.isDirectory()) {
+      if (item) {
         stopRestoring();
+        setPathError(null);
+        if ("expand" in item) {
+          item.expand();
+          return;
+        }
         syncingSelection.current = true;
         item.select();
         syncingSelection.current = false;
-        setPathError(null);
-        const entry = entries.current.get(path);
-        if (entry && (!entry.openable || !entry.readable)) model.setExpandedPaths([]);
         return;
       }
       for (const ancestor of ancestors) {
@@ -243,11 +244,9 @@ export default function AppDataWorkspace({
     return stopRestoring;
   }, [listing, listingUpdatedAt, model, path]);
 
-  const restored = selection?.restored;
   const onPreviewError = useCallback((error: unknown) => {
-    if (restored) model.setExpandedPaths([]);
-    else if (isAppDataAppMissing(error)) onMissing(error);
-  }, [model, onMissing, restored]);
+    if (isAppDataAppMissing(error)) onMissing(error);
+  }, [onMissing]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">

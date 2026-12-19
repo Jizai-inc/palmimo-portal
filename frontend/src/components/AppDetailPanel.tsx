@@ -3,7 +3,7 @@ import { refreshAppQueries } from "@/lib/refreshAppQueries";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PortalApiError } from "@/api/client";
@@ -54,7 +54,11 @@ import { deviceLabel } from "@/lib/deviceLabel";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
 import { useAppLogs } from "@/lib/useAppLogs";
 
-export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string; onDeleted?: () => void }) {
+export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRef }: {
+  id: string;
+  onDeleted?: () => void;
+  openDataLinkRef?: Ref<HTMLAnchorElement>;
+}) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: getGetAppApiV1AppsNameGetQueryKey(id) });
@@ -193,7 +197,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
       <LogsSection id={id} status={app.status} />
       <section aria-label={t("appData.title")}>
         <Section title={t("appData.title")}>
-          <AppDataBrowser key={id} id={id} onMissing={deleteRequested ? undefined : setMissingDataAppId} />
+          <AppDataBrowser key={id} id={id} onMissing={deleteRequested ? undefined : setMissingDataAppId} openDataLinkRef={openDataLinkRef} />
         </Section>
       </section>
 

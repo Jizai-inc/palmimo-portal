@@ -16,11 +16,12 @@ import {
   getGetLogsApiV1AppsNameLogsGetMockHandler,
   getListAppsApiV1AppsGetMockHandler,
 } from "@/api/generated/apps/apps.msw";
+import { getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler, getLoginApiV1AuthLoginPostMockHandler } from "@/api/generated/auth/auth.msw";
 import type { AppDataContentResponse, AppDataEntry } from "@/api/generated/models";
 import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
-import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
-import { getGetStatusApiV1SystemStatusGetMockHandler } from "@/api/generated/system/system.msw";
+import { getListGitCredentialsApiV1GitCredentialsGetMockHandler, getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
+import { getGetChecklistApiV1SystemChecklistGetMockHandler, getGetStatusApiV1SystemStatusGetMockHandler } from "@/api/generated/system/system.msw";
 import { getGetStatusApiV1UpdateStatusGetMockHandler } from "@/api/generated/update/update.msw";
 import { getGetStatusApiV1WifiStatusGetMockHandler } from "@/api/generated/wifi/wifi.msw";
 import i18n from "@/i18n";
@@ -30,6 +31,7 @@ import { server } from "@/test/server";
 let tree: ReturnType<typeof useFileTree>["model"] | undefined;
 type TreeOptions = Parameters<typeof useFileTree>[0];
 let decorate: TreeOptions["renderRowDecoration"];
+let treeRenderError = false;
 
 vi.mock(import("@pierre/trees/react"), async (importOriginal) => {
   const primitives = await importOriginal();
@@ -40,6 +42,7 @@ vi.mock(import("@pierre/trees/react"), async (importOriginal) => {
       return primitives.useFileTree(options);
     },
     FileTree: ({ model }) => {
+      if (treeRenderError) throw new Error("Tree rendering failed");
       tree = model;
       return <div role="tree" />;
     },
@@ -78,17 +81,54 @@ async function select(path: string) {
 function renderAt(search = "?data=", {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }),
   strictMode = false,
-}: { queryClient?: QueryClient; strictMode?: boolean } = {}) {
-  const history = createMemoryHistory({ initialEntries: [`/apps/${ID}${search}`] });
+  pathname = `/apps/${ID}`,
+}: { queryClient?: QueryClient; strictMode?: boolean; pathname?: string } = {}) {
+  const history = createMemoryHistory({ initialEntries: [pathname + search] });
   const router = createRouter({ routeTree, history });
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>, { reactStrictMode: strictMode });
   return history;
+}
+
+async function shadowSearch(value: string) {
+  const host = await screen.findByRole("tree");
+  const input = document.createElement("input");
+  input.setAttribute("data-file-tree-search-input", "");
+  input.value = value;
+  host.attachShadow({ mode: "open" }).append(input);
+  input.focus();
+  return input;
+}
+
+function stubLogin(mode: "full" | "initial" = "full") {
+  let session: "none" | "initial" | "full" = "none";
+  server.use(
+    http.get("*/api/v1/wifi/status", () => {
+      if (session === "full") return HttpResponse.json({ ssid: "Home", ip_address: null, state: "connected" });
+      const code = session === "initial" ? "initial_password_must_be_changed" : "not_authenticated";
+      return HttpResponse.json({ error: { code, params: {} } }, { status: session === "initial" ? 403 : 401 });
+    }),
+    getLoginApiV1AuthLoginPostMockHandler(() => {
+      session = mode;
+      return { mode };
+    }),
+    getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler(() => {
+      session = "full";
+      return { mode: "full" };
+    }),
+  );
+}
+
+async function logIn() {
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("Password"), "password");
+  await user.click(screen.getByRole("button", { name: "Log in" }));
 }
 
 describe("app data dialog", () => {
   beforeEach(() => {
     tree = undefined;
     decorate = undefined;
+    treeRenderError = false;
     server.use(
       getGetStatusApiV1SystemStatusGetMockHandler({
         state: "connected", hostname: "palmimo-1234", auth_state: "set",
@@ -126,6 +166,86 @@ describe("app data dialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("makes the app behind the dialog inert when tabbing from the tree", async () => {
+    const user = userEvent.setup();
+    renderAt("");
+    const link = await screen.findByRole("link", { name: "Open data" });
+    await user.click(link);
+    const dialog = await screen.findByRole("dialog");
+    await shadowSearch("");
+
+    const background = link.closest("[inert]");
+    expect(background).toBeInTheDocument();
+    expect(dialog.closest("[inert]")).toBeNull();
+    await user.tab();
+    expect(background).not.toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it.each(["", "?data=state.json"])("returns focus to Open data after closing from %j", async (search) => {
+    renderAt(search);
+    const user = userEvent.setup();
+    if (!search) await user.click(await screen.findByRole("link", { name: "Open data" }));
+
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" }));
+
+    const link = await screen.findByRole("link", { name: "Open data" });
+    await waitFor(() => expect(link).toHaveFocus());
+    expect(link.closest("[inert]")).toBeNull();
+  });
+
+  it("goes back when closing data opened from the app after selecting a file", async () => {
+    const user = userEvent.setup();
+    const history = renderAt("");
+    await user.click(await screen.findByRole("link", { name: "Open data" }));
+    await select(FILE.name);
+    await waitFor(() => expect(history.location.search).toBe(`?data=${FILE.name}`));
+
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(history.location.search).toBe("");
+    expect(history.canGoBack()).toBe(false);
+  });
+
+  it.each(["123", "null", "true", "%7B%22a%22%3A1%7D"])("leaves the dialog closed for non-string data %s", async (data) => {
+    renderAt(`?data=${data}`);
+
+    expect(await screen.findByRole("link", { name: "Open data" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { value: "state", isComposing: false },
+    { value: "", isComposing: true },
+    { value: "", isComposing: false },
+  ])("handles Escape from the shadow search with value $value and composing $isComposing", async ({ value, isComposing }) => {
+    const history = renderAt();
+    const input = await shadowSearch(value);
+    const replace = vi.spyOn(history, "replace");
+
+    await act(async () => { fireEvent.keyDown(input, { key: "Escape", composed: true, isComposing }); });
+
+    if (value || isComposing) {
+      expect(replace).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    } else {
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    }
+  });
+
+  it("offers to close when the tree fails to render", async () => {
+    treeRenderError = true;
+    const user = userEvent.setup();
+    renderAt();
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByRole("alert");
+
+    expect(dialog.queryByRole("button", { name: "Reload page" })).not.toBeInTheDocument();
+    expect(dialog.getAllByRole("button", { name: "Close" })).toHaveLength(2);
+    await user.click(dialog.getAllByRole("button", { name: "Close" })[1]!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
   it("opens the linked file by loading its ancestors in order", async () => {
     const path = "profiles/nested/a.json";
     const requests: string[] = [];
@@ -156,6 +276,46 @@ describe("app data dialog", () => {
 
     await waitFor(() => expect(history.location.search).toBe(`?data=${FILE.name}`));
     expect(history.canGoBack()).toBe(false);
+  });
+
+  it("preserves the selected file when the tree selects a folder", async () => {
+    server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(listing([FILE, FOLDER])));
+    const history = renderAt();
+    await select(FILE.name);
+    await screen.findByText(TEXT);
+    await waitFor(() => expect(history.location.search).toBe(`?data=${FILE.name}`));
+
+    await select(`${FOLDER.name}/`);
+
+    expect(tree?.getSelectedPaths()).toContain(`${FOLDER.name}/`);
+    expect(screen.getByText(TEXT)).toBeInTheDocument();
+    expect(history.location.search).toBe(`?data=${FILE.name}`);
+  });
+
+  it("opens a linked folder without selecting a file", async () => {
+    const path = "profiles/nested";
+    const requests: string[] = [];
+    const requestContent = vi.fn(() => content(FILE.name));
+    server.use(
+      getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(({ request }) => {
+        const dir = new URL(request.url).searchParams.get("path") ?? "";
+        requests.push(dir);
+        const entry = dir === "" ? { ...FOLDER, name: "profiles" }
+          : dir === "profiles" ? { ...FOLDER, name: "nested" } : FILE;
+        return listing([entry], dir);
+      }),
+      getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(requestContent),
+    );
+
+    const history = renderAt(`?data=${path}`);
+
+    await waitFor(() => expect(tree?.getItem(`${path}/${FILE.name}`)).toBeTruthy());
+    expect(requests).toEqual(["", "profiles", path]);
+    expect(tree?.getExpandedPaths()).toEqual(["profiles/", `${path}/`]);
+    expect(tree?.getSelectedPaths()).toEqual([]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(requestContent).not.toHaveBeenCalled();
+    expect(new URLSearchParams(history.location.search).get("data")).toBe(path);
   });
 
   it.each(["button", "Escape"] as const)("removes data with replace when closed via %s", async (method) => {
@@ -193,7 +353,7 @@ describe("app data dialog", () => {
     },
   );
 
-  it("shows a preview error and leaves the tree at the root if a linked folder is gone", async () => {
+  it("keeps the reached folder expanded when its linked listing fails", async () => {
     server.use(http.get(`*/api/v1/apps/${ID}/data/entries`, ({ request }) => {
       if (!new URL(request.url).searchParams.get("path")) return HttpResponse.json(listing([FOLDER]));
       return HttpResponse.json({ error: { code: "app_data_not_found", params: {} } }, { status: 404 });
@@ -204,10 +364,10 @@ describe("app data dialog", () => {
     const dialog = within(await screen.findByRole("dialog"));
     await dialog.findByRole("alert");
     expect(dialog.getByRole("tree")).toBeInTheDocument();
-    expect(tree?.getExpandedPaths()).toEqual([]);
+    expect(tree?.getExpandedPaths()).toEqual([`${FOLDER.name}/`]);
   });
 
-  it("keeps the root tree visible if the linked file disappears after listing", async () => {
+  it("keeps the folder expanded if the linked file disappears after listing", async () => {
     const path = `${FOLDER.name}/${FILE.name}`;
     server.use(
       getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(({ request }) => {
@@ -224,7 +384,19 @@ describe("app data dialog", () => {
     const dialog = within(await screen.findByRole("dialog"));
     await dialog.findByRole("alert");
     expect(dialog.getByRole("tree")).toBeInTheDocument();
-    expect(tree?.getExpandedPaths()).toEqual([]);
+    expect(tree?.getExpandedPaths()).toEqual([`${FOLDER.name}/`]);
+  });
+
+  it("keeps reached ancestors expanded when a linked file is absent from the listing", async () => {
+    server.use(getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(({ request }) => {
+      const path = new URL(request.url).searchParams.get("path") ?? "";
+      return listing(path ? [] : [FOLDER], path);
+    }));
+    renderAt(`?data=${encodeURIComponent(`${FOLDER.name}/missing.json`)}`);
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByRole("alert");
+    expect(tree?.getExpandedPaths()).toEqual([`${FOLDER.name}/`]);
   });
 
   it.each([FILE.name, "literal\ufffd.json"])("puts %s in the tree and shows its content when selected", async (name) => {
@@ -646,15 +818,83 @@ describe("app data dialog", () => {
     expect(tree?.getVisibleCount()).toBe(1);
   });
 
-  it("keeps the dialog dismissible if the data API reports a deleted app", async () => {
-    server.use(http.get(`*/api/v1/apps/${ID}/data/entries`, () => HttpResponse.json(
+  it("returns to Apps when a deleted app reports 404 for both usage and entries", async () => {
+    const history = renderAt();
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByRole("tree");
+    const missingApp = () => HttpResponse.json({ error: { code: "app_not_found", params: {} } }, { status: 404 });
+    const usage = vi.fn(missingApp);
+    const entries = vi.fn(missingApp);
+    server.use(
+      http.get(`*/api/v1/apps/${ID}/data/usage`, usage),
+      http.get(`*/api/v1/apps/${ID}/data/entries`, entries),
+    );
+
+    await userEvent.setup().click(dialog.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(history.location.pathname).toBe("/apps"));
+    expect(await screen.findByRole("link", { name: "Add app" })).toBeInTheDocument();
+    expect(usage).toHaveBeenCalled();
+    expect(entries).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("reports the app missing if the restored file request returns app_not_found after refresh", async () => {
+    const user = userEvent.setup();
+    renderAt(`?data=${FILE.name}`);
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText(TEXT);
+    server.use(http.get(`*/api/v1/apps/${ID}/data/content`, () => HttpResponse.json(
       { error: { code: "app_not_found", params: {} } }, { status: 404 },
     )));
-    renderAt();
 
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" })).toBeEnabled();
-    expect(screen.queryByRole("tree")).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Refresh" }));
+
+    await dialog.findByRole("alert");
+    expect(dialog.queryByRole("tree")).not.toBeInTheDocument();
+  });
+
+  it("returns an unauthenticated shared link to the same selected file after login", async () => {
+    stubLogin();
+    const path = `/apps/${ID}?data=${FILE.name}`;
+    const history = renderAt(`?data=${FILE.name}`);
+
+    await screen.findByRole("button", { name: "Log in" });
+    expect(history.location.pathname).toBe("/login");
+    expect(new URLSearchParams(history.location.search).get("redirect")).toBe(path);
+
+    await logIn();
+
+    expect(await screen.findByText(TEXT)).toBeInTheDocument();
+    expect(history.location.href).toBe(path);
+  });
+
+  it("preserves the shared link through a required password change", async () => {
+    stubLogin("initial");
+    const history = renderAt(`?data=${FILE.name}`);
+
+    await logIn();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), "new-password");
+    await user.type(screen.getByLabelText("Confirm new password"), "new-password");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect(await screen.findByText(TEXT)).toBeInTheDocument();
+    expect(history.location.href).toBe(`/apps/${ID}?data=${FILE.name}`);
+  });
+
+  it.each(["//evil.example", "https://evil.example", "/\\evil", "/path/..//evil.example"])("sends login to Home for external redirect %s", async (redirect) => {
+    stubLogin();
+    server.use(
+      getGetChecklistApiV1SystemChecklistGetMockHandler({ dismissed: true }),
+      getListGitCredentialsApiV1GitCredentialsGetMockHandler({ credentials: [] }),
+    );
+    const history = renderAt(`?redirect=${encodeURIComponent(redirect)}`, { pathname: "/login" });
+
+    await logIn();
+
+    expect(await screen.findByRole("heading", { name: "Home", level: 1 })).toBeInTheDocument();
+    expect(history.location.href).toBe("/home");
   });
 
   it("replaces the tree with an alert when refreshing the root fails", async () => {

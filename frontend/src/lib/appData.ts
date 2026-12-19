@@ -6,6 +6,12 @@ import { formatBytes } from "@/lib/formatBytes";
 
 const APP_DATA_PLATFORM_VERSION = 14;
 
+/** Match the path components and Unicode categories accepted by is_app_data_path. */
+export function isAppDataPath(path: string): boolean {
+  return path === "" || (!/[\p{Cc}\p{Cs}]/u.test(path) &&
+    path.split("/").every((part) => part !== "" && part !== "." && part !== ".."));
+}
+
 export function supportsAppData(installedVersion: number | null | undefined): boolean {
   return (installedVersion ?? 0) >= APP_DATA_PLATFORM_VERSION;
 }

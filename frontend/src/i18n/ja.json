@@ -7,6 +7,7 @@
     "unexpectedErrorBody": "ロボットに再接続しています…。Wi-Fi 設定を送信した直後であれば、自宅の Wi-Fi に接続し直してからこのページを開き直してください。"
   },
   "common": {
+    "reloadPage": "ページを再読み込み",
     "close": "閉じる",
     "breadcrumb": "パンくず",
     "loading": "読み込み中…",
@@ -624,8 +625,6 @@
     "usage": "使用量 {{size}}",
     "usageAtLeast": "ディスク上の使用量 {{size}} 以上",
     "writeNote": "アプリが書いている途中のファイルは途中の状態で見えることがあります",
-    "breadcrumb": "データの場所",
-    "root": "ルート",
     "empty": "データはまだありません",
     "name": "名前",
     "size": "サイズ",
@@ -643,8 +642,8 @@
     "filesAtLeast_other": "ファイル {{count}} 個以上",
     "usageSummary": "{{used}}・{{files}}",
     "open": "データを開く",
-    "pageTitle": "{{name}} のデータ",
-    "backToDetails": "詳細に戻る",
+    "dialogTitle": "{{name}} のデータ",
+    "loadFailed": "画面の部品を読み込めませんでした。ページを再読み込みしてください。",
     "refresh": "更新",
     "search": "ファイル名で絞り込む",
     "folderLoading": "フォルダを読み込んでいます。",

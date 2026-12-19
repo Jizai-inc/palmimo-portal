@@ -32,7 +32,7 @@ export function AppDataBrowser({ id, onMissing }: { id: string; onMissing?: (id:
     <>
       <p className="text-sm text-muted-foreground">{formatAppDataUsage(t, i18n.language, usage.data)}</p>
       <Button size="sm" className="w-fit" asChild>
-        <Link to="/apps/$id/data" params={{ id }}>{t("appData.open")}</Link>
+        <Link to="/apps/$id" params={{ id }} search={{ data: "" }} resetScroll={false}>{t("appData.open")}</Link>
       </Button>
     </>
   );

@@ -12,7 +12,6 @@ import {
 import type { AppDataContentResponse, AppDataEntry } from "@/api/generated/models";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { Button } from "@/components/ui/button";
-import { isAppDataAppMissing } from "@/lib/appData";
 import { bundledLanguages } from "@/lib/appDataLanguages";
 import { copyText } from "@/lib/copyText";
 import { formatBytes } from "@/lib/formatBytes";
@@ -45,7 +44,7 @@ type PreviewProps = {
   id: string;
   path: string;
   entry: AppDataEntry;
-  onMissing: (error: PortalApiError) => void;
+  onError: (error: unknown) => void;
 };
 
 export function AppDataPreview(props: PreviewProps) {
@@ -83,7 +82,7 @@ function PreviewPane({ entry, actions, children }: { entry: AppDataEntry; action
   );
 }
 
-function FilePreview({ id, path, entry, onMissing }: PreviewProps) {
+function FilePreview({ id, path, entry, onError }: PreviewProps) {
   const { t } = useTranslation();
   const [bytes, setBytes] = useState<number>();
   const content = useGetAppDataContentApiV1AppsIdDataContentGet(id, { path, bytes }, {
@@ -91,8 +90,8 @@ function FilePreview({ id, path, entry, onMissing }: PreviewProps) {
   });
 
   useEffect(() => {
-    if (isAppDataAppMissing(content.error)) onMissing(content.error);
-  }, [content.error, onMissing]);
+    if (content.error) onError(content.error);
+  }, [content.error, onError]);
 
   const data = content.data?.path === path ? content.data : undefined;
   if (content.error || content.isFetching || !data) {

@@ -7,6 +7,7 @@
     "unexpectedErrorBody": "Reconnecting to the robot… if you just submitted Wi-Fi settings, rejoin your home network and reopen this page."
   },
   "common": {
+    "reloadPage": "Reload page",
     "close": "Close",
     "breadcrumb": "Breadcrumb",
     "loading": "Loading…",
@@ -624,8 +625,6 @@
     "usage": "Usage {{size}}",
     "usageAtLeast": "On-disk usage at least {{size}}",
     "writeNote": "Files may show partial content while the app is writing to them.",
-    "breadcrumb": "Data location",
-    "root": "Root",
     "empty": "There is no data yet.",
     "name": "Name",
     "size": "Size",
@@ -643,8 +642,8 @@
     "filesAtLeast_other": "At least {{count}} files",
     "usageSummary": "{{used}} · {{files}}",
     "open": "Open data",
-    "pageTitle": "{{name}} data",
-    "backToDetails": "Back to details",
+    "dialogTitle": "{{name}} data",
+    "loadFailed": "A part of this screen failed to load. Please reload the page.",
     "refresh": "Refresh",
     "search": "Filter by filename",
     "folderLoading": "Loading folder…",

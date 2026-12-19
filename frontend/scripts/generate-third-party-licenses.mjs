@@ -184,12 +184,9 @@ function findLicenseFile(packageDir) {
     .join("\n\n----------\n\n");
 }
 
-// Extracts the body of a Markdown "# License" or "## License" section (up to
-// the next heading of level 1 or 2, or end of file), or null if the README
-// has no such section at all.
 function extractReadmeLicenseSection(readmeText) {
   const lines = readmeText.split(/\r?\n/);
-  const start = lines.findIndex((line) => /^#{1,2}\s*license\s*$/i.test(line.trim()));
+  const start = lines.findIndex((line) => /^#{1,2}\s*(?:mit\s+)?license\s*$/i.test(line.trim()));
   if (start === -1) return null;
 
   let end = lines.length;
@@ -282,7 +279,10 @@ function resolveLicenseText(packageDir, packageJson, overrides, name, version) {
   const holder = formatAuthor(packageJson.author);
   const readmeSection = readReadmeLicenseSection(packageDir);
   if (holder && isSubstantiveReadmeLicenseText(readmeSection, licenseField)) {
-    return { text: `Copyright (c) ${holder}\n\n${readmeSection.trim()}`, source: "readme" };
+    const text = /^copyright\s+(?:\(c\)|©|\d{4})/im.test(readmeSection)
+      ? readmeSection
+      : `Copyright (c) ${holder}\n\n${readmeSection}`;
+    return { text, source: "readme" };
   }
 
   const override = overrides[`${name}@${version}`];

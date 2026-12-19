@@ -10,6 +10,7 @@ import { AuthShell } from "@/components/AuthShell";
 import { PasswordInput } from "@/components/PasswordInput";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { validateAuthRedirectSearch } from "@/lib/authGate";
 
 /**
  * Forced change-password step for an initial-mode session (sticker password
@@ -18,12 +19,14 @@ import { Label } from "@/components/ui/label";
  * `require_full_session` in palmimo_portal/deps.py).
  */
 export const Route = createFileRoute("/change-password")({
+  validateSearch: validateAuthRedirectSearch,
   component: ChangePasswordScreen,
 });
 
 function ChangePasswordScreen() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { redirect } = Route.useSearch();
   const queryClient = useQueryClient();
   const { data: status } = useGetStatusApiV1SystemStatusGet();
   const [newPassword, setNewPassword] = useState("");
@@ -45,7 +48,9 @@ function ChangePasswordScreen() {
           // No screen reachable after this point may keep rendering the
           // pre-change auth state (auth_state === "initial") from cache.
           queryClient.clear();
-          void navigate({ to: status?.state === "connected" ? "/home" : "/wifi" });
+          const connected = status?.state === "connected";
+          if (connected && redirect) void navigate({ href: redirect, replace: true });
+          else void navigate({ to: connected ? "/home" : "/wifi" });
         },
       },
     );

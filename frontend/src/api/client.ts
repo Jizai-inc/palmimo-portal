@@ -27,6 +27,7 @@ export class PortalApiError extends Error {
 const CSRF_HEADER_NAME = "X-Requested-With";
 const CSRF_HEADER_VALUE = "PalmimoPortal";
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const BLOB_CONTENT_TYPES = new Set(["application/octet-stream", "image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 function isPortalErrorBody(value: unknown): value is PortalErrorBody {
   if (typeof value !== "object" || value === null || !("error" in value)) {
@@ -69,6 +70,10 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
   });
 
   const contentType = response.headers.get("content-type") ?? "";
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+  if (response.ok && BLOB_CONTENT_TYPES.has(mediaType)) {
+    return (await response.blob()) as T;
+  }
   const body: unknown = contentType.includes("application/json") ? await response.json() : await response.text();
 
   if (!response.ok) {

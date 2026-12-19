@@ -3,7 +3,7 @@ import { refreshAppQueries } from "@/lib/refreshAppQueries";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PortalApiError } from "@/api/client";
@@ -22,11 +22,13 @@ import {
   useUpdateAppApiV1AppsNameUpdatePost,
   useUpdateCheckApiV1AppsNameUpdateCheckPost,
 } from "@/api/generated/apps/apps";
+import { useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platform";
 import { useListSecretsApiV1SecretsGet } from "@/api/generated/secrets/secrets";
 import { getGetStatusApiV1SystemStatusGetQueryKey } from "@/api/generated/system/system";
 import type { PublicUpdateSourceInfo, AppDetailResponse, ParamSpecInfo, SourceUpdateRequestRefKind } from "@/api/generated/models";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { appIdNamePart } from "@/components/AppIdLabel";
+import { AppDataBrowser } from "@/components/AppDataBrowser";
 import { AppJobDialog } from "@/components/AppJobDialog";
 import { AppTitleEditor } from "@/components/AppTitle";
 import { LogViewer } from "@/components/LogViewer";
@@ -45,56 +47,76 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { supportsAppData } from "@/lib/appData";
 import { appStatusLabel, appStatusTone, isAppStatusBusy, shouldPollAppStatus } from "@/lib/appStatus";
 import { appText } from "@/lib/appText";
 import { deviceLabel } from "@/lib/deviceLabel";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
 import { useAppLogs } from "@/lib/useAppLogs";
 
-export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string; onDeleted?: () => void }) {
+export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRef, dataDialogOpen = false }: {
+  id: string;
+  onDeleted?: () => void;
+  openDataLinkRef?: Ref<HTMLAnchorElement>;
+  dataDialogOpen?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: getGetAppApiV1AppsNameGetQueryKey(id) });
 
   const [job, setJob] = useState<{ id: string; kind: "update" | "delete" } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  // Set once a delete is confirmed and never cleared for this mount -- unlike `job` (cleared when
-  // the dialog closes), this is what keeps the app-detail query disabled for the rest of a delete
-  // even after "Close" (closing does not cancel the job).
-  const [deleting, setDeleting] = useState(false);
+  if (dataDialogOpen && deleteOpen) setDeleteOpen(false);
+  const { data: platform, isError: platformError } = useGetPlatformApiV1PlatformGet(undefined, { query: { enabled: deleteOpen } });
+  const installedVersion = platformError ? undefined : platform?.installed_version;
+  const [deleteRequestedFor, setDeleteRequestedFor] = useState<string | null>(null);
+  const deleteRequested = deleteRequestedFor === id;
   const [deleteOutcome, setDeleteOutcome] = useState<"done" | "failed" | null>(null);
   const [redirectedAfterDelete, setRedirectedAfterDelete] = useState(false);
+  const [missingDataAppId, setMissingDataAppId] = useState<string | null>(null);
   const [updateCompleted, setUpdateCompleted] = useState(0);
+  const deleteApp = useDeleteAppApiV1AppsNameDelete({
+    mutation: {
+      onMutate: () => {
+        setDeleteRequestedFor(id);
+        return queryClient.cancelQueries({ queryKey: getGetAppApiV1AppsNameGetQueryKey(id) });
+      },
+      onSuccess: (data) => {
+        setDeleteOpen(false);
+        setDeleteOutcome(null);
+        setJob({ id: data.job.id, kind: "delete" });
+      },
+      onError: () => {
+        setDeleteOutcome("failed");
+        invalidate();
+      },
+    },
+  });
+  const waitingForDelete = deleteApp.isPending || job?.kind === "delete";
 
   const { data: app, error } = useGetAppApiV1AppsNameGet(id, {
     query: {
-      // While the delete job's dialog is open, its own state (not this query) is the source of
-      // truth for "done" -- disabling here avoids a race where this 404s (the app already
-      // dropped from state) before the job's own poll has caught up to "done", which would
-      // otherwise render a raw error while the dialog still claims to be in progress and strand
-      // its "Close" button. Once the dialog is closed the job is no longer polled by anything, so
-      // this re-enables: its eventual 404 (see `deletedAfterClose` below) is the only signal left
-      // that the deletion, which "Close" does not cancel, has actually finished.
-      enabled: !(deleting && job !== null),
+      enabled: !waitingForDelete,
       refetchInterval: (query) => {
-        // Re-enabling alone does not refetch a query whose cached data is not otherwise due for
-        // a refresh -- poll until the eventual 404 resolves the flow, since nothing else is
-        // watching the job once its dialog is gone.
-        if (deleting && job === null) return 3_000;
+        // The job can outlive its dialog and finish while the cached detail is still fresh.
+        if (deleteRequested && !waitingForDelete && deleteOutcome === null) return 3_000;
         return query.state.data && shouldPollAppStatus(query.state.data.status) ? 3_000 : false;
       },
     },
   });
 
-  const deletedAfterClose = deleting && job === null && error instanceof PortalApiError && error.code === "app_not_found";
+  const detailMissing = error instanceof PortalApiError && error.status === 404 && error.code === "app_not_found";
+  const appMissing = !waitingForDelete && (
+    (!deleteRequested && missingDataAppId === id) || (detailMissing && (deleteRequested || app !== undefined))
+  );
 
   useEffect(() => {
-    if (deletedAfterClose && !redirectedAfterDelete) {
+    if (appMissing && !redirectedAfterDelete) {
       setRedirectedAfterDelete(true);
       onDeleted();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deletedAfterClose, redirectedAfterDelete]);
+  }, [appMissing, redirectedAfterDelete]);
 
   const invalidateWithStatus = () => {
     invalidate();
@@ -108,21 +130,10 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
   });
   const { data: appsResponse, error: appsError } = useListAppsApiV1AppsGet();
   const appsData = appsError ? undefined : appsResponse;
-  const deleteApp = useDeleteAppApiV1AppsNameDelete({
-    mutation: {
-      onSuccess: (data) => {
-        setDeleteOpen(false);
-        setDeleting(true);
-        setDeleteOutcome(null);
-        setJob({ id: data.job.id, kind: "delete" });
-      },
-    },
-  });
-
-  if (deletedAfterClose) {
+  if (appMissing) {
     return null;
   }
-  if (error) {
+  if (error && !(waitingForDelete && app && detailMissing)) {
     return <ApiErrorAlert error={error} />;
   }
   if (!app) {
@@ -186,6 +197,11 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
       <BindingsSection app={app} onSaved={invalidate} />
       <ParamsSection app={app} onSaved={invalidate} />
       <LogsSection id={id} status={app.status} />
+      <section aria-label={t("appData.title")}>
+        <Section title={t("appData.title")}>
+          <AppDataBrowser key={id} id={id} onMissing={deleteRequested ? undefined : setMissingDataAppId} openDataLinkRef={openDataLinkRef} />
+        </Section>
+      </section>
 
       {app.devices.length > 0 ? (
         <Section title={t("appDetail.devicesTitle")}>
@@ -198,7 +214,14 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
       ) : null}
 
       <DefaultAppSection app={app} onSaved={invalidate} />
-      <SourceSection app={app} onUpdate={(commit) => updateApp.mutate({ name: id, data: commit ? { commit } : undefined })} updatePending={updateApp.isPending} updateCompleted={updateCompleted} appRunning={appRunning} />
+      <SourceSection
+        app={app}
+        onUpdate={(commit) => updateApp.mutate({ name: id, data: commit ? { commit } : undefined })}
+        updatePending={updateApp.isPending}
+        updateCompleted={updateCompleted}
+        appRunning={appRunning}
+        dataDialogOpen={dataDialogOpen}
+      />
 
       <Section title={t("appDetail.dangerZoneTitle")}>
         <Button variant="destructive" className="w-fit" onClick={() => setDeleteOpen(true)}>
@@ -210,7 +233,14 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("appDetail.deleteDialogTitle", { name: app.name })}</AlertDialogTitle>
-            <AlertDialogDescription>{t("appDetail.deleteDialogBody")}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {t("appDetail.deleteDialogBody")}
+              {installedVersion == null ? (
+                <span className="mt-2 block">{t("appData.deleteWarningUnknown")}</span>
+              ) : supportsAppData(installedVersion) ? (
+                <span className="mt-2 block">{t("appData.deleteWarning")}</span>
+              ) : null}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <ApiErrorAlert error={deleteApp.error} />
           <AlertDialogFooter>
@@ -224,11 +254,13 @@ export function AppDetailPanel({ id, onDeleted = () => undefined }: { id: string
 
       <AppJobDialog
         jobId={job?.id ?? null}
+        visible={!dataDialogOpen}
         title={job?.kind === "delete" && deleteOutcome === null ? t("appDetail.deleteProgressTitle", { name: app.name }) : t("apps.jobDialogTitle", { name: app.name })}
         completedMessage={job?.kind === "delete" ? t("appDetail.deleteCompleted", { name: app.name }) : undefined}
         onClose={() => {
           setJob(null);
           if (deleteOutcome === "done") onDeleted();
+          if (job?.kind === "delete" && deleteOutcome === "failed") invalidate();
         }}
         onDone={() => {
           const wasDelete = job?.kind === "delete";
@@ -504,17 +536,23 @@ function SourceSection({
   updatePending,
   updateCompleted,
   appRunning,
+  dataDialogOpen,
 }: {
   app: AppDetailResponse;
   onUpdate: (commit?: string) => void;
   updatePending: boolean;
   updateCompleted: number;
   appRunning: boolean;
+  dataDialogOpen: boolean;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [target, setTarget] = useState<PublicUpdateSourceInfo | null>(null);
   const [repairing, setRepairing] = useState(false);
+  if (dataDialogOpen && target !== null) {
+    setTarget(null);
+    setRepairing(false);
+  }
   const [editingRef, setEditingRef] = useState(false);
   const [refKind, setRefKind] = useState<SourceUpdateRequestRefKind>("branch");
   const [ref, setRef] = useState("");

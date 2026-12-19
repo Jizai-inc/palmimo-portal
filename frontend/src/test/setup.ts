@@ -23,6 +23,7 @@ beforeEach(() => stubMatchMedia(false));
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => undefined;
 Element.prototype.scrollIntoView ??= () => undefined;
+window.scrollTo = () => undefined;
 
 // `i18next-browser-languagedetector` picks a language from the jsdom
 // environment; force English once here so tests asserting on rendered copy

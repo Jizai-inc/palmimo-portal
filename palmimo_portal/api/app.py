@@ -54,6 +54,7 @@ from palmimo_portal.api import system as system_api
 from palmimo_portal.api import telemetry as telemetry_api
 from palmimo_portal.api import update as update_api
 from palmimo_portal.api import wifi as wifi_api
+from palmimo_portal.core.app_data import sweep_app_data
 from palmimo_portal.core.apps import finalize_apps_state
 from palmimo_portal.core.apps_job_runner import AppsJobRunner, retain_apps_lock_until_exit
 from palmimo_portal.core.apps_jobs import (
@@ -103,7 +104,7 @@ from palmimo_portal.ports import (
     PolkitDeniedError,
     StateStore,
 )
-from palmimo_portal.settings import Settings, get_settings
+from palmimo_portal.settings import BINDINGS_FILENAME, Settings, get_settings
 from palmimo_portal.version import portal_version
 from palmimo_portal.wiring import AdapterBundle, build_adapters, telemetry_portal_version
 
@@ -482,9 +483,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         if orphans_stopped:
             cleanup_staging_and_trash(ctx)
-        apps_state = adapters.state.read_apps_state()
-        # An unreadable or legacy ledger reads as empty; sweeping against it would trash every app.
-        apps_file_state = adapters.state.apps_state_file_state()
+        apps_state, apps_file_state = adapters.state.read_apps_state_with_status()
         if apps_file_state in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}:
             sweep_orphan_app_dirs(ctx, apps_state)
         elif apps_file_state is AppsStateFileState.LEGACY:
@@ -565,6 +564,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             target=app.state.wifi_setup.run_forever, daemon=True, name="palmimo-wifi-setup"
         )
         wifi_setup_thread.start()
+    threading.Thread(target=sweep_app_data, args=(ctx,), daemon=True, name="palmimo-app-data-sweep").start()
     try:
         yield
     finally:
@@ -712,6 +712,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.apps_job_context = AppsJobContext(
         apps_dir=settings.apps_dir,
         uv_cache_dir=settings.uv_cache_dir,
+        app_data_dir=settings.app_data_dir,
+        app_data_trash_dir=settings.app_data_trash_dir,
+        app_data_roots_valid=settings.app_data_roots_valid,
+        app_data=adapters.app_data,
+        platform=adapters.platform,
+        bindings_path=settings.secrets_dir / BINDINGS_FILENAME,
+        run_dir_root=settings.run_dir,
         git=adapters.git,
         uv=adapters.uv,
         sync_unit=adapters.sync_unit,

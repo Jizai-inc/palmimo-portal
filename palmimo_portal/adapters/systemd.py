@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Callable, Coroutine
 from typing import Any, Literal
@@ -338,12 +339,18 @@ class SystemdAppUnitPort(AppUnitPort):
             raise AdapterUnavailableError(_ADAPTER_ERROR_CODE, f"systemd1 {member}() failed: {error}") from error
 
     def _call_sync(
-        self, member: str, *args: Any, unit: str, verb: str, reraise_dbus_errors: frozenset[str] = frozenset()
+        self,
+        member: str,
+        *args: Any,
+        unit: str,
+        verb: str,
+        reraise_dbus_errors: frozenset[str] = frozenset(),
+        timeout_s: float = CALL_TIMEOUT_SECONDS + 1.0,
     ) -> Any:
         try:
             return self._loop_thread.run(
                 self._call(member, args, unit=unit, verb=verb, reraise_dbus_errors=reraise_dbus_errors),
-                timeout=CALL_TIMEOUT_SECONDS + 1.0,
+                timeout=timeout_s,
             )
         except TimeoutError as error:
             raise AdapterUnavailableError(_ADAPTER_ERROR_CODE, f"systemd1 {member}() timed out") from error
@@ -505,13 +512,25 @@ class SystemdSyncUnitPort(SyncUnitPort):
         return self._unit_port._list_active_units("palmimo-app-sync@")
 
     def wait(self, instance: str, timeout_s: float) -> UnitStatus:
-        unit = sync_unit_name(instance)
+        try:
+            return self._wait_for_start_job(
+                sync_unit_name(instance), self._jobs[instance], timeout_s, self._unit_port._status_for_unit
+            )
+        finally:
+            self._jobs.pop(instance, None)
+
+    def purge_app_data(self, token: str) -> None:
+        if re.fullmatch(r"[a-z][a-z0-9-]{0,39}", token) is None:
+            raise ValueError(f"invalid app data purge token: {token!r}")
+        unit = f"palmimo-app-data-purge@{token}.service"
+        self._wait_for_start_job(unit, self._unit_port._start_unit(unit), 330.0, lambda _: None)
+
+    def _wait_for_start_job[T](self, unit: str, job_path: str, timeout_s: float, read_result: Callable[[str], T]) -> T:
         deadline = time.monotonic() + timeout_s
-        job_path = self._jobs[instance]
         job_id = int(job_path.rsplit("/", 1)[-1])
         job_removed = False
         outage_since: float | None = None
-        while time.monotonic() < deadline:
+        while (remaining := deadline - time.monotonic()) > 0:
             try:
                 if not job_removed:
                     try:
@@ -521,24 +540,24 @@ class SystemdSyncUnitPort(SyncUnitPort):
                             unit=unit,
                             verb="wait",
                             reraise_dbus_errors=_JOB_NOT_FOUND_DBUS_ERRORS,
+                            timeout_s=min(remaining, CALL_TIMEOUT_SECONDS + 1.0),
                         )
                     except DBusError as error:
                         if error.type not in _JOB_NOT_FOUND_DBUS_ERRORS:
                             raise
                         job_removed = True
                         outage_since = None
-                        self._jobs.pop(instance, None)
                 if job_removed:
-                    return self._unit_port._status_for_unit(unit)
+                    return read_result(unit)
                 outage_since = None
             except AdapterUnavailableError as error:
                 now = time.monotonic()
                 outage_since = now if outage_since is None else outage_since
                 if now - outage_since >= _SYNC_OUTAGE_TOLERANCE_SECONDS:
                     raise
-                logger.warning("systemd: sync unit %s still waiting through an unresponsive systemd: %s", unit, error)
-            time.sleep(_SYNC_POLL_INTERVAL_SECONDS)
-        raise TimeoutError(f"sync unit {instance} did not finish within {timeout_s:g}s")
+                logger.warning("systemd: unit %s still waiting through an unresponsive systemd: %s", unit, error)
+            time.sleep(min(_SYNC_POLL_INTERVAL_SECONDS, max(0, deadline - time.monotonic())))
+        raise TimeoutError(f"unit {unit} did not finish within {timeout_s:g}s")
 
 
 _COMITUP_UNIT = "comitup.service"

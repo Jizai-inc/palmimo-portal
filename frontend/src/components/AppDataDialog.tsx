@@ -48,6 +48,8 @@ function cycleTabFocus(event: KeyboardEvent<HTMLDivElement>) {
   const position = elements.findIndex((element) => element === target);
   const next = elements.slice(position + 1).find(isTabStop) ?? elements.find(isTabStop);
   event.preventDefault();
+  // Radix's FocusScope reads document.activeElement after this handler and would wrap it again.
+  event.stopPropagation();
   (next ?? event.currentTarget).focus();
 }
 

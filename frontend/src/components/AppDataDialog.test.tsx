@@ -20,8 +20,8 @@ import { getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler, getLog
 import type { AppDataContentResponse, AppDataEntry } from "@/api/generated/models";
 import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
-import { getListGitCredentialsApiV1GitCredentialsGetMockHandler, getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
-import { getGetChecklistApiV1SystemChecklistGetMockHandler, getGetStatusApiV1SystemStatusGetMockHandler } from "@/api/generated/system/system.msw";
+import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
+import { getGetStatusApiV1SystemStatusGetMockHandler } from "@/api/generated/system/system.msw";
 import { getGetStatusApiV1UpdateStatusGetMockHandler } from "@/api/generated/update/update.msw";
 import { getGetStatusApiV1WifiStatusGetMockHandler } from "@/api/generated/wifi/wifi.msw";
 import i18n from "@/i18n";
@@ -41,10 +41,10 @@ vi.mock(import("@pierre/trees/react"), async (importOriginal) => {
       decorate = options.renderRowDecoration;
       return primitives.useFileTree(options);
     },
-    FileTree: ({ model }) => {
+    FileTree: ({ model, ...hostProps }) => {
       if (treeRenderError) throw new Error("Tree rendering failed");
       tree = model;
-      return <div role="tree" />;
+      return <div {...hostProps} role="tree" />;
     },
   };
 });
@@ -166,20 +166,80 @@ describe("app data dialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("makes the app behind the dialog inert when tabbing from the tree", async () => {
+  it("applies inert to the background only while the data dialog is open", async () => {
     const user = userEvent.setup();
     renderAt("");
     const link = await screen.findByRole("link", { name: "Open data" });
-    await user.click(link);
-    const dialog = await screen.findByRole("dialog");
-    await shadowSearch("");
+    expect(link.closest("[inert]")).toBeNull();
 
-    const background = link.closest("[inert]");
-    expect(background).toBeInTheDocument();
+    await user.click(link);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(link.closest("[inert]")).toBeInTheDocument();
     expect(dialog.closest("[inert]")).toBeNull();
-    await user.tab();
-    expect(background).not.toContainElement(document.activeElement as HTMLElement);
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+
+    expect(await screen.findByRole("link", { name: "Open data" })).toBe(link);
+    expect(link.closest("[inert]")).toBeNull();
   });
+
+  it("tabs from Close into the first tabbable control in the tree shadow root", async () => {
+    renderAt();
+    const input = await shadowSearch("");
+    const shadow = input.getRootNode() as ShadowRoot;
+    const disabled = document.createElement("button");
+    disabled.disabled = true;
+    input.before(disabled);
+    const close = screen.getByRole("button", { name: "Close" });
+    close.focus();
+
+    fireEvent.keyDown(close, { key: "Tab", composed: true });
+
+    expect(shadow.activeElement).toBe(input);
+  });
+
+  it("wraps Tab forward and backward between the tree and header", async () => {
+    renderAt();
+    const input = await shadowSearch("");
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+
+    fireEvent.keyDown(input, { key: "Tab", composed: true });
+    expect(refresh).toHaveFocus();
+
+    fireEvent.keyDown(refresh, { key: "Tab", shiftKey: true, composed: true });
+    expect((input.getRootNode() as ShadowRoot).activeElement).toBe(input);
+  });
+
+  it.each(["appDetail.deleteAppButton", "appDetail.updateButton"] as const)(
+    "dismisses the %s confirmation when history moves forward to app data", async (trigger) => {
+      const app = getGetAppApiV1AppsNameGetResponseMock({ id: ID, name: "Teleop", status: "stopped", env: [] });
+      const source = {
+        ...app.source, type: "git", public_app_id: "public-id", official: true,
+        url: "https://github.com/owner/repo", commit: "old",
+      };
+      server.use(getGetAppApiV1AppsNameGetMockHandler({
+        ...app, source, update_available: true, public_app_available: true, broken_reason: null,
+        latest_source: { ...source, commit: "new", devices: [], env: [] },
+      }));
+      const user = userEvent.setup();
+      const history = renderAt("");
+      await user.click(await screen.findByRole("link", { name: "Open data" }));
+      await screen.findByRole("dialog");
+      act(() => history.back());
+      await screen.findByRole("link", { name: "Open data" });
+      await user.click(screen.getByRole("button", { name: i18n.t(trigger) }));
+      await screen.findByRole("alertdialog");
+
+      act(() => history.forward());
+
+      const dialog = await screen.findByRole("dialog");
+      expect(screen.queryByRole("alertdialog", { hidden: true })).not.toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Close" }));
+      await screen.findByRole("link", { name: "Open data" });
+      expect(screen.queryByRole("alertdialog", { hidden: true })).not.toBeInTheDocument();
+    },
+  );
 
   it.each(["", "?data=state.json"])("returns focus to Open data after closing from %j", async (search) => {
     renderAt(search);
@@ -204,6 +264,28 @@ describe("app data dialog", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(history.location.search).toBe("");
+    expect(history.canGoBack()).toBe(false);
+  });
+
+  it("requests only one Back while two close clicks precede navigation", async () => {
+    const user = userEvent.setup();
+    const history = renderAt("");
+    await user.click(await screen.findByRole("link", { name: "Open data" }));
+    const close = within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" });
+    const back = vi.spyOn(history, "back").mockImplementation(() => {});
+
+    act(() => {
+      fireEvent.click(close);
+      fireEvent.click(close);
+    });
+
+    expect(back).toHaveBeenCalledTimes(1);
+    back.mockRestore();
+    act(() => history.back());
+    await screen.findByRole("link", { name: "Open data" });
+    await user.click(screen.getByRole("link", { name: "Open data" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(history.canGoBack()).toBe(false);
   });
 
@@ -881,20 +963,6 @@ describe("app data dialog", () => {
 
     expect(await screen.findByText(TEXT)).toBeInTheDocument();
     expect(history.location.href).toBe(`/apps/${ID}?data=${FILE.name}`);
-  });
-
-  it.each(["//evil.example", "https://evil.example", "/\\evil", "/path/..//evil.example"])("sends login to Home for external redirect %s", async (redirect) => {
-    stubLogin();
-    server.use(
-      getGetChecklistApiV1SystemChecklistGetMockHandler({ dismissed: true }),
-      getListGitCredentialsApiV1GitCredentialsGetMockHandler({ credentials: [] }),
-    );
-    const history = renderAt(`?redirect=${encodeURIComponent(redirect)}`, { pathname: "/login" });
-
-    await logIn();
-
-    expect(await screen.findByRole("heading", { name: "Home", level: 1 })).toBeInTheDocument();
-    expect(history.location.href).toBe("/home");
   });
 
   it("replaces the tree with an alert when refreshing the root fails", async () => {

@@ -19,6 +19,21 @@ describe("AppJobDialog", () => {
     vi.useRealTimers();
   });
 
+  it("reports job completion while its progress dialog is hidden", async () => {
+    server.use(http.get("*/api/v1/apps/jobs/job-1", () =>
+      HttpResponse.json({ id: "job-1", kind: "delete", state: "done", error: null }),
+    ));
+    const onDone = vi.fn();
+
+    renderWithProviders(
+      <AppJobDialog jobId="job-1" title="palmimo-teleop" visible={false} onClose={vi.fn()} onDone={onDone} />,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ id: "job-1", state: "done" }));
+    expect(screen.queryByRole("alertdialog", { hidden: true })).not.toBeInTheDocument();
+  });
+
   it("shows leftover paths as a warning when a delete job completes", async () => {
     const detail = "could not remove /var/lib/palmimo/app-data-trash/jold";
     server.use(

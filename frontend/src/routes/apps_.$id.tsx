@@ -24,6 +24,7 @@ export const Route = createFileRoute("/apps_/$id")({
 function AppDetailScreen() {
   const { id } = Route.useParams();
   const { data } = Route.useSearch();
+  const dataDialogOpen = data !== undefined;
   const { t } = useTranslation();
   const navigate = useNavigate({ from: Route.fullPath });
   const { history } = useRouter();
@@ -42,9 +43,14 @@ function AppDetailScreen() {
       <AppShell
         title={title}
         breadcrumbs={[<Link key="apps" to="/apps">{t("apps.title")}</Link>, <span key="app">{title}</span>]}
-        inert={data !== undefined}
+        inert={dataDialogOpen}
       >
-        <AppDetailPanel id={id} onDeleted={() => void navigate({ to: "/apps" })} openDataLinkRef={openDataLink} />
+        <AppDetailPanel
+          id={id}
+          onDeleted={() => void navigate({ to: "/apps" })}
+          openDataLinkRef={openDataLink}
+          dataDialogOpen={dataDialogOpen}
+        />
       </AppShell>
       {data !== undefined ? (
         <AppDataDialog

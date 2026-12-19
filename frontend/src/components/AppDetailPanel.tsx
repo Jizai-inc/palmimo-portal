@@ -54,10 +54,11 @@ import { deviceLabel } from "@/lib/deviceLabel";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
 import { useAppLogs } from "@/lib/useAppLogs";
 
-export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRef }: {
+export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRef, dataDialogOpen = false }: {
   id: string;
   onDeleted?: () => void;
   openDataLinkRef?: Ref<HTMLAnchorElement>;
+  dataDialogOpen?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -65,6 +66,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
 
   const [job, setJob] = useState<{ id: string; kind: "update" | "delete" } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  if (dataDialogOpen && deleteOpen) setDeleteOpen(false);
   const { data: platform, isError: platformError } = useGetPlatformApiV1PlatformGet(undefined, { query: { enabled: deleteOpen } });
   const installedVersion = platformError ? undefined : platform?.installed_version;
   const [deleteRequestedFor, setDeleteRequestedFor] = useState<string | null>(null);
@@ -212,7 +214,14 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
       ) : null}
 
       <DefaultAppSection app={app} onSaved={invalidate} />
-      <SourceSection app={app} onUpdate={(commit) => updateApp.mutate({ name: id, data: commit ? { commit } : undefined })} updatePending={updateApp.isPending} updateCompleted={updateCompleted} appRunning={appRunning} />
+      <SourceSection
+        app={app}
+        onUpdate={(commit) => updateApp.mutate({ name: id, data: commit ? { commit } : undefined })}
+        updatePending={updateApp.isPending}
+        updateCompleted={updateCompleted}
+        appRunning={appRunning}
+        dataDialogOpen={dataDialogOpen}
+      />
 
       <Section title={t("appDetail.dangerZoneTitle")}>
         <Button variant="destructive" className="w-fit" onClick={() => setDeleteOpen(true)}>
@@ -245,6 +254,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
 
       <AppJobDialog
         jobId={job?.id ?? null}
+        visible={!dataDialogOpen}
         title={job?.kind === "delete" && deleteOutcome === null ? t("appDetail.deleteProgressTitle", { name: app.name }) : t("apps.jobDialogTitle", { name: app.name })}
         completedMessage={job?.kind === "delete" ? t("appDetail.deleteCompleted", { name: app.name }) : undefined}
         onClose={() => {
@@ -526,17 +536,23 @@ function SourceSection({
   updatePending,
   updateCompleted,
   appRunning,
+  dataDialogOpen,
 }: {
   app: AppDetailResponse;
   onUpdate: (commit?: string) => void;
   updatePending: boolean;
   updateCompleted: number;
   appRunning: boolean;
+  dataDialogOpen: boolean;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [target, setTarget] = useState<PublicUpdateSourceInfo | null>(null);
   const [repairing, setRepairing] = useState(false);
+  if (dataDialogOpen && target !== null) {
+    setTarget(null);
+    setRepairing(false);
+  }
   const [editingRef, setEditingRef] = useState(false);
   const [refKind, setRefKind] = useState<SourceUpdateRequestRefKind>("branch");
   const [ref, setRef] = useState("");

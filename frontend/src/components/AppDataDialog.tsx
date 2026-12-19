@@ -1,6 +1,6 @@
 import { CatchBoundary } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PortalApiError } from "@/api/client";
@@ -22,6 +22,35 @@ const AppDataWorkspace = lazy(() => import("@/components/AppDataWorkspace").catc
   throw new AppDataChunkLoadError("Could not load the app data workspace", { cause });
 }));
 
+const focusable = "a[href], button, input, select, textarea, [tabindex]";
+const treeHost = "[data-app-data-tree]";
+
+function isTabStop(element: HTMLElement) {
+  if (element.tabIndex < 0 || element.matches(':disabled, input[type="hidden"]') || element.closest("[hidden], [inert]")) {
+    return false;
+  }
+  if (element.checkVisibility) return element.checkVisibility({ visibilityProperty: true });
+  const style = getComputedStyle(element);
+  return style.display !== "none" && style.visibility === "visible";
+}
+
+function cycleTabFocus(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+
+  const elements = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(`${focusable}, ${treeHost}`)).flatMap((element) => {
+    if (!element.matches(treeHost) || !element.shadowRoot) return [element];
+    if (element.closest("[hidden], [inert]")) return [];
+    return [element, ...element.shadowRoot.querySelectorAll<HTMLElement>(focusable)];
+  });
+  if (event.shiftKey) elements.reverse();
+
+  const target = event.nativeEvent.composedPath()[0];
+  const position = elements.findIndex((element) => element === target);
+  const next = elements.slice(position + 1).find(isTabStop) ?? elements.find(isTabStop);
+  event.preventDefault();
+  (next ?? event.currentTarget).focus();
+}
+
 export function AppDataDialog({ id, path, onSelect, onClose, restoreFocus }: {
   id: string;
   path: string;
@@ -33,6 +62,7 @@ export function AppDataDialog({ id, path, onSelect, onClose, restoreFocus }: {
   const [missing, setMissing] = useState<PortalApiError | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const refreshing = useRef(false);
+  const closing = useRef(false);
   const expandedPaths = useRef<readonly string[]>([]);
   const platform = useGetPlatformApiV1PlatformGet();
   const app = useGetAppApiV1AppsNameGet(id);
@@ -72,9 +102,14 @@ export function AppDataDialog({ id, path, onSelect, onClose, restoreFocus }: {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => {
+      if (open || closing.current) return;
+      closing.current = true;
+      onClose();
+    }}>
       <DialogContent
         className="inset-[16px] flex min-h-0 flex-col overflow-hidden"
+        onKeyDownCapture={cycleTabFocus}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           restoreFocus();

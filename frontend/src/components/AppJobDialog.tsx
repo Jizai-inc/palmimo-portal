@@ -29,6 +29,7 @@ export function AppJobDialog({
   jobId,
   title,
   completedMessage,
+  visible = true,
   onClose,
   onDone,
   onFailed,
@@ -36,6 +37,7 @@ export function AppJobDialog({
   jobId: string | null;
   title: string;
   completedMessage?: string;
+  visible?: boolean;
   onClose: () => void;
   /** Called once, the first render the job is observed `done`. */
   onDone: (job: AppJobInfo) => void;
@@ -67,7 +69,7 @@ export function AppJobDialog({
   }, [job?.id, job?.state]);
 
   return (
-    <AlertDialog open={jobId !== null} onOpenChange={(open) => !open && onClose()}>
+    <AlertDialog open={visible && jobId !== null} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

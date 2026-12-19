@@ -1,4 +1,4 @@
-import { redirect } from "@tanstack/react-router";
+import { defaultParseSearch, redirect } from "@tanstack/react-router";
 
 import { PortalApiError } from "@/api/client";
 import { getStatusApiV1WifiStatusGet } from "@/api/generated/wifi/wifi";
@@ -222,9 +222,14 @@ export async function runAuthGate(pathname: string, searchStr = ""): Promise<voi
   }
   const gate = await resolveAuthGateSafely();
   if (!isPathAllowedForGate(gate, pathname)) {
-    const search = gate.screen === "status-error" ? { reason: gate.reason }
-      : gate.screen === "login" || gate.screen === "change-password" ? { redirect: pathname + searchStr }
-      : undefined;
+    if (gate.screen === "login" || gate.screen === "change-password") {
+      const leavingAuthForm = pathname === GATE_PATHS.login || pathname === GATE_PATHS["change-password"];
+      const { redirect: returnTo } = leavingAuthForm
+        ? validateAuthRedirectSearch(defaultParseSearch(searchStr))
+        : { redirect: pathname + searchStr };
+      throw redirect({ to: GATE_PATHS[gate.screen], search: { redirect: returnTo } });
+    }
+    const search = gate.screen === "status-error" ? { reason: gate.reason } : undefined;
     throw redirect({ to: GATE_PATHS[gate.screen], search });
   }
 }

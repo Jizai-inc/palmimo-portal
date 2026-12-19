@@ -257,7 +257,7 @@ export default function AppDataWorkspace({
             <span className="text-right">{t("appData.size")}</span>
             <span className="text-right">{t("appData.modified")}</span>
           </div>
-          <FileTree model={model} className="block h-0 min-w-0 flex-1" />
+          <FileTree model={model} data-app-data-tree className="block h-0 min-w-0 flex-1" />
           {!listing.entries.length ? <p className="px-3 py-2 text-sm text-muted-foreground">{t("appData.empty")}</p> : null}
           {truncated ? (
             <p role="note" className="shrink-0 border-t border-border px-3 py-2 text-xs text-muted-foreground">{t("appData.entriesLimited")}</p>

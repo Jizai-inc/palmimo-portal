@@ -58,6 +58,10 @@ UpdateChannel = Literal["stable", "prerelease"]
 DEFAULT_UPDATE_CHANNEL: UpdateChannel = "stable"
 
 
+def _paths_overlap(left: Path, right: Path) -> bool:
+    return left.is_relative_to(right) or right.is_relative_to(left)
+
+
 @dataclass(frozen=True)
 class Settings:
     """Resolved Portal configuration."""
@@ -154,12 +158,23 @@ class Settings:
     app_data_roots_valid: bool = field(init=False)
 
     def __post_init__(self) -> None:
-        try:
-            data = self.app_data_dir.resolve()
-            trash = self.app_data_trash_dir.resolve()
-            valid = not (data.is_relative_to(trash) or trash.is_relative_to(data))
-        except (OSError, RuntimeError):
-            valid = False
+        valid = False
+        if self.app_data_dir.is_absolute() and self.app_data_trash_dir.is_absolute():
+            try:
+                data = self.app_data_dir.resolve()
+                trash = self.app_data_trash_dir.resolve()
+                protected = (
+                    self.state_dir.resolve(),
+                    self.secrets_dir.resolve(),
+                    self.apps_dir.resolve(),
+                    self.static_dir.resolve(),
+                    self.portal_dir.resolve(),
+                )
+                valid = not _paths_overlap(data, trash) and not any(
+                    _paths_overlap(root, directory) for root in (data, trash) for directory in protected
+                )
+            except (OSError, RuntimeError):
+                valid = False
         object.__setattr__(self, "app_data_roots_valid", valid)
         if not valid:
             logger.warning(

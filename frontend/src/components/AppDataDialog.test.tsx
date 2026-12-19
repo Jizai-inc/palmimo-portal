@@ -652,6 +652,24 @@ describe("app data dialog", () => {
     expect(preview.getByText(TEXT)).toBeInTheDocument();
   });
 
+  it("formats JSON without changing number tokens, duplicate keys, or key order", async () => {
+    server.use(getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(FILE.name, { text: EXACT_JSON })));
+    renderAt();
+
+    await select(FILE.name);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Formatted" }));
+
+    const preview = within(screen.getByRole("region", { name: FILE.name }));
+    expect(preview.getByText(/"id"/).textContent).toBe(`{
+  "id": 12345678901234567890,
+  "x": 1.0,
+  "a": 1,
+  "a": 2,
+  "10": 0,
+  "2": 0
+}`);
+  });
+
   it("displays the exact source by default for JSON", async () => {
     server.use(getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(FILE.name, { text: EXACT_JSON })));
     renderAt();

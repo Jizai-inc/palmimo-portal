@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { bundledLanguages } from "@/lib/appDataLanguages";
 import { copyText } from "@/lib/copyText";
 import { formatBytes } from "@/lib/formatBytes";
+import { formatJson } from "@/lib/formatJson";
 import { formatLocalTimestamp } from "@/lib/formatTimestamp";
 
 const MAX_PREVIEW_BYTES = 1_048_576;
@@ -190,15 +191,16 @@ function TextPreview({
   const [copyResult, setCopyResult] = useState<boolean>();
   const text = content.text ?? "";
   const language = getFiletypeFromFileName(entry.name);
-  const parsed = useMemo(() => {
-    if (language !== "json" || content.limited) return undefined;
+  const canFormat = useMemo(() => {
+    if (language !== "json" || content.limited) return false;
     try {
-      return { value: JSON.parse(text) as unknown };
+      JSON.parse(text);
+      return true;
     } catch {
-      return undefined;
+      return false;
     }
   }, [content.limited, language, text]);
-  const contents = showFormatted && parsed ? JSON.stringify(parsed.value, null, 2) : text;
+  const contents = useMemo(() => showFormatted && canFormat ? formatJson(text) : text, [canFormat, showFormatted, text]);
   const name = entry.name;
   const file = useMemo(() => ({
     name,
@@ -209,7 +211,7 @@ function TextPreview({
   return (
     <PreviewPane entry={entry} size={content.size} actions={
       <>
-        {parsed !== undefined ? (
+        {canFormat ? (
           <div role="group" aria-label={t("appData.display")} className="flex rounded-md border border-muted-foreground">
             <Button variant={showFormatted ? "default" : "ghost"} size="sm" className="focus-visible:z-10 focus-visible:ring-foreground" aria-pressed={showFormatted} onClick={() => setShowFormatted(true)}>
               {t("appData.formatted")}

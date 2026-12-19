@@ -151,6 +151,16 @@ describe("AppDetailPanel", () => {
       expect(requestEntries).not.toHaveBeenCalled();
     });
 
+    it("shows usage and file count as lower bounds if a directory is unreadable", async () => {
+      server.use(getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler({
+        available: true, bytes: 4096, files: 1, truncated: false, unreadable_dirs: 1,
+      }));
+      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+      const panel = within(await screen.findByRole("region", { name: i18n.t("appData.title") }));
+      expect(await panel.findByText(/at least 4\.1 KB.*Files at least 1/)).toBeInTheDocument();
+    });
+
     it("requires a platform update when the data endpoint is unavailable", async () => {
       server.use(getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler({
         available: false, bytes: 0, files: 0, truncated: false, unreadable_dirs: 0,

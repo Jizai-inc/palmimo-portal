@@ -147,7 +147,7 @@ describe("AppDetailPanel", () => {
 
       const panel = within(await screen.findByRole("region", { name: i18n.t("appData.title") }));
       expect(await panel.findByRole("link", { name: "Open data" })).toBeInTheDocument();
-      expect(panel.getByText(/4\.1 KB.*1 file/)).toBeInTheDocument();
+      expect(panel.getByText(/4\.1 KB.*Files 1/)).toBeInTheDocument();
       expect(requestEntries).not.toHaveBeenCalled();
     });
 

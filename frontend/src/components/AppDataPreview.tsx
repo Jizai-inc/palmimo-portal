@@ -223,12 +223,12 @@ function TextPreview({
           {t("appData.copy")}
         </Button>
         {download}
-        {copyResult !== undefined ? <span role="status" className="text-xs text-muted-foreground">{t(copyResult ? "appData.copied" : "appData.copyFailed")}</span> : null}
+        {copyResult !== undefined ? <span role="status" className="text-xs text-muted-foreground">{copyResult ? t("appData.copied") : t("appData.copyFailed")}</span> : null}
       </>
     }>
       {content.limited ? (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-subtle px-4 py-2">
-          <p role="note" className="text-sm text-muted-foreground">{t(loadMore ? "appData.previewLimited" : "appData.largePreviewLimited")}</p>
+          <p role="note" className="text-sm text-muted-foreground">{loadMore ? t("appData.previewLimited") : t("appData.largePreviewLimited")}</p>
           {loadMore ? <Button variant="outline" size="sm" className="border-muted-foreground focus-visible:ring-foreground" aria-busy={loadingMore} onClick={loadMore}>{t("appData.loadMore")}</Button> : null}
         </div>
       ) : null}

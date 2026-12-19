@@ -22,7 +22,7 @@ export function isAppDataAppMissing(error: unknown): error is PortalApiError {
 
 export function formatAppDataUsage(t: TFunction, locale: string, usage: AppDataUsageResponse) {
   const size = formatBytes(usage.bytes, locale);
-  const used = t(usage.truncated ? "appData.usageAtLeast" : "appData.usage", { size });
-  const files = t(usage.truncated ? "appData.filesAtLeast" : "appData.files", { count: usage.files });
+  const used = usage.truncated ? t("appData.usageAtLeast", { size }) : t("appData.usage", { size });
+  const files = usage.truncated ? t("appData.filesAtLeast", { count: usage.files }) : t("appData.files", { count: usage.files });
   return t("appData.usageSummary", { used, files });
 }

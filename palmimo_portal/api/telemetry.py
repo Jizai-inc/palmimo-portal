@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
-from typing import Any, BinaryIO, Literal
-from urllib.parse import quote
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.background import BackgroundTask
 
 from palmimo_portal.api.deps import require_auth, require_full_session, require_provisioned
+from palmimo_portal.api.downloads import file_download
 from palmimo_portal.api.errors import PortalError
 from palmimo_portal.core.telemetry import (
     TelemetryHeaderReentryRequiredError,
@@ -282,14 +280,6 @@ def get_telemetry_file_content(
     return TelemetryFileContent(path=path, lines=parsed[::-1], limited=limited)
 
 
-def _record_chunks(handle: BinaryIO) -> Iterator[bytes]:
-    try:
-        while chunk := handle.read(64 * 1024):
-            yield chunk
-    finally:
-        handle.close()
-
-
 @router.get(
     "/files/download", response_class=StreamingResponse, responses={200: {"content": {"application/x-ndjson": {}}}}
 )
@@ -297,19 +287,9 @@ def download_telemetry_file(
     path: str, files: TelemetryFilesPort = Depends(get_telemetry_files_port)
 ) -> StreamingResponse:
     try:
-        handle = files.open(path)
+        handle, size = files.open(path)
     except TelemetryValidationError as error:
         raise PortalError(422, "validation_error", **error.params) from None
     except TelemetryFileNotFoundError:
         raise PortalError(404, "telemetry_file_not_found") from None
-    filename = path.rsplit("/", 1)[-1]
-    encoded = quote(filename, safe="")
-    disposition = (
-        f"attachment; filename*=utf-8''{encoded}" if encoded != filename else f'attachment; filename="{filename}"'
-    )
-    return StreamingResponse(
-        _record_chunks(handle),
-        media_type="application/x-ndjson",
-        headers={"Content-Disposition": disposition},
-        background=BackgroundTask(handle.close),
-    )
+    return file_download(handle, size, path, "application/x-ndjson")

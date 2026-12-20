@@ -15,6 +15,7 @@ import threading
 from dataclasses import dataclass
 from functools import partial
 
+from palmimo_portal.adapters.app_data import DirectoryAppDataPort
 from palmimo_portal.adapters.clock import SystemClockPort
 from palmimo_portal.adapters.comitup import ComitupNetworkPort
 from palmimo_portal.adapters.disk import OsDiskPort
@@ -46,6 +47,7 @@ from palmimo_portal.adapters.uv_port import SubprocessUvPort
 from palmimo_portal.adapters.wifi_qr_socket import WifiQrSocketClient
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager, connect_legacy
 from palmimo_portal.ports import (
+    AppDataPort,
     AppUnitPort,
     ClockPort,
     ComitupServicePort,
@@ -79,6 +81,7 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import (
+    FakeAppDataPort,
     FakeAppUnitPort,
     FakeClockPort,
     FakeComitupServicePort,
@@ -150,6 +153,7 @@ class AdapterBundle:
     git: GitPort
     uv: UvPort
     sync_unit: SyncUnitPort
+    app_data: AppDataPort
     disk: DiskPort
     app_unit: AppUnitPort
     run_dir: RunDirPort
@@ -229,6 +233,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             git=FakeGitPort(),
             uv=FakeUvPort(),
             sync_unit=FakeSyncUnitPort(),
+            app_data=FakeAppDataPort(),
             disk=FakeDiskPort(),
             app_unit=FakeAppUnitPort(),
             run_dir=FakeRunDirPort(),
@@ -256,6 +261,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
         legacy_connect=partial(connect_legacy, network, saved_networks),
         legacy_status=network.get_status,
     )
+    sync_unit = SystemdSyncUnitPort()
     return AdapterBundle(
         telemetry_config=FileTelemetryConfigPort(settings.otelcol_config_path, otelcol_bin=settings.otelcol_bin),
         telemetry_files=DirectoryTelemetryFilesPort(settings.telemetry_log_dir),
@@ -287,7 +293,8 @@ def build_adapters(settings: Settings) -> AdapterBundle:
         secrets=JsonSecretsStore(settings.secrets_dir),
         git=SubprocessGitPort(),
         uv=SubprocessUvPort(uv_bin=settings.uv_bin),
-        sync_unit=SystemdSyncUnitPort(),
+        sync_unit=sync_unit,
+        app_data=DirectoryAppDataPort(sync_unit.purge_app_data),
         disk=OsDiskPort(),
         app_unit=SystemdAppUnitPort(),
         run_dir=TmpfsRunDirPort(settings.run_dir),

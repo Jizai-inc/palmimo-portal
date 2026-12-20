@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 
 import pytest
@@ -558,6 +559,33 @@ def test_sync_unit_start_calls_start_unit_against_the_sync_template() -> None:
     port.start("jabc123")
 
     assert stub.calls == [("start_unit", ("palmimo-app-sync@jabc123.service", "replace"))]
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_app_data_purge_waits_for_its_unit_without_stopping_it(monkeypatch: pytest.MonkeyPatch, finished: bool) -> None:
+    now = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(systemd_module, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
+    monkeypatch.setattr(systemd_module, "_SYNC_POLL_INTERVAL_SECONDS", 330.0)
+    job = "/org/freedesktop/systemd1/job/42"
+    stub = _StubbedAppUnitPort(
+        {"start_unit": job, "get_job": DBusError("org.freedesktop.systemd1.NoSuchJob", "finished") if finished else job}
+    )
+    port = SystemdSyncUnitPort()
+    port._unit_port = stub
+
+    if finished:
+        port.purge_app_data("jabc123")
+    else:
+        with pytest.raises(TimeoutError):
+            port.purge_app_data("jabc123")
+        assert now == 330.0
+
+    assert stub.calls == [("start_unit", ("palmimo-app-data-purge@jabc123.service", "replace")), ("get_job", (42,))]
 
 
 def test_sync_unit_wait_returns_success_when_finished_job_has_been_garbage_collected(

@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import io
+import json
+import logging
+import shutil
+import tarfile
+import urllib.request
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,6 +18,7 @@ import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from palmimo_portal.adapters.platform import GitHubPlatformBundleSource
 from palmimo_portal.ports import PlatformJob, PlatformUpdateState, Release, ReleaseSourceError, UpdateJob, UpdateState
 from palmimo_portal.settings import DEFAULT_REQUIRED_PLATFORM_VERSION, Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
@@ -200,6 +208,117 @@ def test_post_platform_update_runs_the_full_pipeline_and_flips_readiness(
     status = client.get("/api/v1/platform").json()
     assert status["ready"] is True
     assert status["installed_version"] == DEFAULT_REQUIRED_PLATFORM_VERSION
+
+
+@pytest.fixture
+def undeletable_platform_staging(
+    settings: Settings, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    staging = settings.platform_dir / "staging" / "staging"
+    cache = staging / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "old.pyc").write_bytes(b"old")
+
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as bundle:
+        for name, content in {
+            "install.sh": b"#!/bin/sh\n",
+            "manifest.json": json.dumps(READY_MANIFEST).encode(),
+        }.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(content)
+            bundle.addfile(member, io.BytesIO(content))
+    asset = archive.getvalue()
+    checksum = f"{hashlib.sha256(asset).hexdigest()}  bundle.tar.gz\n".encode()
+
+    def open_asset(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        return io.BytesIO(checksum if request.full_url.endswith(".sha256") else asset)
+
+    source = GitHubPlatformBundleSource(platform_repo="example/platform", opener=open_asset)
+    monkeypatch.setattr(adapters.platform_bundle, "fetch", source.fetch)
+    original_rmtree = shutil.rmtree
+
+    def remove_tree(path: Path, ignore_errors: bool = False) -> None:
+        if path == staging and cache.exists():
+            raise PermissionError(errno.EACCES, "cannot remove cache", cache)
+        original_rmtree(path, ignore_errors=ignore_errors)
+
+    monkeypatch.setattr(shutil, "rmtree", remove_tree)
+    return staging
+
+
+def test_platform_update_completes_when_old_staging_cannot_be_deleted(
+    client: TestClient, adapters: FakeAdapterBundle, settings: Settings, undeletable_platform_staging: Path
+) -> None:
+    client = _authenticated_client(client, adapters)
+    _set_available_release(adapters)
+
+    response = client.post("/api/v1/platform/update", headers=CSRF_HEADERS)
+
+    assert response.status_code == 202
+    assert response.json()["job"]["state"] == "done"
+    assert adapters.platform.install_calls == [undeletable_platform_staging]
+    (stale,) = settings.platform_dir.glob("staging.stale-*")
+    assert (stale / "__pycache__" / "old.pyc").read_bytes() == b"old"
+    assert not undeletable_platform_staging.parent.exists()
+
+
+def test_platform_update_fails_at_extract_when_old_staging_cannot_be_renamed(
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    undeletable_platform_staging: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _authenticated_client(client, adapters)
+    _set_available_release(adapters)
+    real_rename = Path.rename
+
+    def deny_staging_rename(path: Path, destination: Path) -> Path:
+        if path == undeletable_platform_staging:
+            raise PermissionError(errno.EPERM, "cannot rename staging", path)
+        return real_rename(path, destination)
+
+    monkeypatch.setattr(Path, "rename", deny_staging_rename)
+    response = client.post("/api/v1/platform/update", headers=CSRF_HEADERS)
+
+    assert response.status_code == 202
+    assert response.json()["job"]["state"] == "failed"
+    assert response.json()["job"]["step"] == "extract"
+    assert (undeletable_platform_staging / "__pycache__" / "old.pyc").is_file()
+    assert not list(settings.platform_dir.glob("staging.stale-*"))
+    assert adapters.platform.install_calls == []
+
+
+def test_platform_update_warns_when_cleanup_leaves_staging(
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _authenticated_client(client, adapters)
+    _set_available_release(adapters)
+    adapters.platform.next_version = DEFAULT_REQUIRED_PLATFORM_VERSION
+    staging_parent = settings.platform_dir / "staging"
+    original_rmtree = shutil.rmtree
+
+    def remove_tree(path: Path, ignore_errors: bool = False) -> None:
+        if path == staging_parent:
+            if ignore_errors:
+                return
+            raise PermissionError(errno.EACCES, "cannot remove staging", path)
+        original_rmtree(path, ignore_errors=ignore_errors)
+
+    monkeypatch.setattr(shutil, "rmtree", remove_tree)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="palmimo_portal"):
+        response = client.post("/api/v1/platform/update", headers=CSRF_HEADERS)
+
+    assert response.status_code == 202
+    assert response.json()["job"]["state"] == "done"
+    assert staging_parent.is_dir()
+    assert any(record.levelno == logging.WARNING for record in caplog.records if record.name == "palmimo_portal")
 
 
 def test_legacy_ledger_blocks_platform_check_and_update_until_apps_are_reset(

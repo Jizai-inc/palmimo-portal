@@ -25,6 +25,181 @@
         "title": "AddKeyRequest",
         "type": "object"
       },
+      "AppDataContentResponse": {
+        "properties": {
+          "binary": {
+            "title": "Binary",
+            "type": "boolean"
+          },
+          "image_too_large": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Too Large"
+          },
+          "image_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "image/png",
+                  "image/jpeg",
+                  "image/gif",
+                  "image/webp"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Type"
+          },
+          "limited": {
+            "title": "Limited",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "binary",
+          "limited"
+        ],
+        "title": "AppDataContentResponse",
+        "type": "object"
+      },
+      "AppDataEntriesResponse": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AppDataEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "path",
+          "entries",
+          "truncated"
+        ],
+        "title": "AppDataEntriesResponse",
+        "type": "object"
+      },
+      "AppDataEntry": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "file",
+              "dir",
+              "symlink",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "modified_at": {
+            "title": "Modified At",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "openable": {
+            "title": "Openable",
+            "type": "boolean"
+          },
+          "readable": {
+            "title": "Readable",
+            "type": "boolean"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "size",
+          "modified_at",
+          "readable",
+          "openable"
+        ],
+        "title": "AppDataEntry",
+        "type": "object"
+      },
+      "AppDataUsageResponse": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "unreadable_dirs": {
+            "title": "Unreadable Dirs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "bytes",
+          "truncated",
+          "unreadable_dirs",
+          "files"
+        ],
+        "title": "AppDataUsageResponse",
+        "type": "object"
+      },
       "AppDetailResponse": {
         "properties": {
           "autostart": {
@@ -3756,6 +3931,263 @@
         ]
       }
     },
+    "/api/v1/apps/{id}/data/content": {
+      "get": {
+        "operationId": "get_app_data_content_api_v1_apps__id__data_content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "bytes",
+            "required": false,
+            "schema": {
+              "default": 65536,
+              "maximum": 1048576,
+              "minimum": 1,
+              "title": "Bytes",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDataContentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Content",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/download": {
+      "get": {
+        "operationId": "download_app_data_api_v1_apps__id__data_download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download App Data",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/entries": {
+      "get": {
+        "operationId": "get_app_data_entries_api_v1_apps__id__data_entries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDataEntriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Entries",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/image": {
+      "get": {
+        "operationId": "get_app_data_image_api_v1_apps__id__data_image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/gif": {},
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Image",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/usage": {
+      "get": {
+        "operationId": "get_app_data_usage_api_v1_apps__id__data_usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDataUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Usage",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/v1/apps/{name}": {
       "delete": {
         "description": "Start deleting an app: remove it from the ledger, then move its files to ``.trash/`` and remove them.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 ``update_in_progress`` /\n        409 ``app_job_in_progress`` / 409 ``app_running`` (the app must\n        be stopped first).",
@@ -4237,7 +4669,7 @@
     },
     "/api/v1/apps/{name}/start": {
       "post": {
-        "description": "Run the design doc 3.5 prechecks and start ``name``, changing nothing on any failure.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 for every precheck refusal\n        (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,\n        ``env_unbound``, ``params_missing``, ``params_invalid``,\n        ``venv_missing``, ``platform_not_ready``); 503 ``polkit_denied``\n        if systemd itself refuses the ``set-property``/``start`` verb;\n        500 ``start_failed`` (with a ``journal_tail``) for any other\n        error the unit start itself raises.",
+        "description": "Run the prechecks, prepare persistent app data if supported, and start ``name``.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 for every precheck refusal\n        (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,\n        ``env_unbound``, ``params_missing``, ``params_invalid``,\n        ``venv_missing``, ``platform_not_ready``, ``app_data_unavailable``); 503 ``polkit_denied``\n        if systemd itself refuses the ``set-property``/``start`` verb;\n        500 ``start_failed`` (with a ``journal_tail``) for any other\n        error the unit start itself raises.",
         "operationId": "start_app_endpoint_api_v1_apps__name__start_post",
         "parameters": [
           {

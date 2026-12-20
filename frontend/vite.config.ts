@@ -59,9 +59,10 @@ export default defineConfig({
     recordBundledPackagesPlugin(),
   ],
   resolve: {
-    alias: {
-      "@": new URL("./src", import.meta.url).pathname,
-    },
+    alias: [
+      { find: /^shiki\/langs$/, replacement: new URL("./src/lib/appDataLanguages.ts", import.meta.url).pathname },
+      { find: "@", replacement: new URL("./src", import.meta.url).pathname },
+    ],
   },
   server: {
     proxy: {

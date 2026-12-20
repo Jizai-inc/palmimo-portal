@@ -43,6 +43,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from palmimo_portal.core import apps as apps_core
+from palmimo_portal.core.app_data import app_data_supported, remove_app_data
 from palmimo_portal.core.app_translations import MAX_TRANSLATIONS_BYTES, parse_translation_file
 from palmimo_portal.core.apps import (
     app_namespace,
@@ -70,6 +71,7 @@ from palmimo_portal.core.public_catalog import (
 )
 from palmimo_portal.core.secrets import mask_authorization_lines
 from palmimo_portal.ports import (
+    AppDataPort,
     AppExistsError,
     AppJob,
     AppNotFoundError,
@@ -82,8 +84,10 @@ from palmimo_portal.ports import (
     DiskFullError,
     DiskPort,
     GitPort,
+    InvalidAppDataRootError,
     InvalidManifestSourceError,
     JournalPort,
+    PlatformPort,
     PublicCatalogApp,
     RunDirPort,
     SecretsStore,
@@ -91,6 +95,13 @@ from palmimo_portal.ports import (
     SyncFailedError,
     SyncUnitPort,
     UvPort,
+)
+from palmimo_portal.settings import (
+    BINDINGS_FILENAME,
+    DEFAULT_APP_DATA_DIR,
+    DEFAULT_APP_DATA_TRASH_DIR,
+    DEFAULT_RUN_DIR,
+    DEFAULT_SECRETS_DIR,
 )
 
 
@@ -140,6 +151,18 @@ class AppsJobContext:
     run_dir: RunDirPort | None = None
     public_catalog_cache: PublicCatalogCache | None = None
     public_catalog_url: str | None = None
+    app_data_dir: Path = DEFAULT_APP_DATA_DIR
+    app_data_trash_dir: Path = DEFAULT_APP_DATA_TRASH_DIR
+    app_data: AppDataPort | None = None
+    platform: PlatformPort | None = None
+    bindings_path: Path = DEFAULT_SECRETS_DIR / BINDINGS_FILENAME
+    run_dir_root: Path = DEFAULT_RUN_DIR
+    app_data_roots_valid: bool = True
+
+    @property
+    def app_data_port(self) -> AppDataPort:
+        assert self.app_data is not None
+        return self.app_data
 
     @property
     def staging_dir(self) -> Path:
@@ -850,6 +873,9 @@ def commit_install(
         app_id = f"{namespace}.{suggest_app_name(namespace, prepared.manifest.name, state)}"
     if app_id in state.apps:
         raise AppExistsError(app_id)
+    ctx.secrets.delete_bindings(app_id)
+    if app_data_supported(ctx):
+        remove_app_data(ctx, ctx.app_data_dir / app_id)
     leftover_cache = _purge_uv_cache(ctx, app_id)
     if leftover_cache is not None:
         raise OSError(f"could not remove stale uv cache: {leftover_cache}")
@@ -1100,42 +1126,56 @@ def delete_from_ledger(state: AppsState, name: str) -> tuple[AppsState, AppRecor
     return AppsState(apps=remaining), record
 
 
-def purge_app_files(ctx: AppsJobContext, name: str, on_step: Callable[[str], None] = _no_step) -> str | None:
-    """Second step of delete: rename ``name``'s directory into ``.trash/``, then drop its secrets
-    bindings and run directory, then remove the trashed tree.
-
-    Bindings are dropped only once the directory move has succeeded: the
-    caller restores the ledger entry as ``failed`` if this raises, and a
-    restored (still-installed) app must keep its bindings, not lose them to a
-    move it never actually completed. Safe to call again if interrupted
-    midway -- a missing app directory is a no-op, not an error.
-
-    Returns the trashed path (as a string) if it could not be removed even
-    after escalating to :func:`purge_path`'s privileged fallback, or
-    ``None`` once confirmed gone -- the caller surfaces a leftover on the
-    job's ``error`` rather than silently swallowing it.
-    """
+def purge_app_files(ctx: AppsJobContext, name: str, on_step: Callable[[str], None] = _no_step) -> list[str]:
+    """Only failures before the app directory is detached can undo ledger removal."""
     dest = ctx.app_dir(name)
     trash: Path | None = None
-    if dest.exists():
+    if dest.exists() or dest.is_symlink():
         trash = ctx.trash_dir / ctx.new_id()
         on_step("trash")
         swap_lock = _ensure_not_running_before_swap(ctx, name)
+        moved = False
         try:
             ctx.trash_dir.mkdir(parents=True, exist_ok=True)
             dest.rename(trash)
+            moved = True
         finally:
-            swap_lock.__exit__(None, None, None)
-    ctx.secrets.delete_bindings(name)
-    if ctx.run_dir is not None:
-        ctx.run_dir.remove(name)
-    try:
-        if trash is None:
-            return None
-        on_step("cleanup")
-        return purge_path(ctx, trash)
-    finally:
-        _purge_uv_cache(ctx, name)
+            try:
+                swap_lock.__exit__(None, None, None)
+            except Exception:
+                if not moved:
+                    raise
+                logger.exception("apps: could not release run lock after moving %s", dest)
+
+    leftovers: list[str] = []
+
+    def cleanup(path: Path, action: Callable[[], str | None]) -> None:
+        try:
+            leftover = action()
+        except Exception as error:
+            logger.warning("apps: cleanup failed path=%s: %s", path, error)
+            leftover = str(error.root if isinstance(error, InvalidAppDataRootError) else path)
+        if leftover is not None:
+            leftovers.append(leftover)
+
+    def cleanup_data() -> str | None:
+        if app_data_supported(ctx):
+            return remove_app_data(ctx, ctx.app_data_dir / name)
+        return None
+
+    cleanup(ctx.app_data_dir / name, cleanup_data)
+    cleanup(ctx.bindings_path, lambda: ctx.secrets.delete_bindings(name))
+    run_dir = ctx.run_dir
+    if run_dir is not None:
+        cleanup(ctx.run_dir_root / name, lambda: run_dir.remove(name, strict=True))
+    if trash is not None:
+        try:
+            on_step("cleanup")
+        except Exception:
+            logger.exception("apps: could not report cleanup step for %s", name)
+        cleanup(trash, lambda: purge_path(ctx, trash))
+    cleanup(ctx.uv_cache_dir / name, lambda: _purge_uv_cache(ctx, name))
+    return leftovers
 
 
 def _purge_uv_cache(ctx: AppsJobContext, name: str) -> str | None:
@@ -1156,7 +1196,11 @@ def _purge_uv_cache(ctx: AppsJobContext, name: str) -> str | None:
     except OSError as error:
         logger.warning("apps: could not move uv cache into .trash name=%s: %s", name, error)
         return str(cache)
-    leftover = purge_path(ctx, trash)
+    try:
+        leftover = purge_path(ctx, trash)
+    except Exception as error:
+        logger.warning("apps: uv cache purge failed path=%s: %s", trash, error)
+        return str(trash)
     if leftover is not None:
         logger.warning("apps: purge left a leftover uv cache name=%s", name)
     return leftover

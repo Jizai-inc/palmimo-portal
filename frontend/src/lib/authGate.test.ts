@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 
-import { DASHBOARD_FAMILY_PATHS, isPathAllowedForGate, resolveAuthGateSafely, runAuthGate } from "@/lib/authGate";
+import { DASHBOARD_FAMILY_PATHS, isPathAllowedForGate, resolveAuthGateSafely, runAuthGate, validateAuthRedirectSearch } from "@/lib/authGate";
 import type { AuthGate } from "@/lib/authGate";
 import { getGetStatusApiV1SystemStatusGetMockHandler } from "@/api/generated/system/system.msw";
 import { getGetStatusApiV1WifiStatusGetMockHandler } from "@/api/generated/wifi/wifi.msw";
@@ -138,9 +138,60 @@ describe("resolveAuthGateSafely", () => {
   });
 });
 
+describe("validateAuthRedirectSearch", () => {
+  it.each([
+    "//evil.example",
+    "/\\evil.example",
+    "/\t/evil.example",
+    "javascript:alert(1)",
+    "https://evil.example",
+    "/path/..//evil.example",
+    123,
+    null,
+  ])("rejects %j", (redirect) => {
+    expect(validateAuthRedirectSearch({ redirect })).toEqual({ redirect: undefined });
+  });
+
+  it.each([
+    ["/apps/x?data=a.json", "/apps/x?data=a.json"],
+    ["/%2F%2Fevil.example", "/%2F%2Fevil.example"],
+  ])("accepts %s as the same-origin path %s", (redirect, expected) => {
+    expect(validateAuthRedirectSearch({ redirect })).toEqual({ redirect: expected });
+  });
+});
+
 describe("runAuthGate", () => {
   afterEach(() => {
     queryClient.clear();
+  });
+
+  it.each([
+    ["/login", "/change-password", 403, "initial_password_must_be_changed"],
+    ["/change-password", "/login", 401, "not_authenticated"],
+  ] as const)("carries a validated return destination from %s to %s without nesting", async (from, to, status, code) => {
+    server.use(
+      getGetStatusApiV1SystemStatusGetMockHandler({
+        state: "connected",
+        hostname: "palmimo-1234",
+        auth_state: "initial",
+        device_id: "1234",
+        versions: { portal: "0.1.0", sdk: null },
+        last_wifi_attempt: null,
+        adapters: "fake",
+        state_dir: "/tmp",
+        disk_free_bytes: 5_000_000_000,
+        ntp_synchronized: true,
+      }),
+      http.get("*/api/v1/wifi/status", () => HttpResponse.json({ error: { code, params: {} } }, { status })),
+    );
+    const target = "/apps/x?data=a.json";
+
+    await expect(runAuthGate(from, `?redirect=${encodeURIComponent(target)}`)).rejects.toMatchObject({
+      options: { to, search: { redirect: target } },
+    });
+    await expect(runAuthGate(from, "?redirect=%2F%2Fevil.example")).rejects.toMatchObject({
+      options: { to, search: { redirect: undefined } },
+    });
   });
 
   it("skips the gate probe entirely for /wifi/waiting, resolving immediately even when system/status never responds", async () => {

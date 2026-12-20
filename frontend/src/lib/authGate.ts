@@ -1,4 +1,4 @@
-import { redirect } from "@tanstack/react-router";
+import { defaultParseSearch, redirect } from "@tanstack/react-router";
 
 import { PortalApiError } from "@/api/client";
 import { getStatusApiV1WifiStatusGet } from "@/api/generated/wifi/wifi";
@@ -194,19 +194,42 @@ export function shouldSkipAuthGate(pathname: string): boolean {
   return pathname === "/wifi/waiting";
 }
 
+export function validateAuthRedirectSearch({ redirect: target }: Record<string, unknown>): { redirect?: string } {
+  if (typeof target !== "string" || !target.startsWith("/") || target.startsWith("//") || target.startsWith("/\\")) {
+    return { redirect: undefined };
+  }
+  try {
+    const origin = window.location.origin;
+    const url = new URL(target, origin);
+    if (url.origin === origin && !url.pathname.startsWith("//")) {
+      return { redirect: url.pathname + url.search };
+    }
+  } catch {
+    return { redirect: undefined };
+  }
+  return { redirect: undefined };
+}
+
 /**
  * The root guard's decision for one navigation to `pathname`: resolve the gate (unless
  * {@link shouldSkipAuthGate} applies) and redirect away if `pathname` isn't allowed under it.
  * Factored out of `routes/__root.tsx`'s `beforeLoad` so it's callable, and testable, without a
  * full TanStack Router `beforeLoad` context.
  */
-export async function runAuthGate(pathname: string): Promise<void> {
+export async function runAuthGate(pathname: string, searchStr = ""): Promise<void> {
   if (shouldSkipAuthGate(pathname)) {
     return;
   }
   const gate = await resolveAuthGateSafely();
-  const search = gate.screen === "status-error" ? { reason: gate.reason } : undefined;
   if (!isPathAllowedForGate(gate, pathname)) {
+    if (gate.screen === "login" || gate.screen === "change-password") {
+      const leavingAuthForm = pathname === GATE_PATHS.login || pathname === GATE_PATHS["change-password"];
+      const { redirect: returnTo } = leavingAuthForm
+        ? validateAuthRedirectSearch(defaultParseSearch(searchStr))
+        : { redirect: pathname + searchStr };
+      throw redirect({ to: GATE_PATHS[gate.screen], search: { redirect: returnTo } });
+    }
+    const search = gate.screen === "status-error" ? { reason: gate.reason } : undefined;
     throw redirect({ to: GATE_PATHS[gate.screen], search });
   }
 }

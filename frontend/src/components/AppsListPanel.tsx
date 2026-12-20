@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { supportsAppData } from "@/lib/appData";
 import { appStatusLabel, appStatusTone, isAppJobStatus, isAppStatusBusy, shouldPollAppStatus } from "@/lib/appStatus";
 import { formatSourceSummary } from "@/lib/appSourceSummary";
 import { usePlatformUpdate } from "@/lib/usePlatformUpdate";
@@ -51,7 +52,8 @@ export function AppsListPanel() {
       },
     },
   });
-  const { platform, startUpdate, starting, startError, job: platformJob } = usePlatformUpdate();
+  const { platform, platformError, startUpdate, starting, startError, job: platformJob } = usePlatformUpdate();
+  const installedVersion = platformError ? undefined : platform?.installed_version;
   const [repairJob, setRepairJob] = useState<{ jobId: string; name: string } | null>(null);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [resetLeftovers, setResetLeftovers] = useState<string[]>([]);
@@ -190,7 +192,14 @@ export function AppsListPanel() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{ledgerDialogTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{ledgerDialogBody}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {ledgerDialogBody}
+              {installedVersion == null ? (
+                <span className="mt-2 block">{t("appData.resetWarningUnknown")}</span>
+              ) : supportsAppData(installedVersion) ? (
+                <span className="mt-2 block">{t("appData.resetWarning")}</span>
+              ) : null}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           {resetLeftovers.length > 0 ? (
             <Alert variant="destructive">

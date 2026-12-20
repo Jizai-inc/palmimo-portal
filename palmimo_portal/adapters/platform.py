@@ -18,6 +18,7 @@ build asset does.
 from __future__ import annotations
 
 import codecs
+import errno
 import io
 import json
 import logging
@@ -31,6 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 from palmimo_portal.adapters.static_asset import (
     Opener,
@@ -318,7 +320,17 @@ class GitHubPlatformBundleSource:
         on_step("extract")
         target = dest_dir / "staging"
         if target.exists():
-            shutil.rmtree(target)
+            try:
+                shutil.rmtree(target)
+            except OSError as error:
+                if not isinstance(error, PermissionError) and error.errno not in (errno.EACCES, errno.EPERM):
+                    raise
+                stale = dest_dir.parent / f"staging.stale-{uuid4().hex}"
+                try:
+                    target.rename(stale)
+                except OSError as rename_error:
+                    raise PlatformBundleFetchError("extract", str(rename_error)) from rename_error
+                logger.warning("platform: moved undeletable staging from %s to %s (%s)", target, stale, error)
         target.mkdir(parents=True)
         try:
             bundle_dir = _extract_bundle(asset_bytes, target, asset_name)

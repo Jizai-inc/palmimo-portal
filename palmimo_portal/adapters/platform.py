@@ -18,7 +18,6 @@ build asset does.
 from __future__ import annotations
 
 import codecs
-import errno
 import io
 import json
 import logging
@@ -323,8 +322,6 @@ class GitHubPlatformBundleSource:
             try:
                 shutil.rmtree(target)
             except OSError as error:
-                if not isinstance(error, PermissionError) and error.errno not in (errno.EACCES, errno.EPERM):
-                    raise
                 stale = dest_dir.parent / f"staging.stale-{uuid4().hex}"
                 try:
                     target.rename(stale)

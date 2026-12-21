@@ -91,7 +91,7 @@ from palmimo_portal.core.display_firmware import (
     retry_preempted_app,
     run_display_firmware,
 )
-from palmimo_portal.core.display_sync import DisplaySyncService, pending_display_sync
+from palmimo_portal.core.display_sync import DisplaySyncService
 from palmimo_portal.core.periodic import build_scheduler
 from palmimo_portal.core.platform import (
     PlatformJobRunner,
@@ -760,7 +760,7 @@ def _startup_sequence(
     ctx: AppsJobContext = app.state.apps_job_context
     threading.Thread(target=sweep_app_data, args=(ctx, stopped), daemon=True, name="palmimo-app-data-sweep").start()
     if not stopped.is_set():
-        pending = pending_display_sync(adapters.state)
+        pending = app.state.display_sync.pending()
         if pending is not None and pending.pending:
             app.state.periodic_scheduler.trigger("display_sync")
 

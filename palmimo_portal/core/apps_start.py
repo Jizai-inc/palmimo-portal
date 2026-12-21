@@ -7,13 +7,14 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, cast
 
 from palmimo_portal.core.app_data import app_data_supported
-from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app
+from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app, repair_app_display_assets
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
 from palmimo_portal.core.display_firmware_activity import DisplayFirmwareActivity
-from palmimo_portal.core.display_sync import DisplaySyncService, pending_display_sync, record_display_sync
+from palmimo_portal.core.display_sync import DisplaySyncService
 from palmimo_portal.core.manifest import (
     Manifest,
     ManifestValidationError,
@@ -427,13 +428,12 @@ def _sync_display_assets(deps: StartDeps, plan: _StartPlan) -> None:
     try:
         if platform is None:
             raise RuntimeError("display platform is unavailable")
-        result = (
-            deps.display_sync.sync_locked(plan.record.id)
-            if deps.display_sync is not None
-            else platform.sync_display_assets(plan.record.id)
+        sync = deps.display_sync or DisplaySyncService(
+            deps.state,
+            platform,
+            repair_app_assets=partial(repair_app_display_assets, deps.apps_job_ctx),
         )
-        if deps.display_sync is None:
-            record_display_sync(deps.state, platform, result)
+        result = sync.sync_app_locked(plan.record.id)
     except Exception as error:
         raise DisplaySyncStartError(str(error)) from error
     if result.result == "busy":
@@ -524,7 +524,7 @@ def stop_app(deps: StartDeps, name: str) -> None:
         _stop_app_locked(deps, name)
     finally:
         lock_cm.__exit__(None, None, None)
-    pending = pending_display_sync(deps.state)
+    pending = deps.display_sync.pending() if deps.display_sync is not None else deps.state.read_display_sync()
     if pending is not None and pending.pending:
         deps.trigger_display_sync()
 

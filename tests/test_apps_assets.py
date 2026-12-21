@@ -14,12 +14,14 @@ from starlette.testclient import TestClient
 from palmimo_portal.api.app import create_app
 from palmimo_portal.core.apps_job_runner import AppsJobRunner
 from palmimo_portal.core.apps_jobs import AppsJobContext, commit_install, prepare_install_git, prepare_install_zip
+from palmimo_portal.core.apps_start import AppStartError, start_app
 from palmimo_portal.ports import (
     AppAssetsStatus,
     DisplayAssetConversion,
     DisplayAssetMessage,
     DisplayAssetsStatus,
     DisplayBusyError,
+    DisplaySyncResult,
     DisplayToolError,
     RunLockTimeoutError,
     StandardAssetStatus,
@@ -358,6 +360,95 @@ def test_asset_delete_uninstalls_after_unregister_and_tolerates_failure(
     assert APP_ID not in adapters.platform.display_assets_status().apps
 
 
+@pytest.mark.parametrize(
+    "has_tool, declared, stored", [(True, False, False), (False, True, False), (True, False, True)]
+)
+def test_delete_attempts_to_remove_only_known_display_assets_with_a_tool(
+    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner], has_tool: bool, declared: bool, stored: bool
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive(("welcome",) if declared else ()))).state == "done"
+    adapters.platform.display_firmware_available = has_tool
+    if stored:
+        adapters.platform.display_assets = replace(
+            adapters.platform.display_assets, apps={APP_ID: AppAssetsStatus(4096, 4096, ("welcome",))}
+        )
+    job = runner.start_delete(APP_ID)
+
+    assert job.state == "done" and job.error is None
+    assert adapters.platform.uninstall_display_assets_calls == ([APP_ID] if stored else [])
+    assert not adapters.state.read_display_asset_repairs()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_start_repairs_its_asset_set_before_syncing(
+    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner],
+    asset_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    fail: bool,
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    python = ctx.app_dir(APP_ID) / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    adapters.state.write_display_asset_repairs({APP_ID})
+    calls: list[str] = []
+
+    def repair(app_id: str, directory: Path) -> None:
+        calls.append(f"repair {app_id}")
+        if fail:
+            raise DisplayToolError("asset replacement unavailable")
+
+    def sync(app_id: str | None) -> DisplaySyncResult:
+        calls.append(f"sync {app_id}")
+        return adapters.platform.display_sync_result
+
+    monkeypatch.setattr(adapters.platform, "replace_display_assets", repair)
+    monkeypatch.setattr(adapters.platform, "sync_display_assets", sync)
+    if fail:
+        with pytest.raises(AppStartError) as error:
+            start_app(asset_app.state.start_deps, APP_ID, host="testserver")
+        assert error.value.code == "display_sync_failed"
+        assert calls == [f"repair {APP_ID}"]
+        assert adapters.state.read_display_asset_repairs() == {APP_ID}
+        assert adapters.app_unit.start_calls == []
+    else:
+        start_app(asset_app.state.start_deps, APP_ID, host="testserver")
+        assert calls == [f"repair {APP_ID}", f"sync {APP_ID}"]
+        assert not adapters.state.read_display_asset_repairs()
+
+
+@pytest.mark.parametrize("operation", ["install", "update", "delete"])
+def test_successful_app_asset_change_clears_only_its_repair(
+    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner], monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    ctx, adapters, runner = env
+    if operation != "install":
+        assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.state.write_display_asset_repairs({APP_ID, "zip.other"})
+    if operation == "update":
+        record = adapters.state.read_apps_state().apps[APP_ID]
+        source = replace(record.source, type="git", url="https://example.com/repo", ref="main", ref_kind="branch")
+        adapters.state.update_apps_state(lambda state: replace(state, apps={APP_ID: replace(record, source=source)}))
+
+        def clone(url: str, ref: str, ref_kind: str, dest: Path, **kwargs: Any) -> str:
+            dest.mkdir(parents=True)
+            with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
+                zipped.extractall(dest)
+            return "new-commit"
+
+        monkeypatch.setattr(adapters.git, "clone_shallow", clone)
+        job = runner.start_update(APP_ID)
+    elif operation == "delete":
+        job = runner.start_delete(APP_ID)
+    else:
+        job = runner.start_install(prepare_install_zip(ctx, archive(())))
+
+    assert job.state == "done"
+    assert adapters.state.read_display_asset_repairs() == {"zip.other"}
+
+
 def test_asset_stage_is_skipped_without_old_or_new_assets(
     env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner],
 ) -> None:
@@ -491,7 +582,8 @@ def test_failed_update_restores_old_asset_set(
     with TestClient(asset_app) as client:
         assert client.get("/api/v1/system/status").json()["display_sync"]["pending"] == (failure == "rollback")
         if failure == "rollback":
-            assert sync.sync().result == "synced"
+            with adapters.state.lock_run():
+                assert sync.sync_locked().result == "synced"
             assert client.get("/api/v1/system/status").json()["display_sync"]["pending"]
             assert sets == [{"new"}, set(old_names)]
             sync.retry_pending()

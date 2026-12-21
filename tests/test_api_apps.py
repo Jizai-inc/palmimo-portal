@@ -16,7 +16,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from itertools import islice
 from pathlib import Path
@@ -1915,6 +1915,24 @@ def test_startup_sweeps_preserve_installed_apps_when_the_first_ledger_read_fails
         assert (settings.apps_dir / ZIP_TELEOP_ID).is_dir()
 
     assert ZIP_TELEOP_ID in store.read_apps_state().apps
+
+
+@pytest.mark.usefixtures("directory_app_data")
+def test_asset_data_sweep_skips_registered_apps_without_locking(
+    app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _join_app_data_sweep()
+    _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    data.mkdir(parents=True)
+
+    def unexpected_lock() -> AbstractContextManager[None]:
+        pytest.fail("Registered app data must not acquire apps.lock")
+
+    monkeypatch.setattr(adapters.state, "lock_apps", unexpected_lock)
+    sweep_app_data(app.state.apps_job_context)
+    assert data.is_dir()
 
 
 def test_fake_reset_preserves_files_at_configured_app_data_paths(

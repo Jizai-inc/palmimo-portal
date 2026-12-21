@@ -697,6 +697,10 @@ class StateStore(Protocol):
         """The caller must hold apps.lock."""
         ...
 
+    def replace_invalid_display_asset_repairs(self, app_ids: set[str]) -> None:
+        """Preserve the invalid record before replacing it. The caller holds apps.lock."""
+        ...
+
     def read_auth(self) -> AuthState | None:
         """Return the stored auth material, or ``None`` if absent or corrupt.
 
@@ -1854,6 +1858,10 @@ class DisplayAssetPreviewsPort(Protocol):
 class DisplaySyncPort(Protocol):
     @property
     def running(self) -> bool: ...
+
+    def pending(self, *, detailed: bool = False) -> DisplaySyncPending | None: ...
+
+    def sync(self, app_id: str | None = None) -> DisplaySyncResult: ...
 
     def sync_locked(self, app_id: str | None = None) -> DisplaySyncResult:
         """The caller holds run.lock; update pending state and clear running in finally."""

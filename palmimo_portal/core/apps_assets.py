@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -69,6 +70,7 @@ def stage_display_assets(
     *,
     had_assets: bool,
     on_step: Callable[[str], None],
+    run_locked: bool = False,
 ) -> DisplayFirmwareNeed | None:
     need = ctx.app_environment.read_display_firmware_need(project_dir / ".venv") if ctx.app_environment else None
     if not manifest.assets and not had_assets:
@@ -103,7 +105,7 @@ def stage_display_assets(
                 raise ValueError(f"asset {name} has no converted byte count")
             sizes.append(((conversion.bytes + 4095) // 4096) * 4096)
         try:
-            with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
+            with nullcontext() if run_locked else ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
                 status = ctx.platform.display_assets_status()
                 occupied = [*sizes, *(((asset.bytes + 4095) // 4096) * 4096 for asset in status.standard)]
                 short_by = sum(occupied) + max(occupied, default=0) - status.capacity

@@ -111,6 +111,9 @@ def clean_app_data(ctx: AppsJobContext, *, orphan_only: bool = False, stopped: E
 
 def _remove_orphan(ctx: AppsJobContext, child: Path, stopped: Event | None) -> str | None:
     assert ctx.state is not None
+    state, status = ctx.state.read_apps_state_with_status()
+    if child.name in state.apps or status not in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}:
+        return None
     with ExitStack() as locks:
         deferred = False
         while stopped is None or not stopped.is_set():

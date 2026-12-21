@@ -542,6 +542,9 @@ class FakeStateStore(StateStore):
     def write_display_asset_repairs(self, app_ids: set[str]) -> None:
         self._display_asset_repairs = app_ids.copy()
 
+    def replace_invalid_display_asset_repairs(self, app_ids: set[str]) -> None:
+        self.write_display_asset_repairs(app_ids)
+
     _preempted_app: PreemptedApp | None = None
 
     def read_preempted_app(self) -> PreemptedApp | None:
@@ -887,6 +890,13 @@ class FakeDisplaySyncService(DisplaySyncPort):
     @property
     def running(self) -> bool:
         return self._running
+
+    def pending(self, *, detailed: bool = False) -> DisplaySyncPending | None:
+        return self.state.read_display_sync()
+
+    def sync(self, app_id: str | None = None) -> DisplaySyncResult:
+        with self.state.lock_apps(), self.state.lock_run():
+            return self.sync_locked(app_id)
 
     def sync_locked(self, app_id: str | None = None) -> DisplaySyncResult:
         self._running = True

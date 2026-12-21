@@ -24,7 +24,6 @@ from palmimo_portal.api.deps import (
 from palmimo_portal.api.errors import PortalError
 from palmimo_portal.core import update as update_core
 from palmimo_portal.core.apps_start import find_running_app
-from palmimo_portal.core.display_sync import pending_display_sync
 from palmimo_portal.core.identity import compute_auth_state
 from palmimo_portal.ports import (
     AdapterUnavailableError,
@@ -93,8 +92,14 @@ class SystemStatus(BaseModel):
     )
 
 
+def _has_full_session(request: Request) -> bool:
+    return bool(
+        getattr(request.state, "authenticated", False) and getattr(request.state, "session_mode", None) == "full"
+    )
+
+
 def _running_app_for(request: Request, app_unit: AppUnitPort, state: StateStore) -> RunningAppInfo | None:
-    if not getattr(request.state, "authenticated", False) or getattr(request.state, "session_mode", None) != "full":
+    if not _has_full_session(request):
         return None
     if state.apps_state_file_state() not in (AppsStateFileState.ABSENT, AppsStateFileState.PRESENT):
         return None
@@ -166,8 +171,8 @@ def get_status(
     last_attempt = state.read_last_wifi_attempt()
     settings: Settings = request.app.state.settings
     wifi_setup = request.app.state.wifi_setup.status()
-    pending = pending_display_sync(state)
     display_sync = getattr(request.app.state, "display_sync", None) or request.app.state.adapters.display_sync
+    pending = display_sync.pending(detailed=_has_full_session(request)) if display_sync else state.read_display_sync()
     return SystemStatus(
         state=wifi_status.state.value,
         hostname=socket.gethostname(),

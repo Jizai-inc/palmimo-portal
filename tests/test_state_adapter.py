@@ -13,13 +13,19 @@ import pytest
 
 from palmimo_portal.adapters.state import (
     AUTH_FILENAME,
+    DISPLAY_ASSET_REPAIRS_FILENAME,
     HOME_FILENAME,
     LAST_ATTEMPT_FILENAME,
     UPDATE_STATE_FILENAME,
     JsonFileStateStore,
 )
+from palmimo_portal.core.display_sync import DisplaySyncService
+from palmimo_portal.core.manifest import manifest_snapshot, parse_manifest
 from palmimo_portal.core.update import IDLE_UPDATE_JOB, IDLE_UPDATE_STATE
 from palmimo_portal.ports import (
+    AppRecord,
+    AppSource,
+    AppsState,
     AuthAlreadyExistsError,
     AuthFileState,
     AuthState,
@@ -29,6 +35,38 @@ from palmimo_portal.ports import (
     UpdateState,
     WifiAttempt,
 )
+from palmimo_portal.testing.fakes import FakePlatformPort
+
+
+@pytest.mark.parametrize("raw", ["{", '{"schema":2,"apps":[]}', '{"schema":1,"apps":["../outside"]}'])
+def test_periodic_retry_archives_invalid_asset_repairs_and_rebuilds_from_ledger(tmp_path: Path, raw: str) -> None:
+    store = JsonFileStateStore(tmp_path)
+    manifest = manifest_snapshot(parse_manifest('schema=1\nname="face"\ndescription="Face"\ncommand=["run"]\n'))
+    record = AppRecord("face", AppSource("zip"), 0, {}, False, None, id="zip.face", manifest=manifest)
+    store.write_apps_state(AppsState(apps={record.id: record}))
+    path = tmp_path / DISPLAY_ASSET_REPAIRS_FILENAME
+    path.write_text(raw)
+    attempted: list[str] = []
+
+    def repair(app_id: str) -> None:
+        attempted.append(app_id)
+
+    platform = FakePlatformPort()
+    DisplaySyncService(store, platform, repair_app_assets=repair).retry_pending()
+
+    assert attempted == ["zip.face"]
+    assert platform.sync_display_assets_calls == [None]
+    assert store.read_display_asset_repairs() == set()
+    [archive] = list(tmp_path.glob(f"{DISPLAY_ASSET_REPAIRS_FILENAME}.*"))
+    assert archive.read_text() == raw
+
+
+def test_state_rejects_invalid_asset_repair_ids_before_writing(tmp_path: Path) -> None:
+    store = JsonFileStateStore(tmp_path)
+    store.write_display_asset_repairs({"zip.face"})
+    with pytest.raises(ValueError):
+        store.write_display_asset_repairs({"../outside"})
+    assert store.read_display_asset_repairs() == {"zip.face"}
 
 
 def test_display_asset_repairs_survive_reload_and_clearing_pending_sync(tmp_path: Path) -> None:

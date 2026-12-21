@@ -48,7 +48,13 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from palmimo_portal.adapters.atomic_write import atomic_write_text, create_exclusive_text, ensure_private_dir, fsync_dir
+from palmimo_portal.adapters.atomic_write import (
+    atomic_write_bytes,
+    atomic_write_text,
+    create_exclusive_text,
+    ensure_private_dir,
+    fsync_dir,
+)
 from palmimo_portal.adapters.public_catalog import parse_public_catalog_payload
 from palmimo_portal.core.apps import APP_ID_RE
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
@@ -339,8 +345,17 @@ class JsonFileStateStore(StateStore):
         return set(data["apps"])
 
     def write_display_asset_repairs(self, app_ids: set[str]) -> None:
+        if any(not isinstance(app_id, str) or APP_ID_RE.fullmatch(app_id) is None for app_id in app_ids):
+            raise ValueError("invalid display asset repair app ID")
         path = self._state_dir / DISPLAY_ASSET_REPAIRS_FILENAME
         atomic_write_text(path, json.dumps({"schema": 1, "apps": sorted(app_ids)}))
+
+    def replace_invalid_display_asset_repairs(self, app_ids: set[str]) -> None:
+        path = self._state_dir / DISPLAY_ASSET_REPAIRS_FILENAME
+        backup = path.with_name(f"{path.name}.invalid-{secrets.token_hex(8)}")
+        atomic_write_bytes(backup, path.read_bytes())
+        logger.warning("display asset repair record archived at %s", backup)
+        self.write_display_asset_repairs(app_ids)
 
     def read_preempted_app(self) -> PreemptedApp | None:
         try:

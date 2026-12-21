@@ -2,6 +2,7 @@ import logging
 import threading
 from dataclasses import replace
 from pathlib import Path
+from typing import Never
 
 import pytest
 from fastapi import FastAPI
@@ -152,10 +153,47 @@ def test_scheduler_trigger_during_run_is_coalesced_without_overlap() -> None:
 
 
 def test_retry_pending_does_not_sync_without_pending_work() -> None:
-    state = FakeStateStore()
+    class IdleStore(FakeStateStore):
+        def lock_apps(self) -> Never:
+            pytest.fail("An idle retry must leave apps.lock available")
+
+    state = IdleStore()
     platform = FakePlatformPort()
     DisplaySyncService(state, platform).retry_pending()
     assert platform.sync_display_assets_calls == []
+
+
+@pytest.mark.parametrize("ordinary_sync", [False, True])
+def test_periodic_sync_continues_when_an_asset_repair_fails(
+    ordinary_sync: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    state = FakeStateStore()
+    state.write_display_asset_repairs({"zip.bad"} if ordinary_sync else {"zip.bad", "zip.good"})
+    if ordinary_sync:
+        state.write_display_sync(DisplaySyncPending(True, "previous", None))
+
+    attempted: list[str] = []
+
+    def repair(app_id: str) -> None:
+        attempted.append(app_id)
+        if app_id == "zip.bad":
+            raise DisplayToolError("invalid asset")
+
+    platform = FakePlatformPort()
+    service = DisplaySyncService(state, platform, repair_app_assets=repair)
+    service.retry_pending()
+    service.retry_pending()
+
+    assert platform.sync_display_assets_calls == [None]
+    assert state.read_display_asset_repairs() == {"zip.bad"}
+    assert state.read_display_sync() is None
+    warnings = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert warnings and all(record.exc_info is None for record in warnings)
+    first_attempts = list(attempted)
+    state.write_display_sync(DisplaySyncPending(True, "new", None))
+    service.retry_pending()
+    assert platform.sync_display_assets_calls == [None, None]
+    assert attempted == first_attempts
 
 
 @pytest.mark.parametrize(

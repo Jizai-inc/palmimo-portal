@@ -430,7 +430,9 @@ class AppsJobRunner:
                     return replace(new_state, current_job=replace(job, step="cleanup"), current_job_app=name)
 
                 self._state.update_apps_state(unregister)
-                leftovers = purge_app_files(self._ctx, name, on_step=lambda step: self._advance(name, step))
+                leftovers = purge_app_files(
+                    self._ctx, name, on_step=lambda step: self._advance(name, step), record=original_record
+                )
                 files_detached = True
                 if leftovers:
                     cleanup_error = "could not remove " + ", ".join(leftovers)

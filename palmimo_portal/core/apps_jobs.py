@@ -54,6 +54,7 @@ from palmimo_portal.core.apps import (
 from palmimo_portal.core.apps_assets import ASSETS_LOCK_TIMEOUT_SECONDS, asset_source_path, stage_display_assets
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
 from palmimo_portal.core.apps_zip import UPLOAD_MAX_BYTES, extract_zip_to_staging
+from palmimo_portal.core.display_sync import read_or_rebuild_display_asset_repairs
 from palmimo_portal.core.legacy_official import is_retired_official
 from palmimo_portal.core.manifest import (
     DEFAULT_MANIFEST_FILENAME,
@@ -88,6 +89,7 @@ from palmimo_portal.ports import (
     DiskFullError,
     DiskPort,
     DisplayAssetConverterPort,
+    DisplayFirmwareNeed,
     GitPort,
     InvalidAppDataRootError,
     InvalidManifestSourceError,
@@ -950,7 +952,7 @@ def commit_install(
         prepared.install_root,
         prepared.requires_python,
     )
-    need = stage_display_assets(
+    need = _stage_job_display_assets(
         ctx,
         prepared.manifest,
         app_id,
@@ -1002,6 +1004,7 @@ def discard_install_assets(ctx: AppsJobContext, app_id: str) -> None:
             ctx.platform.uninstall_display_assets(app_id)
     except Exception as error:
         logger.warning("apps: failed install left display assets app=%s reason=%s", app_id, error)
+        _queue_display_asset_repair(ctx.state, app_id)
 
 
 def install_zip(
@@ -1113,7 +1116,7 @@ def update_git(
             ctx, job_id, record.id, staging_container, layout, staging_container, requires_python
         )
 
-        need = stage_display_assets(
+        need = _stage_job_display_assets(
             ctx,
             manifest,
             name,
@@ -1220,35 +1223,72 @@ def _restore_update_assets(ctx: AppsJobContext, record: AppRecord, old_tree: Pat
             _queue_display_asset_repair(ctx.state, record.id)
 
 
-def _replace_assets_from_tree(ctx: AppsJobContext, record: AppRecord, tree: Path) -> None:
+def _replace_assets_from_tree(ctx: AppsJobContext, record: AppRecord, tree: Path, *, run_locked: bool = False) -> None:
     project = resolve_subdir(tree, record.source.subdir)
     manifest = (
         manifest_from_snapshot(record.manifest)
         if record.manifest is not None
         else _read_manifest(project, _manifest_filename_for(record.source))
     )
-    stage_display_assets(ctx, manifest, record.id, project, had_assets=True, on_step=_no_step)
+    stage_display_assets(ctx, manifest, record.id, project, had_assets=True, on_step=_no_step, run_locked=run_locked)
 
 
 def repair_app_display_assets(ctx: AppsJobContext, app_id: str) -> None:
-    """The installed ledger under apps.lock is authoritative, including after reinstall."""
+    """The caller holds apps.lock and run.lock."""
     assert ctx.state is not None and ctx.platform is not None
     apps, status = ctx.state.read_apps_state_with_status()
     if status not in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}:
         raise RuntimeError("app ledger is unavailable for display asset repair")
     record = apps.apps.get(app_id)
     if record is None:
-        with ctx.state.lock_run():
-            ctx.platform.uninstall_display_assets(app_id)
+        ctx.platform.uninstall_display_assets(app_id)
     else:
-        _replace_assets_from_tree(ctx, record, ctx.app_dir(app_id))
+        _replace_assets_from_tree(ctx, record, ctx.app_dir(app_id), run_locked=True)
 
 
 def _queue_display_asset_repair(state: StateStore, app_id: str) -> None:
     try:
-        state.write_display_asset_repairs(state.read_display_asset_repairs() | {app_id})
-    except (OSError, ValueError):
-        logger.exception("apps: display asset repair could not be recorded app=%s", app_id)
+        state.write_display_asset_repairs(read_or_rebuild_display_asset_repairs(state) | {app_id})
+    except (OSError, ValueError) as error:
+        logger.warning("apps: display asset repair could not be recorded app=%s reason=%s", app_id, error)
+
+
+def _job_display_asset_repairs(state: StateStore) -> set[str]:
+    try:
+        return read_or_rebuild_display_asset_repairs(state)
+    except (OSError, ValueError) as error:
+        logger.warning("apps: display asset repair state unavailable reason=%s", error)
+        return set()
+
+
+def _clear_job_display_asset_repair(state: StateStore, repairs: set[str], app_id: str) -> None:
+    if app_id in repairs:
+        try:
+            state.write_display_asset_repairs(repairs - {app_id})
+        except (OSError, ValueError) as error:
+            logger.warning("apps: display asset repair could not be cleared app=%s reason=%s", app_id, error)
+
+
+def _stage_job_display_assets(
+    ctx: AppsJobContext,
+    manifest: Manifest,
+    app_id: str,
+    project: Path,
+    *,
+    had_assets: bool,
+    on_step: Callable[[str], None],
+) -> DisplayFirmwareNeed | None:
+    repairs = (
+        _job_display_asset_repairs(ctx.state)
+        if ctx.state is not None and ctx.platform is not None and ctx.platform.has_display_firmware_tool()
+        else set()
+    )
+    need = stage_display_assets(
+        ctx, manifest, app_id, project, had_assets=had_assets or app_id in repairs, on_step=on_step
+    )
+    if ctx.state is not None:
+        _clear_job_display_asset_repair(ctx.state, repairs, app_id)
+    return need
 
 
 def _reconcile_dropped(
@@ -1275,7 +1315,33 @@ def delete_from_ledger(state: AppsState, name: str) -> tuple[AppsState, AppRecor
     return AppsState(apps=remaining), record
 
 
-def purge_app_files(ctx: AppsJobContext, name: str, on_step: Callable[[str], None] = _no_step) -> list[str]:
+def _remove_app_display_assets(ctx: AppsJobContext, name: str, record: AppRecord | None) -> str | None:
+    if ctx.platform is None or ctx.state is None:
+        return None
+    has_assets = bool(record is not None and record.manifest and record.manifest.get("assets"))
+    try:
+        if not ctx.platform.has_display_firmware_tool():
+            return None
+        if not has_assets:
+            entry = ctx.platform.display_assets_status().apps.get(name)
+            has_assets = entry is not None and bool(entry.names or entry.bytes)
+        if has_assets:
+            with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
+                ctx.platform.uninstall_display_assets(name)
+    except Exception as error:
+        if has_assets:
+            logger.warning("apps: could not uninstall display assets app=%s: %s", name, error)
+            _queue_display_asset_repair(ctx.state, name)
+            return f"display assets for {name}"
+        logger.warning("apps: could not check display assets app=%s: %s", name, error)
+    else:
+        _clear_job_display_asset_repair(ctx.state, _job_display_asset_repairs(ctx.state), name)
+    return None
+
+
+def purge_app_files(
+    ctx: AppsJobContext, name: str, on_step: Callable[[str], None] = _no_step, *, record: AppRecord | None = None
+) -> list[str]:
     """Only failures before the app directory is detached can undo ledger removal."""
     dest = ctx.app_dir(name)
     trash: Path | None = None
@@ -1297,14 +1363,9 @@ def purge_app_files(ctx: AppsJobContext, name: str, on_step: Callable[[str], Non
                 logger.exception("apps: could not release run lock after moving %s", dest)
 
     leftovers: list[str] = []
-    if ctx.platform is not None and ctx.state is not None:
-        try:
-            with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
-                ctx.platform.uninstall_display_assets(name)
-        except Exception as error:
-            logger.warning("apps: could not uninstall display assets app=%s: %s", name, error)
-            _queue_display_asset_repair(ctx.state, name)
-            leftovers.append(f"display assets for {name}")
+    display_leftover = _remove_app_display_assets(ctx, name, record)
+    if display_leftover is not None:
+        leftovers.append(display_leftover)
 
     def cleanup(path: Path, action: Callable[[], str | None]) -> None:
         try:

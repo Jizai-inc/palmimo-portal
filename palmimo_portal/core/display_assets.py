@@ -129,5 +129,4 @@ class DisplayAssetsService:
             return DisplaySyncResult("failed", (), (), reason)
 
     def sync(self, sync: DisplaySyncPort) -> DisplaySyncResult:
-        with self.state.lock_apps(), self.state.lock_run():
-            return sync.sync_locked()
+        return sync.sync()

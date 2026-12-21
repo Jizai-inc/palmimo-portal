@@ -742,10 +742,7 @@ def resolve_running_url(deps: StartDeps, record: AppRecord, *, host: str) -> str
     """Return the app's resolved ``url``, if it declares one -- caller only calls this while ``running``."""
     try:
         manifest = read_manifest_for_app(deps.apps_job_ctx, record)
-    except (InvalidManifestSourceError, ManifestValidationError):
-        return None
-    layout = _layout_for(deps.apps_job_ctx, record)
-    try:
+        layout = _layout_for(deps.apps_job_ctx, record)
         return resolve_url(manifest, record.params, host=host, app_dir=str(layout.cwd))
-    except ManifestValidationError:
+    except (InvalidManifestSourceError, ManifestValidationError):
         return None

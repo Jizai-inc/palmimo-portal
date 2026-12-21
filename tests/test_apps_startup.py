@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from palmimo_portal.adapters.display_assets import AppEnvironment
 from palmimo_portal.api.app import create_app
 from palmimo_portal.ports import AppJob, AppRecord, AppSource, AppsState, DisplayFirmwareResult, PreemptedApp
 from palmimo_portal.settings import Settings
@@ -118,6 +119,42 @@ def test_startup_backfills_only_unknown_requirements_with_existing_venvs(startup
         assert apps["unknown"].display_firmware == "2"
         assert apps["known"].display_firmware == "1"
         assert apps["missing"].display_firmware is None
+
+
+@pytest.mark.parametrize("blocked", ["venv", "project_component"])
+def test_startup_backfill_waits_until_a_venv_directory_can_be_opened(startup_app: FastAPI, blocked: str) -> None:
+    install(startup_app, "blocked")
+    adapters: FakeAdapterBundle = startup_app.state.adapters
+    ctx = startup_app.state.apps_job_context
+    ctx.app_environment = AppEnvironment()
+    project = ctx.app_dir("blocked")
+    shutil.rmtree(project / ".venv")
+    if blocked == "project_component":
+        obstruction = project / "nested"
+        project = obstruction / "project"
+        state = adapters.state.read_apps_state()
+        record = state.apps["blocked"]
+        adapters.state.write_apps_state(
+            replace(state, apps={"blocked": replace(record, source=replace(record.source, subdir="nested/project"))})
+        )
+    else:
+        obstruction = project / ".venv"
+    obstruction.write_bytes(b"file")
+
+    with TestClient(startup_app):
+        assert adapters.state.read_apps_state().apps["blocked"].display_firmware is None
+
+    obstruction.unlink()
+    site = project / ".venv/lib/python3.12/site-packages"
+    dist = site / "palmimo_sdk-2.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "RECORD").write_text("palmimo_sdk/display_firmware.json,,\n")
+    package = site / "palmimo_sdk"
+    package.mkdir()
+    (package / "display_firmware.json").write_text('{"schema":1,"protocol":2}')
+
+    with TestClient(startup_app):
+        assert adapters.state.read_apps_state().apps["blocked"].display_firmware == "2"
 
 
 def test_startup_retries_orphan_app_data_after_apps_lock_is_released(startup_app: FastAPI) -> None:

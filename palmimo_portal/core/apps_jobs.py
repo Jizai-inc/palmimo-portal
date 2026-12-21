@@ -47,6 +47,7 @@ from palmimo_portal.core import apps as apps_core
 from palmimo_portal.core.app_data import app_data_supported, remove_app_data
 from palmimo_portal.core.app_translations import MAX_TRANSLATIONS_BYTES, parse_translation_file
 from palmimo_portal.core.apps import (
+    InvalidGitSourceError,
     app_namespace,
     host_owner_from_url,
     resolve_subdir,
@@ -733,13 +734,15 @@ def _purge_with_sync(ctx: AppsJobContext, path: Path) -> str:
 def read_manifest_for_app(ctx: AppsJobContext, record: AppRecord) -> Manifest:
     """Return the validated manifest captured when this app was installed or updated."""
     tree = ctx.app_dir(record.id)
-    if record.manifest is not None:
-        manifest = manifest_from_snapshot(record.manifest)
-        if ctx.app_environment is None:
+    manifest = manifest_from_snapshot(record.manifest) if record.manifest is not None else None
+    try:
+        subdir = validate_git_subdir_shape(record.source.subdir)
+    except InvalidGitSourceError as error:
+        if manifest is not None:
             return manifest
-        try:
-            subdir = validate_git_subdir_shape(record.source.subdir)
-        except InvalidManifestSourceError:
+        raise InvalidManifestSourceError(str(error)) from error
+    if manifest is not None:
+        if ctx.app_environment is None:
             return manifest
         return replace(
             manifest,
@@ -748,7 +751,6 @@ def read_manifest_for_app(ctx: AppsJobContext, record: AppRecord) -> Manifest:
             ),
         )
     # Persisted legacy ledgers are rejected by the state adapter.
-    subdir = validate_git_subdir_shape(record.source.subdir)
     return _read_manifest(
         tree / (subdir or ""),
         _manifest_filename_for(record.source),

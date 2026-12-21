@@ -29,6 +29,8 @@ from palmimo_portal.ports import (
 
 logger = logging.getLogger("palmimo_portal")
 
+_CLEANUP_RETRY_SECONDS = 30.0
+
 
 @dataclass(frozen=True)
 class _PreviewEntry:
@@ -50,6 +52,7 @@ class DisplayAssetPreviews:
     initialize: bool = True
     _entries: dict[str, _PreviewEntry] = field(default_factory=dict, init=False)
     _pending_cleanup: dict[str, dict[Path, int]] = field(default_factory=dict, init=False)
+    _cleanup_retry_at: float | None = field(default=None, init=False)
     _reservations: set[str] = field(default_factory=set, init=False)
     _timer: threading.Timer | None = field(default=None, init=False)
     _timer_deadline: float | None = field(default=None, init=False)
@@ -94,10 +97,10 @@ class DisplayAssetPreviews:
     def _schedule_sweep(self) -> None:
         deadline = None
         if not self._closed:
-            deadline = min(
-                (entry.deadline for token, entry in self._entries.items() if token not in self._leased),
-                default=None,
-            )
+            deadlines = [entry.deadline for token, entry in self._entries.items() if token not in self._leased]
+            if self._cleanup_retry_at is not None:
+                deadlines.append(self._cleanup_retry_at)
+            deadline = min(deadlines, default=None)
         if deadline == self._timer_deadline:
             return
         if self._timer is not None:
@@ -113,7 +116,9 @@ class DisplayAssetPreviews:
                     return
                 self._timer = None
                 self._timer_deadline = None
-                self._sweep(self.monotonic())
+                now = self.monotonic()
+                retry_due = self._cleanup_retry_at is not None and now >= self._cleanup_retry_at
+                self._sweep(now, retry_cleanup=retry_due)
                 self._schedule_sweep()
 
         timer = threading.Timer(max(0.0, deadline - self.monotonic()), sweep)
@@ -207,10 +212,13 @@ class DisplayAssetPreviews:
             else:
                 self._delete(oldest)
 
-    def _sweep(self, now: float) -> None:
-        for token, files in tuple(self._pending_cleanup.items()):
-            for path, size in tuple(files.items()):
-                self._unlink(token, path, size)
+    def _sweep(self, now: float, *, retry_cleanup: bool = True) -> None:
+        if retry_cleanup:
+            if self._cleanup_retry_at is not None and now >= self._cleanup_retry_at:
+                self._cleanup_retry_at = None
+            for token, files in tuple(self._pending_cleanup.items()):
+                for path, size in tuple(files.items()):
+                    self._unlink(token, path, size)
         for token, entry in tuple(self._entries.items()):
             if now >= entry.deadline:
                 self._delete(token)
@@ -324,6 +332,8 @@ class DisplayAssetPreviews:
                 except OSError:
                     size = PREVIEW_MAX_BYTES
             self._pending_cleanup.setdefault(token, {})[path] = size
+            if self._cleanup_retry_at is None:
+                self._cleanup_retry_at = self.monotonic() + _CLEANUP_RETRY_SECONDS
             logger.exception("could not remove preview file %s", path)
         else:
             files = self._pending_cleanup.get(token)
@@ -331,3 +341,5 @@ class DisplayAssetPreviews:
                 files.pop(path, None)
                 if not files:
                     del self._pending_cleanup[token]
+                    if not self._pending_cleanup:
+                        self._cleanup_retry_at = None

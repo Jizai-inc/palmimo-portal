@@ -220,10 +220,10 @@ class AppEnvironment:
                 return "2" if payload["protocol"] == 2 else "1"
             raise ValueError("invalid firmware declaration schema or protocol")
         except (OSError, ValueError, csv.Error) as error:
-            if not opened and isinstance(error, FileNotFoundError):
+            if not opened:
                 if require_venv:
                     raise
-                if not strict:
+                if isinstance(error, FileNotFoundError) and not strict:
                     return "none"
             logger.warning("display firmware declaration unreadable venv=%s reason=%s", venv, error)
             if strict and isinstance(error, OSError) and not isinstance(error, (FileNotFoundError, NotADirectoryError)):

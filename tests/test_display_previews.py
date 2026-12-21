@@ -279,6 +279,37 @@ def test_preview_files_expire_without_another_request(tmp_path: Path, monkeypatc
     assert not preview.source_path.exists()
 
 
+def test_preview_retries_failed_unlinks_without_another_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    removed = threading.Event()
+    unlink = Path.unlink
+    failures = 0
+
+    def fail_temporarily(path: Path, missing_ok: bool = False) -> None:
+        nonlocal failures
+        if path.suffix == ".bin" and failures < 2:
+            failures += 1
+            raise PermissionError("preview cannot be removed yet")
+        unlink(path, missing_ok=missing_ok)
+        if path.suffix == ".bin":
+            removed.set()
+
+    monkeypatch.setattr("palmimo_portal.adapters.display_previews.PREVIEW_TTL_SECONDS", 0.02)
+    monkeypatch.setattr("palmimo_portal.adapters.display_previews._CLEANUP_RETRY_SECONDS", 0.02)
+    monkeypatch.setattr(Path, "unlink", fail_temporarily)
+    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort())
+    try:
+        preview = store.create("happy", b"source", ".json")
+
+        assert removed.wait(1)
+        assert failures == 2
+        assert not preview.path.exists()
+        assert not preview.source_path.exists()
+    finally:
+        store.shutdown()
+
+
 def test_preview_count_includes_failed_cleanup_until_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort(content=b"output"))
     previews = [store.create("happy", b"source", ".json") for _ in range(8)]

@@ -996,6 +996,42 @@ def _touch_venv(settings: Settings, name: str) -> None:
     (venv_bin / "python").write_text("", encoding="utf-8")
 
 
+@pytest.mark.parametrize("subdir", ["/unexpected", "../unexpected"])
+@pytest.mark.parametrize(("has_snapshot", "running"), [(True, False), (False, False), (True, True)])
+def test_app_detail_handles_an_invalid_stored_subdir(
+    client: TestClient, adapters: FakeAdapterBundle, subdir: str, has_snapshot: bool, running: bool
+) -> None:
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    state = adapters.state.read_apps_state()
+    record = state.apps[ZIP_TELEOP_ID]
+    adapters.state.write_apps_state(
+        replace(
+            state,
+            apps={
+                **state.apps,
+                ZIP_TELEOP_ID: replace(
+                    record,
+                    source=replace(record.source, subdir=subdir),
+                    manifest=record.manifest if has_snapshot else None,
+                ),
+            },
+        )
+    )
+
+    if running:
+        adapters.app_unit.simulate_active_state(ZIP_TELEOP_ID, UnitStatus("active", "running", "success", 0))
+
+    response = client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}")
+
+    assert response.status_code == 200
+    assert (response.json()["manifest"] is not None) == has_snapshot
+    assert response.json()["description"] == ("d" if has_snapshot else "")
+    assert response.json()["translations"] == {}
+    assert response.json()["status"] == ("running" if running else "stopped")
+    assert response.json()["url"] is None
+
+
 def test_start_returns_404_for_an_unknown_app(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client = _authenticated_client(client, adapters)
 

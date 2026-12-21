@@ -10,8 +10,9 @@ import type {
 } from "@/api/generated/models";
 import { getGetTelemetryApiV1TelemetryGetQueryKey } from "@/api/generated/telemetry/telemetry";
 import { TelemetryPanel } from "@/components/TelemetryPanel";
+import { TelemetryRecords } from "@/components/TelemetryRecords";
 import i18n from "@/i18n";
-import { renderWithRouter } from "@/test/render";
+import { renderWithProviders, renderWithRouter } from "@/test/render";
 import { server } from "@/test/server";
 
 function fixture(): TelemetryView {
@@ -960,7 +961,7 @@ it("previews the last hundred lines with size warnings and saves an authenticate
   renderWithRouter(<TelemetryPanel />);
   const row = await screen.findByRole("listitem", { name: path });
   const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  const createObjectURL = vi.fn(() => "blob:telemetry");
+  const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:telemetry");
   const revokeObjectURL = vi.fn();
   vi.stubGlobal("URL", class extends URL {
     static createObjectURL = createObjectURL;
@@ -971,7 +972,9 @@ it("previews the last hundred lines with size warnings and saves an authenticate
     await user.click(within(row).getByRole("button", { name: "Download" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save.mock.contexts[0]).toHaveAttribute("download", "day 1-metrics.jsonl");
-    expect(createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: "application/x-ndjson" }));
+    const [[savedBlob]] = createObjectURL.mock.calls;
+    expect(savedBlob.type).toBe("application/octet-stream");
+    expect(await savedBlob.text()).toBe('{"hello":"world"}\n');
   } finally {
     localStorage.removeItem("palmimo.session");
     save.mockRestore();
@@ -989,6 +992,44 @@ it("previews the last hundred lines with size warnings and saves an authenticate
   await waitFor(() =>
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
   );
+});
+
+it.each(["another file", "unmount"])("aborts a telemetry download without saving on %s", async (action) => {
+  const files = ["first.jsonl", "second.jsonl"].map((path) => ({ path, size: 5, modified_at: 100, active: false }));
+  let signal: AbortSignal | undefined;
+  let finish = () => {};
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const save = vi.fn();
+  const saveSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(save);
+  server.use(
+    http.get("*/api/v1/telemetry/files", () => HttpResponse.json({ available: true, files })),
+    http.get("*/api/v1/telemetry/files/content", () => HttpResponse.json({ lines: [], limited: false })),
+    http.get("*/api/v1/telemetry/files/download", async ({ request }) => {
+      signal = request.signal;
+      await pending;
+      return new HttpResponse("file", { headers: { "Content-Type": "application/x-ndjson" } });
+    }),
+  );
+  const user = userEvent.setup();
+  const { unmount } = renderWithProviders(<TelemetryRecords />);
+  try {
+    const first = await screen.findByRole("listitem", { name: "first.jsonl" });
+    await user.click(within(first).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(signal).toBeDefined());
+    if (action === "another file") {
+      const second = screen.getByRole("listitem", { name: "second.jsonl" });
+      await user.click(within(second).getByRole("button", { name: "View" }));
+      await screen.findByRole("alertdialog");
+    } else {
+      unmount();
+    }
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    expect(within(first).queryByRole("alert")).not.toBeInTheDocument();
+  } finally {
+    await act(async () => finish());
+    saveSpy.mockRestore();
+  }
+  expect(save).not.toHaveBeenCalled();
 });
 
 it("cancels a file edit and clears the retention notice when its prefix is restored", async () => {

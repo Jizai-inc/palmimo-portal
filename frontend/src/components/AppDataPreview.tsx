@@ -1,10 +1,9 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
 import { File, type FileOptions } from "@pierre/diffs/react";
-import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { customFetch, downloadFile, PortalApiError } from "@/api/client";
+import { customFetch, PortalApiError } from "@/api/client";
 import {
   getDownloadAppDataApiV1AppsIdDataDownloadGetUrl,
   getGetAppDataImageApiV1AppsIdDataImageGetUrl,
@@ -18,6 +17,7 @@ import { copyText } from "@/lib/copyText";
 import { formatBytes } from "@/lib/formatBytes";
 import { formatJson } from "@/lib/formatJson";
 import { formatLocalTimestamp } from "@/lib/formatTimestamp";
+import { useFileDownload } from "@/lib/useFileDownload";
 
 const MAX_PREVIEW_BYTES = 1_048_576;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -95,9 +95,7 @@ function FilePreview({ id, path, entry, onError }: PreviewProps) {
   const [moreRequested, setMoreRequested] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const failImage = useCallback(() => setImageFailed(true), []);
-  const downloadFileMutation = useMutation({
-    mutationFn: () => downloadFile(getDownloadAppDataApiV1AppsIdDataDownloadGetUrl(id, { path }), entry.name),
-  });
+  const fileDownload = useFileDownload();
   const content = useGetAppDataContentApiV1AppsIdDataContentGet(id, { path }, {
     query: { refetchOnMount: "always", refetchOnWindowFocus: false },
   });
@@ -132,13 +130,13 @@ function FilePreview({ id, path, entry, onError }: PreviewProps) {
         variant="outline"
         size="sm"
         className="border-muted-foreground focus-visible:ring-foreground"
-        disabled={downloadFileMutation.isPending}
-        aria-busy={downloadFileMutation.isPending}
-        onClick={() => downloadFileMutation.mutate()}
+        disabled={fileDownload.isPending}
+        aria-busy={fileDownload.isPending}
+        onClick={() => fileDownload.start(getDownloadAppDataApiV1AppsIdDataDownloadGetUrl(id, { path }), entry.name)}
       >
-        {t(downloadFileMutation.isPending ? "common.downloading" : "appData.download")}
+        {t(fileDownload.isPending ? "common.downloading" : "appData.download")}
       </Button>
-      <ApiErrorAlert error={downloadFileMutation.error} />
+      <ApiErrorAlert error={fileDownload.error} />
     </>
   );
   const moreData = moreRequested && more.data?.path === path ? more.data : undefined;

@@ -380,6 +380,7 @@ class ResponseHeadersMiddleware:
                 headers["Content-Security-Policy"] = f"{policy}; {frame_ancestors}" if policy else frame_ancestors
                 path = scope["path"]
                 if path == "/assets" or path.startswith("/assets/"):
+                    # Vite emits fixed asset names, so clients must revalidate them after an update.
                     headers.setdefault("Cache-Control", "no-cache")
             await send(message)
 

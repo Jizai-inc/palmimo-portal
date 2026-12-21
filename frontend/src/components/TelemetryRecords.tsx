@@ -1,9 +1,7 @@
-import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { downloadFile } from "@/api/client";
 import {
   getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl,
   useGetTelemetryFileContentApiV1TelemetryFilesContentGet,
@@ -25,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/lib/formatBytes";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
 import { RECORD_PREVIEW_LINES } from "@/lib/telemetryForm";
+import { useFileDownload } from "@/lib/useFileDownload";
 import { cn } from "@/lib/utils";
 
 const RECORD_GRID = "md:grid-cols-[1.6fr_.7fr_1.2fr_1fr_160px] md:gap-3";
@@ -35,6 +34,7 @@ export function TelemetryRecords() {
     query: { refetchOnWindowFocus: false },
   });
   const [selected, setSelected] = useState<string | null>(null);
+  const download = useFileDownload();
   const files = query.data?.files ?? [];
   return (
     <section className="flex min-w-0 flex-col gap-3.5">
@@ -46,6 +46,7 @@ export function TelemetryRecords() {
             variant="outline"
             disabled={query.isFetching}
             onClick={() => {
+              download.cancel();
               setSelected(null);
               void query.refetch();
             }}
@@ -122,7 +123,7 @@ export function TelemetryRecords() {
                     </Badge>
                   ) : null}
                 </div>
-                <RecordActions path={file.path} onView={() => setSelected(file.path)} />
+                <RecordActions path={file.path} onView={() => setSelected(file.path)} download={download} />
               </li>
             ))}
           </ul>
@@ -154,32 +155,36 @@ export function TelemetryRecords() {
   );
 }
 
-function RecordActions({ path, onView }: { path: string; onView: () => void }) {
+function RecordActions({ path, onView, download }: {
+  path: string;
+  onView: () => void;
+  download: ReturnType<typeof useFileDownload>;
+}) {
   const { t } = useTranslation();
-  const download = useMutation({
-    mutationFn: () => downloadFile(
-      getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl({ path }),
-      path.slice(path.lastIndexOf("/") + 1),
-    ),
-  });
+  const url = getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl({ path });
+  const isPending = download.url === url && download.isPending;
+  const error = download.url === url ? download.error : null;
   return (
     <>
       <div className="flex flex-wrap gap-1 md:justify-end">
-        <Button type="button" variant="outline" size="sm" onClick={onView}>
+        <Button type="button" variant="outline" size="sm" onClick={() => {
+          if (download.url !== url) download.cancel();
+          onView();
+        }}>
           {t("telemetry.showRecord")}
         </Button>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          disabled={download.isPending}
-          aria-busy={download.isPending}
-          onClick={() => download.mutate()}
+          disabled={isPending}
+          aria-busy={isPending}
+          onClick={() => download.start(url, path.slice(path.lastIndexOf("/") + 1))}
         >
-          {t(download.isPending ? "common.downloading" : "telemetry.download")}
+          {t(isPending ? "common.downloading" : "telemetry.download")}
         </Button>
       </div>
-      {download.error ? <div className="md:col-span-full"><ApiErrorAlert error={download.error} /></div> : null}
+      {error ? <div className="md:col-span-full"><ApiErrorAlert error={error} /></div> : null}
     </>
   );
 }

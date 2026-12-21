@@ -29,11 +29,11 @@ const CSRF_HEADER_VALUE = "PalmimoPortal/2";
 const SESSION_KEY = "palmimo.session";
 const SESSION_HEADER = "X-Palmimo-Session";
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+// HTML and SVG stay excluded because blob URLs can open in the Portal origin and read the localStorage session token.
 const BLOB_CONTENT_TYPES = new Set([
   "application/octet-stream", "application/x-ndjson", "image/png", "image/jpeg", "image/gif", "image/webp",
 ]);
 const SESSION_ISSUERS = new Set(["/api/v1/auth/login", "/api/v1/auth/change-password"]);
-const SESSION_ENDERS = new Set(["/api/v1/auth/logout", "/api/v1/auth/reset"]);
 const DOWNLOAD_URL_LIFETIME_MS = 30_000;
 
 let fallbackSession: { token: string | null; stored: string | null | undefined } | undefined;
@@ -100,6 +100,10 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
     const sessionToken = readSessionToken();
     if (sessionToken) headers.set(SESSION_HEADER, sessionToken);
   }
+  const sentSession = headers.get(SESSION_HEADER);
+  const clearSentSession = () => {
+    if (readSessionToken() === sentSession) storeSessionToken(null);
+  };
 
   const response = await fetch(url, {
     ...options,
@@ -110,8 +114,9 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
     // origin (see vite.config.ts), so this is required there too.
     credentials: "include",
   }).finally(() => {
-    if (method === "POST" && SESSION_ENDERS.has(url)) storeSessionToken(null);
+    if (method === "POST" && url === "/api/v1/auth/logout") clearSentSession();
   });
+  if (response.ok && method === "POST" && url === "/api/v1/auth/reset") clearSentSession();
 
   const contentType = response.headers.get("content-type") ?? "";
   const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
@@ -135,9 +140,17 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
   return body as T;
 }
 
-export async function downloadFile(url: string, filename: string): Promise<void> {
-  const blob = await customFetch<Blob>(url);
-  const objectUrl = URL.createObjectURL(blob);
+export async function downloadFile(url: string, filename: string, signal?: AbortSignal): Promise<void> {
+  let blob: Blob;
+  try {
+    blob = await customFetch<Blob>(url, { signal });
+  } catch (error) {
+    if (signal?.aborted) return;
+    throw error;
+  }
+  if (signal?.aborted) return;
+
+  const objectUrl = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
   const link = document.createElement("a");
   link.href = objectUrl;
   link.download = filename;

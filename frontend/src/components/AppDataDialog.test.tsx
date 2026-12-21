@@ -617,6 +617,44 @@ describe("app data dialog", () => {
     await waitFor(() => expect(button).toBeEnabled());
   });
 
+  it.each(["file switch", "dialog close"])("aborts an app download without saving on %s", async (action) => {
+    const other = { ...FILE, name: "other.json" };
+    let signal: AbortSignal | undefined;
+    let finish = () => {};
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    server.use(
+      getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(listing([FILE, other])),
+      getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(({ request }) =>
+        content(new URL(request.url).searchParams.get("path")!),
+      ),
+      http.get("*/api/v1/apps/:id/data/download", async ({ request }) => {
+        signal = request.signal;
+        await pending;
+        return new HttpResponse("file", { headers: { "Content-Type": "application/octet-stream" } });
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt();
+    await select(FILE.name);
+    try {
+      await user.click(await screen.findByRole("button", { name: "Download" }));
+      await waitFor(() => expect(signal).toBeDefined());
+      if (action === "file switch") {
+        await select(other.name);
+        await screen.findByRole("heading", { name: other.name });
+      } else {
+        await user.click(screen.getByRole("button", { name: "Close" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      }
+      await waitFor(() => expect(signal?.aborted).toBe(true));
+    } finally {
+      await act(async () => finish());
+    }
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it.each([
     { failure: "request", hasText: true },
     { failure: "request", hasText: false },

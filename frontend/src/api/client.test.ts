@@ -2,7 +2,11 @@ import { HttpResponse, http } from "msw";
 import { afterEach, expect, it } from "vitest";
 
 import { downloadAppDataApiV1AppsIdDataDownloadGet, getAppDataImageApiV1AppsIdDataImageGet } from "@/api/generated/apps/apps";
-import { changePasswordEndpointApiV1AuthChangePasswordPost, resetApiV1AuthResetPost } from "@/api/generated/auth/auth";
+import {
+  changePasswordEndpointApiV1AuthChangePasswordPost,
+  logoutApiV1AuthLogoutPost,
+  resetApiV1AuthResetPost,
+} from "@/api/generated/auth/auth";
 import { getStatusApiV1WifiStatusGet } from "@/api/generated/wifi/wifi";
 import { server } from "@/test/server";
 
@@ -23,17 +27,30 @@ it("reads the session token again after another tab replaces it", async () => {
   expect(tokens).toEqual(["first-session", "other-tab-session"]);
 });
 
-it.each([false, true])("preserves the session on invalid current password when the token changed in flight: %s", async (changed) => {
+it.each([
+  ["logout", 200, logoutApiV1AuthLogoutPost],
+  ["logout", 401, logoutApiV1AuthLogoutPost],
+  ["reset", 200, resetApiV1AuthResetPost],
+] as const)("preserves a newer session after %s responds with %s", async (endpoint, status, submit) => {
+  let requestStarted: (token: string | null) => void = () => {};
+  const sentToken = new Promise<string | null>((resolve) => { requestStarted = resolve; });
+  let finish: () => void = () => {};
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
   localStorage.setItem("palmimo.session", "owner-session");
-  server.use(http.post("*/api/v1/auth/change-password", () => {
-    if (changed) localStorage.setItem("palmimo.session", "new-session");
-    return HttpResponse.json({ error: { code: "invalid_current_password", params: {} } }, { status: 401 });
+  server.use(http.post(`*/api/v1/auth/${endpoint}`, async ({ request }) => {
+    requestStarted(request.headers.get("X-Palmimo-Session"));
+    await pending;
+    return HttpResponse.json({}, { status });
   }));
 
-  await expect(changePasswordEndpointApiV1AuthChangePasswordPost({
-    current_password: "wrong", new_password: "new-password",
-  })).rejects.toMatchObject({ status: 401, code: "invalid_current_password" });
-  expect(localStorage.getItem("palmimo.session")).toBe(changed ? "new-session" : "owner-session");
+  const result = submit().then(() => 200, (error) => error.status as number);
+  const token = await sentToken;
+  localStorage.setItem("palmimo.session", "new-session");
+  finish();
+
+  expect(await result).toBe(status);
+  expect(token).toBe("owner-session");
+  expect(localStorage.getItem("palmimo.session")).toBe("new-session");
 });
 
 it("authenticates with the replacement token after changing the owner password", async () => {
@@ -50,14 +67,14 @@ it("authenticates with the replacement token after changing the owner password",
   await expect(getStatusApiV1WifiStatusGet()).resolves.toMatchObject({ state: "connected" });
 });
 
-it.each([200, 403])("clears the stored token when reset responds with %s", async (status) => {
+it.each([200, 403])("clears the session only after a successful reset, with HTTP %s", async (status) => {
   localStorage.setItem("palmimo.session", "owner-session");
   server.use(http.post("*/api/v1/auth/reset", () => HttpResponse.json({}, { status })));
 
   if (status === 200) await resetApiV1AuthResetPost();
   else await expect(resetApiV1AuthResetPost()).rejects.toMatchObject({ status });
 
-  expect(localStorage.getItem("palmimo.session")).toBeNull();
+  expect(localStorage.getItem("palmimo.session")).toBe(status === 200 ? null : "owner-session");
 });
 
 it("preserves binary bytes returned by the app data download", async () => {

@@ -66,8 +66,9 @@ describe("AccountMenu", () => {
   it.each([200, 401])("clears the session and goes to /login when logout responds with %s", async (status) => {
     const user = userEvent.setup();
     localStorage.setItem("palmimo.session", "owner-session");
+    let sentToken: string | null = null;
     server.use(http.post("*/api/v1/auth/logout", ({ request }) => {
-      expect(request.headers.get("X-Palmimo-Session")).toBe("owner-session");
+      sentToken = request.headers.get("X-Palmimo-Session");
       return status === 200 ? HttpResponse.json({ status: "ok" })
         : HttpResponse.json({ error: { code: "not_authenticated", params: {} } }, { status });
     }));
@@ -77,6 +78,7 @@ describe("AccountMenu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Log out" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(sentToken).toBe("owner-session");
     expect(queryClient.getQueryData(["sentinel"])).toBeUndefined();
     expect(localStorage.getItem("palmimo.session")).toBeNull();
   });

@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Literal
 
@@ -388,5 +389,57 @@ def test_preview_limits_converter_writes_to_reserved_bytes(tmp_path: Path, monke
         assert output_sizes
         assert max(output_sizes) <= 19
         assert list(store.directory.iterdir()) == []
+    finally:
+        store.shutdown()
+
+
+@pytest.mark.parametrize(("existing_sizes", "new_size", "evicted"), [((1,), 33, 0), ((1, 30), 34, 1)])
+def test_preview_growth_preserves_tokens_that_fit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    existing_sizes: tuple[int, ...],
+    new_size: int,
+    evicted: int,
+) -> None:
+    monkeypatch.setattr("palmimo_portal.adapters.display_previews.PREVIEW_MAX_BYTES", 64)
+    converter = FakeDisplayAssetConverterPort()
+    store = DisplayAssetPreviews(tmp_path / "previews", converter)
+    try:
+        existing = [store.create("happy", b"x" * size, ".json") for size in existing_sizes]
+        converter.content = b"x" * (new_size - 1)
+        newest = store.create("happy", b"x", ".json")
+
+        for preview in existing[:evicted]:
+            with store.open("happy", preview.token) as opened:
+                assert opened is None
+        for preview in [*existing[evicted:], newest]:
+            with store.open("happy", preview.token) as opened:
+                assert opened == preview
+    finally:
+        store.shutdown()
+
+
+@pytest.mark.parametrize("backend", ["disk", "fake"])
+@pytest.mark.parametrize(("existing_sizes", "new_size"), [((1,) * 8, 1), ((62,), 3)])
+def test_preview_returns_busy_while_leases_prevent_eviction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, existing_sizes: tuple[int, ...], new_size: int
+) -> None:
+    monkeypatch.setattr("palmimo_portal.adapters.display_previews.PREVIEW_MAX_BYTES", 64)
+    monkeypatch.setattr("palmimo_portal.testing.fakes.PREVIEW_MAX_BYTES", 64)
+    converter = FakeDisplayAssetConverterPort()
+    store = (
+        DisplayAssetPreviews(tmp_path / "previews", converter)
+        if backend == "disk"
+        else FakeDisplayAssetPreviews(converter, FakeClockPort().monotonic)
+    )
+    try:
+        existing = [store.create("happy", b"x" * size, ".json") for size in existing_sizes]
+        with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as leases:
+            for preview in existing:
+                assert leases.enter_context(store.open("happy", preview.token)) == preview
+            blocked = pool.submit(store.create, "happy", b"x" * new_size, ".json")
+            with pytest.raises(DisplayBusyError):
+                blocked.result(timeout=1)
+        assert store.create("happy", b"x" * new_size, ".json").conversion.ok
     finally:
         store.shutdown()

@@ -845,7 +845,7 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
     _entries: dict[str, tuple[DisplayAssetPreview, float, bytes, bytes]] = field(default_factory=dict, init=False)
     _originals: dict[str, tuple[bytes, str]] = field(default_factory=dict, init=False)
     _leased: dict[str, int] = field(default_factory=dict, init=False)
-    _lock: threading.Condition = field(default_factory=threading.Condition, init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
 
     _conversion_slots: threading.BoundedSemaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(2), init=False
@@ -892,9 +892,8 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
         ):
             oldest = next((token for token in self._entries if token not in self._leased), None)
             if oldest is None:
-                self._lock.wait()
-            else:
-                del self._entries[oldest]
+                raise DisplayBusyError()
+            del self._entries[oldest]
 
     @contextlib.contextmanager
     def open(self, name: str, token: str) -> Iterator[DisplayAssetPreview | None]:
@@ -912,7 +911,6 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
                     self._leased[token] -= 1
                     if not self._leased[token]:
                         del self._leased[token]
-                        self._lock.notify_all()
                         if self._entries[token][1] <= self.monotonic():
                             del self._entries[token]
 

@@ -19,6 +19,7 @@ from palmimo_portal.ports import (
     PREVIEW_MAX_BYTES,
     PREVIEW_MAX_COUNT,
     PREVIEW_TTL_SECONDS,
+    DisplayAssetConversion,
     DisplayAssetConverterPort,
     DisplayAssetPreview,
     DisplayBusyError,
@@ -156,11 +157,9 @@ class DisplayAssetPreviews:
             try:
                 if self._closed:
                     raise DisplayBusyError()
-                while self._evict_oldest():
-                    pass
-                additional_bytes = self._available_bytes()
-                if additional_bytes <= 0:
-                    raise DisplayBusyError()
+                while (additional_bytes := self._available_bytes()) <= 0:
+                    if not self._evict_oldest():
+                        raise DisplayBusyError()
                 self._reservations[token] += additional_bytes
                 return output_limit + additional_bytes
             finally:
@@ -191,15 +190,7 @@ class DisplayAssetPreviews:
         limit = self._reserve(token, len(content))
         try:
             original.write_bytes(content)
-            try:
-                conversion = self.converter.convert(original, destination, max_output_bytes=limit)
-            except DisplayBusyError:
-                try:
-                    destination.unlink(missing_ok=True)
-                except OSError as error:
-                    raise DisplayBusyError() from error
-                limit = self._grow_reservation(token, limit)
-                conversion = self.converter.convert(original, destination, max_output_bytes=limit)
+            conversion = self._convert(token, original, destination, limit)
             preview = DisplayAssetPreview(token, name, destination, conversion, original)
             if conversion.ok:
                 converted_size = destination.stat().st_size
@@ -218,6 +209,22 @@ class DisplayAssetPreviews:
         except BaseException:
             self._discard_unpublished(token, destination, original)
             raise
+
+    def _convert(self, token: str, original: Path, destination: Path, limit: int) -> DisplayAssetConversion:
+        # Bound retries even when concurrent conversions repeatedly free space.
+        retries_left = PREVIEW_MAX_COUNT + 1
+        while True:
+            try:
+                return self.converter.convert(original, destination, max_output_bytes=limit)
+            except DisplayBusyError:
+                if not retries_left:
+                    raise
+                retries_left -= 1
+                try:
+                    destination.unlink(missing_ok=True)
+                except OSError as error:
+                    raise DisplayBusyError() from error
+                limit = self._grow_reservation(token, limit)
 
     def _discard_unpublished(self, token: str, destination: Path, original: Path) -> None:
         with self._lock:

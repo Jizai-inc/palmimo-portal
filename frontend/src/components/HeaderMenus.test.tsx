@@ -3,10 +3,12 @@ import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, crea
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { AccountMenu, DeviceMenu } from "@/components/HeaderMenus";
 import { server } from "@/test/server";
+
+afterEach(() => localStorage.removeItem("palmimo.session"));
 
 function renderMenus() {
   const rootRoute = createRootRoute({
@@ -61,15 +63,23 @@ describe("DeviceMenu", () => {
 });
 
 describe("AccountMenu", () => {
-  it("logs out, clears the query cache, and goes to /login", async () => {
+  it.each([200, 401])("clears the session and goes to /login when logout responds with %s", async (status) => {
     const user = userEvent.setup();
-    server.use(http.post("*/api/v1/auth/logout", () => HttpResponse.json({ status: "ok" })));
+    localStorage.setItem("palmimo.session", "owner-session");
+    let sentToken: string | null = null;
+    server.use(http.post("*/api/v1/auth/logout", ({ request }) => {
+      sentToken = request.headers.get("X-Palmimo-Session");
+      return status === 200 ? HttpResponse.json({ status: "ok" })
+        : HttpResponse.json({ error: { code: "not_authenticated", params: {} } }, { status });
+    }));
     const { router, queryClient } = renderMenus();
 
     await user.click(await screen.findByRole("button", { name: "Account" }));
     await user.click(await screen.findByRole("menuitem", { name: "Log out" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(sentToken).toBe("owner-session");
     expect(queryClient.getQueryData(["sentinel"])).toBeUndefined();
+    expect(localStorage.getItem("palmimo.session")).toBeNull();
   });
 });

@@ -81,17 +81,12 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        // The drift gate (`make check`) commits this build output and diffs
-        // it against a fresh rebuild. Vite's default asset names embed a
-        // content hash, which is intentionally deterministic (same input
-        // bytes -> same hash) but Rollup's default chunking can still vary
-        // module iteration order across environments. Fixed, unhashed names
-        // keep the diff meaningful (a real content change, not chunking
-        // noise) — cache-busting does not matter here since the backend
-        // serves one pinned build per release, not a rolling deployment.
-        entryFileNames: "assets/[name].js",
-        chunkFileNames: "assets/[name].js",
-        assetFileNames: "assets/[name][extname]",
+        // Hashed names: a browser keeps an unhashed asset from the previous
+        // release heuristically fresh and runs it against the new backend,
+        // even after reloading a revalidated index.html.
+        entryFileNames: "assets/[name]-[hash].js",
+        chunkFileNames: "assets/[name]-[hash].js",
+        assetFileNames: "assets/[name]-[hash][extname]",
       },
     },
   },

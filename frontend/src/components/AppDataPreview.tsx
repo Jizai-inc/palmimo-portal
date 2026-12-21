@@ -1,9 +1,9 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
 import { File, type FileOptions } from "@pierre/diffs/react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { PortalApiError } from "@/api/client";
+import { customFetch, PortalApiError } from "@/api/client";
 import {
   getDownloadAppDataApiV1AppsIdDataDownloadGetUrl,
   getGetAppDataImageApiV1AppsIdDataImageGetUrl,
@@ -17,8 +17,10 @@ import { copyText } from "@/lib/copyText";
 import { formatBytes } from "@/lib/formatBytes";
 import { formatJson } from "@/lib/formatJson";
 import { formatLocalTimestamp } from "@/lib/formatTimestamp";
+import { useFileDownload } from "@/lib/useFileDownload";
 
 const MAX_PREVIEW_BYTES = 1_048_576;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const fileOptions: FileOptions<undefined, undefined> = {
   theme: { dark: "pierre-dark", light: "pierre-light" },
   themeType: "system",
@@ -62,7 +64,7 @@ export function AppDataPreview(props: PreviewProps) {
 
   return reason ? (
     <PreviewPane entry={entry}><p className="p-4 text-sm text-muted-foreground">{reason}</p></PreviewPane>
-  ) : <FilePreview {...props} />;
+  ) : <FilePreview key={JSON.stringify([props.id, props.path])} {...props} />;
 }
 
 function PreviewPane({ entry, size = entry.size, actions, children }: {
@@ -92,6 +94,8 @@ function FilePreview({ id, path, entry, onError }: PreviewProps) {
   const { t } = useTranslation();
   const [moreRequested, setMoreRequested] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const failImage = useCallback(() => setImageFailed(true), []);
+  const fileDownload = useFileDownload();
   const content = useGetAppDataContentApiV1AppsIdDataContentGet(id, { path }, {
     query: { refetchOnMount: "always", refetchOnWindowFocus: false },
   });
@@ -120,16 +124,27 @@ function FilePreview({ id, path, entry, onError }: PreviewProps) {
   }
 
   const download = (
-    <Button variant="outline" size="sm" className="border-muted-foreground focus-visible:ring-foreground" asChild>
-      <a href={getDownloadAppDataApiV1AppsIdDataDownloadGetUrl(id, { path })} download>{t("appData.download")}</a>
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="border-muted-foreground focus-visible:ring-foreground"
+        disabled={fileDownload.isPending}
+        aria-busy={fileDownload.isPending}
+        onClick={() => fileDownload.start(getDownloadAppDataApiV1AppsIdDataDownloadGetUrl(id, { path }), entry.name)}
+      >
+        {fileDownload.isPending ? t("common.downloading") : t("appData.download")}
+      </Button>
+      <ApiErrorAlert error={fileDownload.error} />
+    </>
   );
   const moreData = moreRequested && more.data?.path === path ? more.data : undefined;
   const data = moreData ?? initialData;
   if (data.image_type && !imageFailed) {
     return (
       <PreviewPane entry={entry} size={data.size} actions={download}>
-        <ImagePreview id={id} path={path} name={entry.name} onError={() => setImageFailed(true)} />
+        <ImagePreview id={id} path={path} name={entry.name} onError={failImage} />
       </PreviewPane>
     );
   }
@@ -164,11 +179,39 @@ function FilePreview({ id, path, entry, onError }: PreviewProps) {
 }
 
 function ImagePreview({ id, path, name, onError }: { id: string; path: string; name: string; onError: () => void }) {
+  const { t } = useTranslation();
+  const [src, setSrc] = useState<string>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+
+    void customFetch<Blob>(getGetAppDataImageApiV1AppsIdDataImageGetUrl(id, { path }), { signal: controller.signal })
+      .then((image) => {
+        if (controller.signal.aborted) return;
+        if (!IMAGE_TYPES.has(image?.type)) {
+          onError();
+          return;
+        }
+        objectUrl = URL.createObjectURL(image);
+        setSrc(objectUrl);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) onError();
+      });
+
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [id, path, onError]);
+
+  if (!src) return <p role="status" className="p-4 text-sm text-muted-foreground">{t("common.loading")}</p>;
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center p-4">
       <img
         className="max-h-full min-h-0 max-w-full object-contain"
-        src={getGetAppDataImageApiV1AppsIdDataImageGetUrl(id, { path })}
+        src={src}
         alt={name}
         onError={onError}
       />

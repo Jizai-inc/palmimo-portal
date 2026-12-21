@@ -17,7 +17,7 @@ from palmimo_portal.ports import ConnectionState, WifiStatus
 from palmimo_portal.testing.fakes import FakeAdapterBundle, FakeNetworkPort
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 CAPTIVE_PROBE_LOCATION = f"http://{socket.gethostname()}.local/"
 
 
@@ -41,8 +41,9 @@ def test_extra_allowed_host_from_settings_passes(app: FastAPI) -> None:
     assert response.status_code == 200
 
 
-def test_post_without_csrf_header_is_rejected_with_403(client: TestClient) -> None:
-    response = client.post("/api/v1/auth/setup", json={"password": "hunter2"})
+@pytest.mark.parametrize("headers", [{}, {"X-Requested-With": "PalmimoPortal"}])
+def test_post_without_current_csrf_header_is_rejected_with_403(client: TestClient, headers: dict[str, str]) -> None:
+    response = client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=headers)
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "csrf_header_missing"

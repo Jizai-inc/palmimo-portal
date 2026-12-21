@@ -11,15 +11,15 @@ management, reboot/shutdown, and self-updates.
 
 ## Auth model
 
-Portal has exactly one account and no server-side session table. A password
-is hashed with argon2id and, on success, exchanged for a signed, timestamped
-token (`itsdangerous`) carried in an `HttpOnly`/`SameSite=Strict` cookie —
-verification is purely a signature/expiry check against the stored signing
-key, not a database lookup. Logging out only deletes the cookie; a token
-copied off the browser before that stays valid until it expires or the
-signing key rotates, which happens on every password change. Repeated failed
-logins lock out for a fixed window. A manufactured, identity-carrying device
-(one with a printed sticker password) additionally exposes an
+Portal has exactly one account and stores passwords as Argon2id hashes.
+Login and password changes issue a signed, timestamped `HttpOnly` /
+`SameSite=Strict` cookie and a matching `session_token` in the response body.
+Authenticated requests need both the cookie and the token as `X-Palmimo-Session`.
+See [session issuance and revocation](../palmimo_portal/core/auth.py).
+
+State-changing requests require `X-Requested-With: PalmimoPortal/2`.
+Repeated failed logins lock out for a fixed window. A manufactured,
+identity-carrying device (one with a printed sticker password) exposes an
 unauthenticated, throttled credential reset for a locked-out owner; a DIY
 device has no such reset, since without a sticker password it would just
 reopen anonymous setup.

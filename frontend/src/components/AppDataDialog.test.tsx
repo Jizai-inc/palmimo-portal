@@ -4,12 +4,11 @@ import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/rea
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getGetAppApiV1AppsNameGetQueryKey } from "@/api/generated/apps/apps";
 import {
   getGetAppApiV1AppsNameGetMockHandler,
-  getGetAppApiV1AppsNameGetResponseMock,
   getGetAppDataContentApiV1AppsIdDataContentGetMockHandler,
   getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler,
   getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler,
@@ -17,7 +16,7 @@ import {
   getListAppsApiV1AppsGetMockHandler,
 } from "@/api/generated/apps/apps.msw";
 import { getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler, getLoginApiV1AuthLoginPostMockHandler } from "@/api/generated/auth/auth.msw";
-import type { AppDataContentResponse, AppDataEntry } from "@/api/generated/models";
+import type { AppDataContentResponse, AppDataEntry, AppDetailResponse } from "@/api/generated/models";
 import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
@@ -26,6 +25,7 @@ import { getGetStatusApiV1UpdateStatusGetMockHandler } from "@/api/generated/upd
 import { getGetStatusApiV1WifiStatusGetMockHandler } from "@/api/generated/wifi/wifi.msw";
 import i18n from "@/i18n";
 import { routeTree } from "@/routeTree.gen";
+import { deferDownload } from "@/test/deferDownload";
 import { server } from "@/test/server";
 
 let tree: ReturnType<typeof useFileTree>["model"] | undefined;
@@ -54,12 +54,35 @@ vi.mock(import("@pierre/diffs/react"), () => ({
 }));
 
 const ID = "palmimo.teleop";
+const APP: AppDetailResponse = {
+  id: ID,
+  name: "Teleop",
+  status: "stopped",
+  broken_reason: null,
+  description: "",
+  autostart: false,
+  bindings: {},
+  devices: [],
+  env: [],
+  installed_at: null,
+  last_job: null,
+  manifest: null,
+  params: {},
+  source: { type: "git", official: false, url: "https://github.com/owner/repo", ref_kind: "branch", ref: "main", commit: "old", subdir: null, manifest: null },
+};
 const FILE: AppDataEntry = {
   name: "state.json", kind: "file", size: 20, modified_at: 1_700_000_000, readable: true, openable: true,
 };
 const FOLDER: AppDataEntry = { ...FILE, name: "profiles #1", kind: "dir" };
 const TEXT = '{"mode":"ready"}';
 const EXACT_JSON = '{"id":12345678901234567890,"x":1.0,"a":1,"a":2,"10":0,"2":0}';
+URL.createObjectURL = vi.fn(() => "blob:app-data");
+URL.revokeObjectURL = vi.fn();
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.removeItem("palmimo.session");
+});
 
 function content(path: string, overrides: Partial<AppDataContentResponse> = {}): AppDataContentResponse {
   return { path, size: FILE.size, text: TEXT, binary: false, limited: false, ...overrides };
@@ -101,19 +124,25 @@ async function shadowSearch(value: string) {
 
 function stubLogin(mode: "full" | "initial" = "full") {
   let session: "none" | "initial" | "full" = "none";
+  let token: string | null = null;
   server.use(
-    http.get("*/api/v1/wifi/status", () => {
+    http.get("*/api/v1/wifi/status", ({ request }) => {
+      if (request.headers.get("X-Palmimo-Session") !== token) {
+        return HttpResponse.json({ error: { code: "not_authenticated", params: {} } }, { status: 401 });
+      }
       if (session === "full") return HttpResponse.json({ ssid: "Home", ip_address: null, state: "connected" });
       const code = session === "initial" ? "initial_password_must_be_changed" : "not_authenticated";
       return HttpResponse.json({ error: { code, params: {} } }, { status: session === "initial" ? 403 : 401 });
     }),
     getLoginApiV1AuthLoginPostMockHandler(() => {
       session = mode;
-      return { mode };
+      token = "login-session";
+      return { mode, session_token: token };
     }),
     getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler(() => {
       session = "full";
-      return { mode: "full" };
+      token = "changed-session";
+      return { mode: "full", session_token: token };
     }),
   );
 }
@@ -126,6 +155,8 @@ async function logIn() {
 
 describe("app data dialog", () => {
   beforeEach(() => {
+    vi.mocked(URL.createObjectURL).mockClear();
+    vi.mocked(URL.revokeObjectURL).mockClear();
     tree = undefined;
     decorate = undefined;
     treeRenderError = false;
@@ -141,9 +172,7 @@ describe("app data dialog", () => {
       getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
       getGetStatusApiV1UpdateStatusGetMockHandler(),
       getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
-      getGetAppApiV1AppsNameGetMockHandler(getGetAppApiV1AppsNameGetResponseMock({
-        id: ID, name: "Teleop", status: "stopped", env: [],
-      })),
+      getGetAppApiV1AppsNameGetMockHandler(APP),
       getGetPlatformApiV1PlatformGetMockHandler({
         installed_at: null, installed_version: 14, latest: null, latest_error: null,
         ready: true, reason: null, required_version: 1, verify_diffs: [],
@@ -213,13 +242,11 @@ describe("app data dialog", () => {
 
   it.each(["appDetail.deleteAppButton", "appDetail.updateButton"] as const)(
     "dismisses the %s confirmation when history moves forward to app data", async (trigger) => {
-      const app = getGetAppApiV1AppsNameGetResponseMock({ id: ID, name: "Teleop", status: "stopped", env: [] });
       const source = {
-        ...app.source, type: "git", public_app_id: "public-id", official: true,
-        url: "https://github.com/owner/repo", commit: "old",
+        ...APP.source, public_app_id: "public-id", official: true,
       };
       server.use(getGetAppApiV1AppsNameGetMockHandler({
-        ...app, source, update_available: true, public_app_available: true, broken_reason: null,
+        ...APP, source, update_available: true, public_app_available: true,
         latest_source: { ...source, commit: "new", devices: [], env: [] },
       }));
       const user = userEvent.setup();
@@ -512,37 +539,156 @@ describe("app data dialog", () => {
     expect(requests).toEqual(["", FOLDER.name]);
   });
 
-  it("displays an image preview for image content", async () => {
+  it("displays an image fetched with the session header and releases it when the selection changes", async () => {
     const name = "camera #1.png";
+    localStorage.setItem("palmimo.session", "preview-session");
     server.use(
-      getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(listing([{ ...FILE, name }])),
-      getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(name, {
-        text: null, binary: true, image_type: "image/png",
-      })),
+      getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(listing([{ ...FILE, name }, FILE])),
+      getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        return content(path, path === name ? { text: null, binary: true, image_type: "image/png" } : {});
+      }),
+      http.get("*/api/v1/apps/:id/data/image", ({ request }) => {
+        if (request.headers.get("X-Palmimo-Session") !== "preview-session") return new HttpResponse(null, { status: 401 });
+        expect(new URL(request.url).searchParams.get("path")).toBe(name);
+        return new HttpResponse("image", { headers: { "Content-Type": "image/png" } });
+      }),
     );
     renderAt();
 
     await select(name);
-    const preview = await screen.findByRole("img", { name });
-    const url = new URL((preview as HTMLImageElement).src);
-    expect(url.pathname).toBe(`/api/v1/apps/${ID}/data/image`);
-    expect(url.searchParams.get("path")).toBe(name);
-    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download");
+    expect(await screen.findByRole("img", { name })).toHaveAttribute("src");
+    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: "image/png" }));
+
+    await select(FILE.name);
+    expect(await screen.findByText(TEXT)).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name })).not.toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
   });
 
-  it.each([true, false])("handles an image request failure with text available: %s", async (hasText) => {
+  it("discards an image response that arrives after selecting another file", async () => {
+    const name = "camera.png";
+    let finish = () => {};
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const requested = vi.fn();
+    server.use(
+      getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(listing([{ ...FILE, name }, FILE])),
+      getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        return content(path, path === name ? { text: null, binary: true, image_type: "image/png" } : {});
+      }),
+      http.get("*/api/v1/apps/:id/data/image", async () => {
+        requested();
+        await pending;
+        return new HttpResponse("image", { headers: { "Content-Type": "image/png" } });
+      }),
+    );
+    renderAt();
+    await select(name);
+    try {
+      await waitFor(() => expect(requested).toHaveBeenCalledTimes(1));
+      await select(FILE.name);
+      expect(await screen.findByText(TEXT)).toBeInTheDocument();
+    } finally {
+      await act(async () => finish());
+    }
+    expect(screen.queryByRole("img", { name })).not.toBeInTheDocument();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("fetches the app download with the session header and recovers when it fails: %s", async (fails) => {
+    localStorage.setItem("palmimo.session", "download-session");
+    const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    let finish = () => {};
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    server.use(http.get("*/api/v1/apps/:id/data/download", async ({ request }) => {
+      if (request.headers.get("X-Palmimo-Session") !== "download-session") return new HttpResponse(null, { status: 401 });
+      expect(new URL(request.url).searchParams.get("path")).toBe(FILE.name);
+      await pending;
+      return fails ? new HttpResponse(null, { status: 500 })
+        : new HttpResponse("file", { headers: { "Content-Type": "application/octet-stream" } });
+    }));
+    renderAt();
+    await select(FILE.name);
+
+    const button = await screen.findByRole("button", { name: "Download" });
+    try {
+      await userEvent.click(button);
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("aria-busy", "true");
+    } finally {
+      await act(async () => finish());
+    }
+    if (fails) {
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(save).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      expect(save.mock.contexts[0]).toHaveAttribute("download", FILE.name);
+    }
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  it.each(["file switch", "dialog close"])("aborts an app download without saving on %s", async (action) => {
+    const other = { ...FILE, name: "other.json" };
+    const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const download = deferDownload(`/api/v1/apps/${ID}/data/download`);
+    server.use(
+      getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(listing([FILE, other])),
+      getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(({ request }) =>
+        content(new URL(request.url).searchParams.get("path")!),
+      ),
+    );
+    const user = userEvent.setup();
+    renderAt();
+    try {
+      await select(FILE.name);
+      await user.click(await screen.findByRole("button", { name: "Download" }));
+      await waitFor(() => expect(download.signal).toBeDefined());
+      if (action === "file switch") {
+        await select(other.name);
+        await screen.findByRole("heading", { name: other.name });
+      } else {
+        await user.click(screen.getByRole("button", { name: "Close" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      }
+      await act(async () => {
+        download.release();
+        await download.bodyRead;
+      });
+      expect(save).not.toHaveBeenCalled();
+      expect(download.signal?.aborted).toBe(true);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      download.release();
+      download.restore();
+    }
+  });
+
+  it.each([
+    { failure: "request", hasText: true },
+    { failure: "request", hasText: false },
+    { failure: "decoding", hasText: true },
+    { failure: "decoding", hasText: false },
+    { failure: "media type", hasText: false },
+  ])("handles image $failure failure with text available: $hasText", async ({ failure, hasText }) => {
     const text = "GIF89a broken image";
-    server.use(getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(FILE.name, {
-      text: hasText ? text : null, binary: !hasText, image_type: "image/gif",
-    })));
+    server.use(
+      getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(content(FILE.name, {
+        text: hasText ? text : null, binary: !hasText, image_type: "image/gif",
+      })),
+      http.get("*/api/v1/apps/:id/data/image", () => failure === "request"
+        ? new HttpResponse(null, { status: 404 })
+        : new HttpResponse("image", { headers: { "Content-Type": failure === "decoding" ? "image/gif" : "application/octet-stream" } })),
+    );
     renderAt();
 
     await select(FILE.name);
-    fireEvent.error(await screen.findByRole("img", { name: FILE.name }));
-
+    if (failure === "decoding") fireEvent.error(await screen.findByRole("img", { name: FILE.name }));
     if (hasText) expect(await screen.findByText(text)).toBeInTheDocument();
     else expect(await screen.findByText(i18n.t("appData.imageFailed"))).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download");
+    if (failure !== "decoding") expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
   });
 
   it("offers a download and explains why an oversized image has no preview", async () => {
@@ -555,7 +701,7 @@ describe("app data dialog", () => {
     await select(FILE.name);
 
     expect(await screen.findByText(i18n.t("errors.app_data_too_large"))).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download");
+    expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
   });
 
   it("uses the content response size in the preview header", async () => {

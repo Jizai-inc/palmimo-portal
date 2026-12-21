@@ -19,10 +19,11 @@ from palmimo_portal.ports import (
     WifiStatus,
 )
 from palmimo_portal.settings import Settings
+from tests.conftest import login_session
 from tests.test_wifi_attempt_manager import Rig
 
 
-HEADERS = {"X-Requested-With": "PalmimoPortal"}
+HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 def install(app: FastAPI, rig: Rig) -> Any:
@@ -51,7 +52,7 @@ def install(app: FastAPI, rig: Rig) -> Any:
 
 def login(client: TestClient) -> None:
     assert client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=HEADERS).status_code == 200
-    assert client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=HEADERS).status_code == 200
+    login_session(client, "hunter2")
 
 
 @pytest.mark.parametrize(

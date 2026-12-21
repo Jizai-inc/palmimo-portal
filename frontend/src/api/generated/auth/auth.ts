@@ -65,7 +65,7 @@ export const getChangePasswordEndpointApiV1AuthChangePasswordPostUrl = () => {
  *   brute-force the current password; ``auth.json`` is rotated in place
  *   (:func:`~palmimo_portal.core.auth.change_password_from_full`).
  *
- * Either way a fresh full-mode session is issued, so the caller need not
+ * Either way a fresh full-mode cookie and header token are issued, so the caller need not
  * log in again -- required for the initial-to-full transition, since
  * Wi-Fi endpoints are session-gated even while unprovisioned on an
  * identity-carrying device (see
@@ -181,7 +181,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  *   brute-force the current password; ``auth.json`` is rotated in place
  *   (:func:`~palmimo_portal.core.auth.change_password_from_full`).
  *
- * Either way a fresh full-mode session is issued, so the caller need not
+ * Either way a fresh full-mode cookie and header token are issued, so the caller need not
  * log in again -- required for the initial-to-full transition, since
  * Wi-Fi endpoints are session-gated even while unprovisioned on an
  * identity-carrying device (see
@@ -227,7 +227,7 @@ export const useChangePasswordEndpointApiV1AuthChangePasswordPost = <TError = HT
 }
 
 /**
- * Verify the password and, on success, issue a session cookie.
+ * Verify the password and issue a cookie with its matching header token.
  *
  * Checks against ``auth.json`` (mode ``"full"``) when a password has been
  * set, or the identity file's sticker password (mode ``"initial"``) when one
@@ -315,7 +315,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type LoginApiV1AuthLoginPostMutationVariables = {data: PasswordRequest}
 
     /**
- * Verify the password and, on success, issue a session cookie.
+ * Verify the password and issue a cookie with its matching header token.
  *
  * Checks against ``auth.json`` (mode ``"full"``) when a password has been
  * set, or the identity file's sticker password (mode ``"initial"``) when one
@@ -358,15 +358,7 @@ export const useLoginApiV1AuthLoginPost = <TError = HTTPValidationError,
 }
 
 /**
- * Clear the session cookie.
- *
- * Cookie deletion only, not server-side revocation -- there is no session
- * table; a session is a signed, timestamped token verified purely from the
- * signing key. A token copied off this browser before logout stays valid
- * until it expires (:data:`SESSION_MAX_AGE_SECONDS`) or the signing key
- * rotates (only :func:`change_password` does that). Deliberate trade-off:
- * no server-side session store on a single-account device with no
- * database of its own.
+ * Clear the session cookie. A copied pair remains valid until expiry or key rotation.
  * @summary Logout
  */
 export const logoutApiV1AuthLogoutPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<StatusResponse> => {
@@ -419,15 +411,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
     /**
- * Clear the session cookie.
- *
- * Cookie deletion only, not server-side revocation -- there is no session
- * table; a session is a signed, timestamped token verified purely from the
- * signing key. A token copied off this browser before logout stays valid
- * until it expires (:data:`SESSION_MAX_AGE_SECONDS`) or the signing key
- * rotates (only :func:`change_password` does that). Deliberate trade-off:
- * no server-side session store on a single-account device with no
- * database of its own.
+ * Clear the session cookie. A copied pair remains valid until expiry or key rotation.
  * @summary Logout
  */
 export const useLogoutApiV1AuthLogoutPost = <TError = unknown,

@@ -22,9 +22,10 @@ from palmimo_portal.core.auth import SESSION_COOKIE_NAME, change_password_from_i
 from palmimo_portal.ports import AuthState, Identity
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 from palmimo_portal.wiring import AdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 STICKER_PASSWORD = "sticker-correct-horse"
 DEVICE_ID = "palmimo-042"
 
@@ -34,8 +35,7 @@ def _carry_identity(adapters: FakeAdapterBundle, password: str = STICKER_PASSWOR
 
 
 def _initial_login(client: TestClient) -> None:
-    response = client.post("/api/v1/auth/login", json={"password": STICKER_PASSWORD}, headers=CSRF_HEADERS)
-    assert response.status_code == 200
+    response = login_session(client, STICKER_PASSWORD)
     assert response.json()["mode"] == "initial"
 
 
@@ -91,6 +91,10 @@ def test_login_with_the_initial_password_succeeds_with_mode_initial(
     assert response.status_code == 200
     assert response.json()["mode"] == "initial"
     assert SESSION_COOKIE_NAME in response.cookies
+    logout = client.post(
+        "/api/v1/auth/logout", headers={**CSRF_HEADERS, "X-Palmimo-Session": response.json()["session_token"]}
+    )
+    assert logout.status_code == 200
 
 
 def test_login_with_the_initial_password_works_while_unprovisioned(
@@ -308,16 +312,17 @@ def test_change_password_from_initial_invalidates_the_old_initial_session(
     _initial_login(client)
     old_cookie = client.cookies.get(SESSION_COOKIE_NAME)
     assert old_cookie is not None
+    old_header = client.headers["X-Palmimo-Session"]
 
-    client.post(
+    response = client.post(
         "/api/v1/auth/change-password",
         json={"new_password": "new-owner-password"},
         headers=CSRF_HEADERS,
     )
+    assert response.status_code == 200
 
     stale_client = TestClient(client.app, cookies={SESSION_COOKIE_NAME: old_cookie})
-    stale_client.headers["Host"] = "testserver"
-    response = stale_client.post("/api/v1/auth/logout", headers=CSRF_HEADERS)
+    response = stale_client.post("/api/v1/auth/logout", headers={**CSRF_HEADERS, "X-Palmimo-Session": old_header})
 
     assert response.status_code == 401
 
@@ -361,22 +366,18 @@ def test_login_with_the_new_password_works_after_the_password_is_changed(
 def test_wifi_reachable_after_change_password_from_initial_using_the_reissued_session(
     client: TestClient, adapters: FakeAdapterBundle
 ) -> None:
-    # change-password re-issues a full session in the same response, so the
-    # caller does not need a second /login round trip to reach Wi-Fi --
-    # necessary because, while unprovisioned, /login on an identity device
-    # is the *only* other way to get a session, and getting one requires
-    # already being provisioned in the open_setup sense... except this is
-    # exactly what change-password's re-issued cookie sidesteps.
     _carry_identity(adapters)
     _initial_login(client)
 
-    client.post(
+    change_response = client.post(
         "/api/v1/auth/change-password",
         json={"new_password": "new-owner-password"},
         headers=CSRF_HEADERS,
     )
+    assert change_response.status_code == 200
+    assert SESSION_COOKIE_NAME in change_response.cookies
 
-    response = client.get("/api/v1/wifi/status")
+    response = client.get("/api/v1/wifi/status", headers={"X-Palmimo-Session": change_response.json()["session_token"]})
 
     assert response.status_code == 200
 
@@ -420,7 +421,7 @@ def test_change_password_from_full_requires_the_correct_current_password(
 ) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     response = client.post(
         "/api/v1/auth/change-password",
@@ -437,9 +438,10 @@ def test_change_password_from_full_rotates_the_key_invalidating_the_old_session(
 ) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     old_cookie = client.cookies.get(SESSION_COOKIE_NAME)
     assert old_cookie is not None
+    old_header = client.headers["X-Palmimo-Session"]
 
     change_response = client.post(
         "/api/v1/auth/change-password",
@@ -447,10 +449,12 @@ def test_change_password_from_full_rotates_the_key_invalidating_the_old_session(
         headers=CSRF_HEADERS,
     )
     assert change_response.status_code == 200
+    assert SESSION_COOKIE_NAME in change_response.cookies
+    current = client.get("/api/v1/ssh-keys", headers={"X-Palmimo-Session": change_response.json()["session_token"]})
+    assert current.status_code == 200
 
     stale_client = TestClient(client.app, cookies={SESSION_COOKIE_NAME: old_cookie})
-    stale_client.headers["Host"] = "testserver"
-    response = stale_client.get("/api/v1/ssh-keys")
+    response = stale_client.get("/api/v1/ssh-keys", headers={"X-Palmimo-Session": old_header})
 
     assert response.status_code == 401
 

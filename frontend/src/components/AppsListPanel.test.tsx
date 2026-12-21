@@ -1,12 +1,12 @@
 import i18n from "@/i18n";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse, http } from "msw";
+import { delay, HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getListAppsApiV1AppsGetMockHandler } from "@/api/generated/apps/apps.msw";
-import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
 import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
+import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
 import type { AppSummary, PlatformStatusResponse } from "@/api/generated/models";
 import { AppsListPanel } from "@/components/AppsListPanel";
 import { renderWithRouter } from "@/test/render";
@@ -43,6 +43,27 @@ function app(overrides: Partial<AppSummary>): AppSummary {
 }
 
 describe("AppsListPanel", () => {
+  it.each(["pending", "error"] as const)("warns about possible app data loss when the platform query is %s", async (status) => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("*/api/v1/apps", () =>
+        HttpResponse.json({ error: { code: "ledger_legacy", params: {} } }, { status: 409 }),
+      ),
+      http.get("*/api/v1/platform", async () => {
+        if (status === "pending") await delay("infinite");
+        return HttpResponse.json({}, { status: 500 });
+      }),
+    );
+    const { queryClient } = renderWithRouter(<AppsListPanel />);
+
+    await user.click(await screen.findByRole("button", { name: "Reset apps" }));
+    await waitFor(() =>
+      expect(queryClient.getQueryState(getGetPlatformApiV1PlatformGetQueryKey())?.status).toBe(status),
+    );
+
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription(/app data may also be deleted/i);
+  });
+
   it.each([
     ["running", ["Stop"]],
     ["stopped", ["Start"]],
@@ -292,7 +313,7 @@ it.each([false, true])("shows public unavailability or retirement instead of an 
     getGetPlatformApiV1PlatformGetMockHandler(READY_PLATFORM),
   );
   renderWithRouter(<AppsListPanel />);
-  expect(await screen.findByText(i18n.t(retired ? "apps.officialRetired" : "apps.publicAppUnavailable"))).toBeInTheDocument();
+  expect(await screen.findByText(retired ? i18n.t("apps.officialRetired") : i18n.t("apps.publicAppUnavailable"))).toBeInTheDocument();
   expect(screen.queryByText(i18n.t("apps.updateAvailableChip"))).not.toBeInTheDocument();
 });
 

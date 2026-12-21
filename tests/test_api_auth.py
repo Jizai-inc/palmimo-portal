@@ -8,14 +8,16 @@ from collections.abc import Iterator
 
 import httpx
 import pytest
+from itsdangerous import URLSafeTimedSerializer
 from starlette.testclient import TestClient
 
 from palmimo_portal.core.auth import SESSION_COOKIE_NAME
-from palmimo_portal.ports import AuthLockTimeoutError
+from palmimo_portal.ports import AuthLockTimeoutError, Identity
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 def _provision(adapters: FakeAdapterBundle) -> None:
@@ -44,7 +46,7 @@ def test_setup_then_setup_again_is_rejected(client: TestClient) -> None:
     assert second.json()["error"]["code"] == "auth_already_set"
 
 
-def test_login_sets_a_session_cookie(client: TestClient, adapters: FakeAdapterBundle) -> None:
+def test_full_login_issues_an_authenticated_session_pair(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
 
@@ -52,6 +54,44 @@ def test_login_sets_a_session_cookie(client: TestClient, adapters: FakeAdapterBu
 
     assert response.status_code == 200
     assert SESSION_COOKIE_NAME in response.cookies
+    assert (
+        client.get("/api/v1/apps", headers={"X-Palmimo-Session": response.json()["session_token"]}).status_code == 200
+    )
+
+
+@pytest.mark.parametrize("credentials", ["cookie-only", "header-only", "other-session", "legacy", "initial-cookie"])
+def test_protected_endpoint_rejects_an_incomplete_session_pair(
+    client: TestClient, adapters: FakeAdapterBundle, credentials: str
+) -> None:
+    password = "hunter2"
+    if credentials == "initial-cookie":
+        adapters.identity.identity = Identity(device_id="palmimo-042", initial_password=password)
+    else:
+        client.post("/api/v1/auth/setup", json={"password": password}, headers=CSRF_HEADERS)
+    _provision(adapters)
+
+    login = client.post("/api/v1/auth/login", json={"password": password}, headers=CSRF_HEADERS)
+    assert login.status_code == 200
+    headers = {}
+    if credentials == "header-only":
+        headers["X-Palmimo-Session"] = login.json()["session_token"]
+        client.cookies.clear()
+    elif credentials == "other-session":
+        headers["X-Palmimo-Session"] = login.json()["session_token"]
+        second_login = client.post("/api/v1/auth/login", json={"password": password}, headers=CSRF_HEADERS)
+        assert second_login.status_code == 200
+    elif credentials == "legacy":
+        auth = adapters.state.read_auth()
+        assert auth is not None
+        serializer = URLSafeTimedSerializer(auth.signing_key, salt="palmimo-portal-session")
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE_NAME, serializer.dumps({"auth": True, "mode": "full"}))
+        headers["X-Palmimo-Session"] = "legacy"
+
+    response = client.get("/api/v1/apps", headers=headers)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "not_authenticated"
 
 
 def test_login_with_the_wrong_password_is_rejected(client: TestClient, adapters: FakeAdapterBundle) -> None:
@@ -68,7 +108,7 @@ def test_login_with_the_wrong_password_is_rejected(client: TestClient, adapters:
 def test_logout_clears_the_session(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     logout_response = client.post("/api/v1/auth/logout", headers=CSRF_HEADERS)
     assert logout_response.status_code == 200
@@ -176,7 +216,7 @@ def test_a_session_issued_before_a_password_change_is_rejected_after(
 
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     assert client.get("/api/v1/ssh-keys").status_code == 200
 
     change_password(adapters.state, "new-password")
@@ -218,10 +258,10 @@ def test_require_full_session_rejects_an_unrecognized_session_mode(
     _provision(adapters)
     auth = adapters.state.read_auth()
     assert auth is not None
-    forged_token = issue_session(auth.signing_key, mode="some-future-mode")
-    client.cookies.set(SESSION_COOKIE_NAME, forged_token)
+    cookie, header_token = issue_session(auth.signing_key, mode="some-future-mode")
+    client.cookies.set(SESSION_COOKIE_NAME, cookie)
 
-    response = client.get("/api/v1/ssh-keys")
+    response = client.get("/api/v1/ssh-keys", headers={"X-Palmimo-Session": header_token})
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "initial_password_must_be_changed"
@@ -234,7 +274,7 @@ def test_change_password_locks_out_after_five_wrong_current_password_attempts(
     # unlimited online oracle to brute-force the current password.
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     for _ in range(5):
         failed = client.post(
@@ -262,7 +302,7 @@ def test_change_password_from_full_with_no_current_password_is_401_and_does_not_
     # used to burn the shared login/change-password rate-limit budget.
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     # One more than MAX_LOGIN_FAILURES: if any of these consumed budget,
     # the correct attempt below would be locked out.
@@ -289,7 +329,7 @@ def test_change_password_and_login_share_the_same_rate_limit_budget(
 ) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     for _ in range(3):
         response = client.post(
@@ -319,7 +359,7 @@ def test_change_password_lockout_check_runs_before_verification(
     # verified -- the lockout check has to happen before verification.
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     for _ in range(5):
         client.post(
             "/api/v1/auth/change-password",
@@ -353,7 +393,7 @@ def test_change_password_from_full_maps_a_lock_timeout_to_409(
     # translates AuthLockTimeoutError into a distinct, retryable envelope.
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     @contextlib.contextmanager
     def timed_out_lock() -> Iterator[None]:
@@ -381,7 +421,7 @@ def test_change_password_lock_timeout_does_not_consume_rate_limit_budget(
     # current_password must still succeed.
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     _provision(adapters)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     @contextlib.contextmanager
     def timed_out_lock() -> Iterator[None]:

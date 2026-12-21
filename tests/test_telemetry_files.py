@@ -108,7 +108,11 @@ def test_record_tail_reads_only_the_end_of_large_files(tmp_path: Path, monkeypat
             read_bytes += len(data)
             return data
 
-    monkeypatch.setattr(port, "open", lambda name: Measured(original(name)))
+    def open_measured(name: str) -> tuple[Measured, int]:
+        handle, size = original(name)
+        return Measured(handle), size
+
+    monkeypatch.setattr(port, "open", open_measured)
     assert [line.content for line in port.tail("large", 2).lines] == [b"first", b"second"]
     assert read_bytes <= MAX_LINE_BYTES
 

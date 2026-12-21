@@ -28,9 +28,9 @@ import type {
 } from '../models';
 
 
-export const getChangePasswordEndpointApiV1AuthChangePasswordPostResponseMock = (overrideResponse: Partial<Extract<ChangePasswordResponse, object>> = {}): ChangePasswordResponse => ({mode: faker.string.alpha({length: {min: 10, max: 20}}), status: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
+export const getChangePasswordEndpointApiV1AuthChangePasswordPostResponseMock = (overrideResponse: Partial<Extract<ChangePasswordResponse, object>> = {}): ChangePasswordResponse => ({mode: faker.string.alpha({length: {min: 10, max: 20}}), session_token: faker.string.alpha({length: {min: 10, max: 20}}), status: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
 
-export const getLoginApiV1AuthLoginPostResponseMock = (overrideResponse: Partial<Extract<LoginResponse, object>> = {}): LoginResponse => ({mode: faker.string.alpha({length: {min: 10, max: 20}}), status: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
+export const getLoginApiV1AuthLoginPostResponseMock = (overrideResponse: Partial<Extract<LoginResponse, object>> = {}): LoginResponse => ({mode: faker.string.alpha({length: {min: 10, max: 20}}), session_token: faker.string.alpha({length: {min: 10, max: 20}}), status: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
 
 export const getLogoutApiV1AuthLogoutPostResponseMock = (overrideResponse: Partial<Extract<StatusResponse, object>> = {}): StatusResponse => ({status: faker.string.alpha({length: {min: 10, max: 20}}), ...overrideResponse})
 

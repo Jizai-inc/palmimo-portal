@@ -6,9 +6,10 @@ from starlette.testclient import TestClient
 
 from palmimo_portal.ports import AdapterUnavailableError, ConnectionState, WifiStatus
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 def _provisioned_and_logged_in(client: TestClient, adapters: FakeAdapterBundle, *saved: str) -> None:
@@ -17,7 +18,7 @@ def _provisioned_and_logged_in(client: TestClient, adapters: FakeAdapterBundle, 
     adapters.saved_networks.save(saved[0], "", first=False)
     adapters.saved_networks.saved = list(saved)
     adapters.saved_networks.active = saved[0]
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
 
 def test_list_saved_returns_the_networks_in_order_marking_the_active_one(

@@ -11,6 +11,7 @@ from palmimo_portal.api.app import create_app
 from palmimo_portal.ports import AppJob, AppRecord, AppSource, DisplayFirmwareResult, PreemptedApp
 from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import CSRF_HEADERS, login_session
 
 
 @pytest.fixture
@@ -414,13 +415,12 @@ def test_initial_firmware_maintenance_blocks_power_only_while_writing(
 
     monkeypatch.setattr(adapters.platform, "ensure_display_firmware", ensure)
     monkeypatch.setattr(adapters.platform, "sync_display_assets", sync)
-    headers = {"X-Requested-With": "PalmimoPortal"}
     with TestClient(startup_app) as client:
         try:
             assert entered.wait(3)
-            client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=headers)
-            client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=headers)
-            response = client.post(f"/api/v1/system/{operation}", headers=headers)
+            client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+            login_session(client, "hunter2")
+            response = client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS)
             assert response.status_code == (409 if phase == "firmware" else 200)
             if phase == "firmware":
                 assert response.json()["error"]["code"] == "platform_update_in_progress"
@@ -429,7 +429,7 @@ def test_initial_firmware_maintenance_blocks_power_only_while_writing(
             release.set()
             startup_app.state.startup_thread.join(3)
         assert not startup_app.state.startup_thread.is_alive()
-        assert client.post(f"/api/v1/system/{operation}", headers=headers).status_code == 200
+        assert client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS).status_code == 200
         assert getattr(adapters.system, f"{operation}_calls") == (1 if phase == "firmware" else 2)
 
 
@@ -460,11 +460,10 @@ def test_recovery_firmware_writes_block_power_and_release_on_every_exit(
         return DisplayFirmwareResult("current")
 
     monkeypatch.setattr(adapters.platform, "ensure_display_firmware", ensure)
-    headers = {"X-Requested-With": "PalmimoPortal"}
     with TestClient(startup_app) as client:
-        client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=headers)
+        client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
         adapters.saved_networks.save("home", "", first=False)
-        client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=headers)
+        login_session(client, "hunter2")
         adapters.state.write_preempted_app(PreemptedApp("face", owner))
 
         def restore() -> None:
@@ -480,11 +479,11 @@ def test_recovery_firmware_writes_block_power_and_release_on_every_exit(
             work = pool.submit(restore)
             try:
                 assert entered.wait(3)
-                response = client.post(f"/api/v1/system/{operation}", headers=headers)
+                response = client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS)
                 assert response.status_code == 409
                 assert response.json()["error"]["code"] == "platform_update_in_progress"
                 assert getattr(adapters.system, f"{operation}_calls") == 0
             finally:
                 release.set()
                 work.result(timeout=5)
-        assert client.post(f"/api/v1/system/{operation}", headers=headers).status_code == 200
+        assert client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS).status_code == 200

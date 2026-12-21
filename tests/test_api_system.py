@@ -25,9 +25,10 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 from palmimo_portal.wiring import AdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 def test_status_is_reachable_without_a_session(client: TestClient) -> None:
@@ -172,7 +173,7 @@ def test_status_last_wifi_attempt_is_null_before_any_attempt(client: TestClient)
 def test_reboot_calls_the_system_port(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     response = client.post("/api/v1/system/reboot", headers=CSRF_HEADERS)
 
@@ -183,7 +184,7 @@ def test_reboot_calls_the_system_port(client: TestClient, adapters: FakeAdapterB
 def test_shutdown_calls_the_system_port(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     response = client.post("/api/v1/system/shutdown", headers=CSRF_HEADERS)
 
@@ -215,7 +216,7 @@ def test_reboot_is_409_while_the_update_runner_is_alive(
 ) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     _write_running_update_job(adapters)
     app.state.update_runner_alive.set()
 
@@ -231,7 +232,7 @@ def test_shutdown_is_409_while_the_update_runner_is_alive(
 ) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     _write_running_update_job(adapters)
     app.state.update_runner_alive.set()
 
@@ -251,7 +252,7 @@ def test_reboot_self_heals_and_succeeds_when_a_running_job_has_no_live_runner(
     # GET /update/status already does.
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     _write_running_update_job(adapters)
 
     response = client.post("/api/v1/system/reboot", headers=CSRF_HEADERS)
@@ -270,7 +271,7 @@ def test_reboot_is_allowed_while_an_update_job_is_only_restarting(
     # that is not landing on its own.
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     adapters.state.write_update_state(
         UpdateState(
             latest=None,
@@ -307,7 +308,7 @@ def test_status_maps_adapter_unavailable_to_a_503_envelope(client: TestClient, a
 def test_reboot_maps_adapter_unavailable_to_a_503_envelope(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     adapters.system.raise_on_reboot = AdapterUnavailableError("system_backend_unavailable", "logind down")
 
     response = client.post("/api/v1/system/reboot", headers=CSRF_HEADERS)
@@ -319,7 +320,7 @@ def test_reboot_maps_adapter_unavailable_to_a_503_envelope(client: TestClient, a
 def test_shutdown_maps_adapter_unavailable_to_a_503_envelope(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     adapters.system.raise_on_shutdown = AdapterUnavailableError("system_backend_unavailable", "logind down")
 
     response = client.post("/api/v1/system/shutdown", headers=CSRF_HEADERS)
@@ -356,7 +357,7 @@ def _install_running_app(adapters: FakeAdapterBundle) -> None:
 def _full_login(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
 
 def test_status_running_app_is_null_without_a_session(client: TestClient, adapters: FakeAdapterBundle) -> None:
@@ -372,7 +373,7 @@ def test_status_running_app_is_null_for_an_initial_mode_session(
 ) -> None:
     adapters.identity.identity = Identity(device_id="palmimo-042", initial_password="sticker")
     adapters.saved_networks.save("home", "", first=False)
-    login = client.post("/api/v1/auth/login", json={"password": "sticker"}, headers=CSRF_HEADERS)
+    login = login_session(client, "sticker")
     assert login.json()["mode"] == "initial"
     _install_running_app(adapters)
 

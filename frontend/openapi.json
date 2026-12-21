@@ -25,6 +25,181 @@
         "title": "AddKeyRequest",
         "type": "object"
       },
+      "AppDataContentResponse": {
+        "properties": {
+          "binary": {
+            "title": "Binary",
+            "type": "boolean"
+          },
+          "image_too_large": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Too Large"
+          },
+          "image_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "image/png",
+                  "image/jpeg",
+                  "image/gif",
+                  "image/webp"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Type"
+          },
+          "limited": {
+            "title": "Limited",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "binary",
+          "limited"
+        ],
+        "title": "AppDataContentResponse",
+        "type": "object"
+      },
+      "AppDataEntriesResponse": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AppDataEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "path",
+          "entries",
+          "truncated"
+        ],
+        "title": "AppDataEntriesResponse",
+        "type": "object"
+      },
+      "AppDataEntry": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "file",
+              "dir",
+              "symlink",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "modified_at": {
+            "title": "Modified At",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "openable": {
+            "title": "Openable",
+            "type": "boolean"
+          },
+          "readable": {
+            "title": "Readable",
+            "type": "boolean"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "size",
+          "modified_at",
+          "readable",
+          "openable"
+        ],
+        "title": "AppDataEntry",
+        "type": "object"
+      },
+      "AppDataUsageResponse": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "unreadable_dirs": {
+            "title": "Unreadable Dirs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "bytes",
+          "truncated",
+          "unreadable_dirs",
+          "files"
+        ],
+        "title": "AppDataUsageResponse",
+        "type": "object"
+      },
       "AppDetailResponse": {
         "properties": {
           "autostart": {
@@ -909,12 +1084,19 @@
             "title": "Mode",
             "type": "string"
           },
+          "session_token": {
+            "title": "Session Token",
+            "type": "string"
+          },
           "status": {
             "default": "ok",
             "title": "Status",
             "type": "string"
           }
         },
+        "required": [
+          "session_token"
+        ],
         "title": "ChangePasswordResponse",
         "type": "object"
       },
@@ -1600,6 +1782,10 @@
             "title": "Mode",
             "type": "string"
           },
+          "session_token": {
+            "title": "Session Token",
+            "type": "string"
+          },
           "status": {
             "default": "ok",
             "title": "Status",
@@ -1607,7 +1793,8 @@
           }
         },
         "required": [
-          "mode"
+          "mode",
+          "session_token"
         ],
         "title": "LoginResponse",
         "type": "object"
@@ -4155,6 +4342,263 @@
         ]
       }
     },
+    "/api/v1/apps/{id}/data/content": {
+      "get": {
+        "operationId": "get_app_data_content_api_v1_apps__id__data_content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "bytes",
+            "required": false,
+            "schema": {
+              "default": 65536,
+              "maximum": 1048576,
+              "minimum": 1,
+              "title": "Bytes",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDataContentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Content",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/download": {
+      "get": {
+        "operationId": "download_app_data_api_v1_apps__id__data_download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download App Data",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/entries": {
+      "get": {
+        "operationId": "get_app_data_entries_api_v1_apps__id__data_entries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDataEntriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Entries",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/image": {
+      "get": {
+        "operationId": "get_app_data_image_api_v1_apps__id__data_image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/gif": {},
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Image",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/data/usage": {
+      "get": {
+        "operationId": "get_app_data_usage_api_v1_apps__id__data_usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDataUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Data Usage",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/v1/apps/{name}": {
       "delete": {
         "description": "Start deleting an app: remove it from the ledger, then move its files to ``.trash/`` and remove them.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 ``update_in_progress`` /\n        409 ``app_job_in_progress`` / 409 ``app_running`` (the app must\n        be stopped first).",
@@ -4636,7 +5080,7 @@
     },
     "/api/v1/apps/{name}/start": {
       "post": {
-        "description": "Accept a start job after synchronous prechecks and display release.\n\nPrecheck refusals return 404 or 409. Failures after acceptance are recorded on the job.",
+        "description": "Accept a start job after synchronous prechecks and display release.\n\nFailures after acceptance are recorded on the job.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 for precheck refusals\n        (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,\n        ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,\n        ``params_invalid``, ``venv_missing``, ``platform_not_ready``,\n        ``app_data_unavailable``).",
         "operationId": "start_app_endpoint_api_v1_apps__name__start_post",
         "parameters": [
           {
@@ -4825,7 +5269,7 @@
     },
     "/api/v1/auth/change-password": {
       "post": {
-        "description": "Change the Portal password, from either an initial or a full session.\n\nThis and ``POST /logout`` are the only authenticated endpoints reachable\nwhile the session's mode is ``\"initial\"`` --\n:func:`~palmimo_portal.api.deps.require_full_session`, applied\neverywhere else, is deliberately not applied here.\n\n- **From an initial session**: no ``current_password`` check --\n  ``auth.json`` is *created* for the first time\n  (:func:`~palmimo_portal.core.auth.change_password_from_initial`, same\n  exclusive-create machinery as ``POST /setup``, so two concurrent\n  requests from two initial sessions cannot both win). The login rate\n  limiter is not touched on this path: an initial session already\n  proved sticker-password knowledge at login, the sticker password\n  crosses the same plain-HTTP LAN hop either way, and this endpoint is\n  the only action an initial session can take -- re-verifying here\n  would only let a stolen initial-mode cookie burn the shared login\n  budget.\n- **From a full session**: ``current_password`` checks against the\n  stored hash and shares :class:`~palmimo_portal.core.auth.LoginRateLimiter`\n  with ``POST /login`` (same instance, budget, lockout) -- a stolen\n  full session cookie must not hand an attacker an unlimited oracle to\n  brute-force the current password; ``auth.json`` is rotated in place\n  (:func:`~palmimo_portal.core.auth.change_password_from_full`).\n\nEither way a fresh full-mode session is issued, so the caller need not\nlog in again -- required for the initial-to-full transition, since\nWi-Fi endpoints are session-gated even while unprovisioned on an\nidentity-carrying device (see\n:func:`~palmimo_portal.api.deps.require_wifi_access`).\n\nRaises:\n    PortalError: 409 ``auth_state_corrupt`` if ``auth.json`` is corrupt,\n        or (initial session only) if the identity file backing the\n        session has since disappeared; 503 ``identity_unavailable`` if\n        the identity file could not be read (initial session only);\n        409 ``auth_change_conflict`` if a concurrent change from\n        another initial session already won the race to create\n        ``auth.json`` (initial session only); 401\n        ``invalid_current_password`` (full session only) if\n        ``current_password`` is missing or wrong -- checked before\n        ``try_attempt()`` when missing, so a malformed request doesn't\n        spend budget; 429 ``auth_rate_limited`` while locked out (full\n        session only); 409 ``auth_not_set`` (full session only) if\n        ``auth.json`` is deleted between the mode check and the verify\n        call running (a race, not reachable from a normal request);\n        409 ``auth_change_in_progress`` (full session only) if a\n        concurrent full-mode change is already holding\n        :meth:`~palmimo_portal.ports.StateStore.lock_auth` past its\n        timeout.",
+        "description": "Change the Portal password, from either an initial or a full session.\n\nThis and ``POST /logout`` are the only authenticated endpoints reachable\nwhile the session's mode is ``\"initial\"`` --\n:func:`~palmimo_portal.api.deps.require_full_session`, applied\neverywhere else, is deliberately not applied here.\n\n- **From an initial session**: no ``current_password`` check --\n  ``auth.json`` is *created* for the first time\n  (:func:`~palmimo_portal.core.auth.change_password_from_initial`, same\n  exclusive-create machinery as ``POST /setup``, so two concurrent\n  requests from two initial sessions cannot both win). The login rate\n  limiter is not touched on this path: an initial session already\n  proved sticker-password knowledge at login, the sticker password\n  crosses the same plain-HTTP LAN hop either way, and this endpoint is\n  the only action an initial session can take -- re-verifying here\n  would only let a stolen initial-mode cookie burn the shared login\n  budget.\n- **From a full session**: ``current_password`` checks against the\n  stored hash and shares :class:`~palmimo_portal.core.auth.LoginRateLimiter`\n  with ``POST /login`` (same instance, budget, lockout) -- a stolen\n  full session cookie must not hand an attacker an unlimited oracle to\n  brute-force the current password; ``auth.json`` is rotated in place\n  (:func:`~palmimo_portal.core.auth.change_password_from_full`).\n\nEither way a fresh full-mode cookie and header token are issued, so the caller need not\nlog in again -- required for the initial-to-full transition, since\nWi-Fi endpoints are session-gated even while unprovisioned on an\nidentity-carrying device (see\n:func:`~palmimo_portal.api.deps.require_wifi_access`).\n\nRaises:\n    PortalError: 409 ``auth_state_corrupt`` if ``auth.json`` is corrupt,\n        or (initial session only) if the identity file backing the\n        session has since disappeared; 503 ``identity_unavailable`` if\n        the identity file could not be read (initial session only);\n        409 ``auth_change_conflict`` if a concurrent change from\n        another initial session already won the race to create\n        ``auth.json`` (initial session only); 401\n        ``invalid_current_password`` (full session only) if\n        ``current_password`` is missing or wrong -- checked before\n        ``try_attempt()`` when missing, so a malformed request doesn't\n        spend budget; 429 ``auth_rate_limited`` while locked out (full\n        session only); 409 ``auth_not_set`` (full session only) if\n        ``auth.json`` is deleted between the mode check and the verify\n        call running (a race, not reachable from a normal request);\n        409 ``auth_change_in_progress`` (full session only) if a\n        concurrent full-mode change is already holding\n        :meth:`~palmimo_portal.ports.StateStore.lock_auth` past its\n        timeout.",
         "operationId": "change_password_endpoint_api_v1_auth_change_password_post",
         "requestBody": {
           "content": {
@@ -4867,7 +5311,7 @@
     },
     "/api/v1/auth/login": {
       "post": {
-        "description": "Verify the password and, on success, issue a session cookie.\n\nChecks against ``auth.json`` (mode ``\"full\"``) when a password has been\nset, or the identity file's sticker password (mode ``\"initial\"``) when one\nhasn't but an identity file is present -- see\n:func:`~palmimo_portal.core.identity.compute_auth_state`. Response\n``mode`` lets the frontend route straight to change-password after an\ninitial-mode login. Fixed rate limit: 5 failures locks attempts out for\n60s (see :class:`~palmimo_portal.core.auth.LoginRateLimiter`), regardless\nof which mode was checked.\n\nRaises:\n    PortalError: 409 ``auth_state_corrupt`` if ``auth.json`` exists but\n        cannot be read (see :func:`setup`); 429 ``auth_rate_limited``\n        while locked out; 401 ``invalid_credentials`` on a wrong\n        password; 409 ``auth_not_set`` if no password has been set yet\n        and no identity file is present either (the DIY out-of-box\n        state -- ``POST /setup`` first), or if ``auth.json`` is\n        deleted between the classification above and the verify call\n        running (a race, not reachable from a normal request); 503\n        ``identity_unavailable`` if the identity file could not be\n        read (see :func:`setup`).",
+        "description": "Verify the password and issue a cookie with its matching header token.\n\nChecks against ``auth.json`` (mode ``\"full\"``) when a password has been\nset, or the identity file's sticker password (mode ``\"initial\"``) when one\nhasn't but an identity file is present -- see\n:func:`~palmimo_portal.core.identity.compute_auth_state`. Response\n``mode`` lets the frontend route straight to change-password after an\ninitial-mode login. Fixed rate limit: 5 failures locks attempts out for\n60s (see :class:`~palmimo_portal.core.auth.LoginRateLimiter`), regardless\nof which mode was checked.\n\nRaises:\n    PortalError: 409 ``auth_state_corrupt`` if ``auth.json`` exists but\n        cannot be read (see :func:`setup`); 429 ``auth_rate_limited``\n        while locked out; 401 ``invalid_credentials`` on a wrong\n        password; 409 ``auth_not_set`` if no password has been set yet\n        and no identity file is present either (the DIY out-of-box\n        state -- ``POST /setup`` first), or if ``auth.json`` is\n        deleted between the classification above and the verify call\n        running (a race, not reachable from a normal request); 503\n        ``identity_unavailable`` if the identity file could not be\n        read (see :func:`setup`).",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -4909,7 +5353,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Clear the session cookie.\n\nCookie deletion only, not server-side revocation -- there is no session\ntable; a session is a signed, timestamped token verified purely from the\nsigning key. A token copied off this browser before logout stays valid\nuntil it expires (:data:`SESSION_MAX_AGE_SECONDS`) or the signing key\nrotates (only :func:`change_password` does that). Deliberate trade-off:\nno server-side session store on a single-account device with no\ndatabase of its own.",
+        "description": "Clear the session cookie. A copied pair remains valid until expiry or key rotation.",
         "operationId": "logout_api_v1_auth_logout_post",
         "responses": {
           "200": {

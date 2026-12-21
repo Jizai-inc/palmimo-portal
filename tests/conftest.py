@@ -22,6 +22,7 @@ from typing import cast
 
 import pytest
 from fastapi import FastAPI
+from httpx import Response
 from starlette.testclient import TestClient
 
 from palmimo_portal.api.app import create_app
@@ -29,7 +30,14 @@ from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
+
+
+def login_session(client: TestClient, password: str) -> Response:
+    response = client.post("/api/v1/auth/login", json={"password": password}, headers=CSRF_HEADERS)
+    assert response.status_code == 200
+    client.headers["X-Palmimo-Session"] = response.json()["session_token"]
+    return response
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

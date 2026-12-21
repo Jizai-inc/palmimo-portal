@@ -78,6 +78,18 @@ CURRENT_BUNDLE_DIRNAME = "current"
 STAGING_DIRNAME = "staging"
 
 
+def _cleanup_staging(staging_parent: Path) -> None:
+    shutil.rmtree(staging_parent, ignore_errors=True)
+    try:
+        staging_parent.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        logger.warning("app-platform: could not check staging cleanup at %s (%s)", staging_parent, error)
+    else:
+        logger.warning("app-platform: staging cleanup left %s", staging_parent)
+
+
 def parse_manifest(bundle_dir: Path) -> PlatformManifest:
     """Read and validate ``<bundle_dir>/manifest.json``.
 
@@ -438,15 +450,15 @@ class PlatformUpdateRunner:
             manifest = parse_manifest(bundle_dir)
         except ValueError as error:
             fail("preflight", str(error))
-            shutil.rmtree(staging_parent, ignore_errors=True)
+            _cleanup_staging(staging_parent)
             return False
         if manifest.reflash_required:
             fail("preflight", "reflash_required")
-            shutil.rmtree(staging_parent, ignore_errors=True)
+            _cleanup_staging(staging_parent)
             return False
         if not portal_satisfies_requirement(self._portal_installed_version, manifest.requires_portal):
             fail("preflight", "portal_too_old")
-            shutil.rmtree(staging_parent, ignore_errors=True)
+            _cleanup_staging(staging_parent)
             return False
 
         on_step("install")
@@ -454,7 +466,7 @@ class PlatformUpdateRunner:
             self._platform_port.install(bundle_dir)
         except PlatformCommandError as error:
             fail("install", str(error))
-            shutil.rmtree(staging_parent, ignore_errors=True)
+            _cleanup_staging(staging_parent)
             return False
 
         on_step("verify")
@@ -462,11 +474,11 @@ class PlatformUpdateRunner:
             diffs = self._platform_port.verify(bundle_dir)
         except PlatformCommandError as error:
             fail("verify", str(error))
-            shutil.rmtree(staging_parent, ignore_errors=True)
+            _cleanup_staging(staging_parent)
             return False
         if diffs:
             fail("verify", f"{len(diffs)} difference(s) after install")
-            shutil.rmtree(staging_parent, ignore_errors=True)
+            _cleanup_staging(staging_parent)
             return False
 
         on_step("record")
@@ -474,12 +486,12 @@ class PlatformUpdateRunner:
             self._platform_port.record(bundle_dir, sha)
         except PlatformCommandError as error:
             fail("record", str(error))
-            shutil.rmtree(staging_parent, ignore_errors=True)
+            _cleanup_staging(staging_parent)
             return False
 
         self.run_display_firmware(on_step)
         self._state.write_platform_update_state(mark_done(self._state.read_platform_update_state(), time.time()))
-        shutil.rmtree(staging_parent, ignore_errors=True)
+        _cleanup_staging(staging_parent)
 
         if manifest.restart_portal:
             on_step("restart")

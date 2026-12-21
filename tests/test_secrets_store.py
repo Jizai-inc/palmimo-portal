@@ -6,7 +6,10 @@ from the contract the real adapter enforces.
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -71,3 +74,44 @@ def test_delete_bindings_removes_every_binding_for_app(store: SecretsStore) -> N
     store.delete_bindings("palmimo-teleop")
 
     assert store.read_bindings("palmimo-teleop") == {}
+
+
+def test_deleting_stale_bindings_preserves_a_concurrent_update(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = JsonSecretsStore(tmp_path / "secrets")
+    store.set_secret("KEY", "value")
+    store.write_bindings("zip.reinstalled", {"KEY": "KEY"})
+    paused = threading.Event()
+    updating = threading.Event()
+    release = threading.Event()
+    read_json = store._read_json
+
+    def pause_after_read(path: Path, *, key: str) -> dict[str, Any]:
+        bindings = read_json(path, key=key)
+        if key == "bindings" and threading.current_thread().name == "reinstall":
+            paused.set()
+            assert release.wait(timeout=5)
+        return bindings
+
+    def delete() -> None:
+        threading.current_thread().name = "reinstall"
+        store.delete_bindings("zip.reinstalled")
+
+    def update() -> None:
+        updating.set()
+        store.write_bindings("zip.other", {"KEY": "KEY"})
+
+    monkeypatch.setattr(store, "_read_json", pause_after_read)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deletion = pool.submit(delete)
+        try:
+            assert paused.wait(timeout=5)
+            update_result = pool.submit(update)
+            assert updating.wait(timeout=5)
+            wait([update_result], timeout=0.25)
+        finally:
+            release.set()
+        deletion.result(timeout=5)
+        update_result.result(timeout=5)
+
+    assert store.read_bindings("zip.reinstalled") == {}
+    assert store.read_bindings("zip.other") == {"KEY": "KEY"}

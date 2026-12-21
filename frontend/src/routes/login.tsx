@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useGetStatusApiV1SystemStatusGet } from "@/api/generated/system/system";
 import { AuthShell } from "@/components/AuthShell";
 import { LoginPanel } from "@/components/LoginPanel";
+import { validateAuthRedirectSearch } from "@/lib/authGate";
 
 /**
  * Password login -- reached whenever the guard's session probe
@@ -13,12 +14,14 @@ import { LoginPanel } from "@/components/LoginPanel";
  * components/LoginPanel.test.tsx.
  */
 export const Route = createFileRoute("/login")({
+  validateSearch: validateAuthRedirectSearch,
   component: LoginScreen,
 });
 
 function LoginScreen() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { redirect } = Route.useSearch();
   const { data: status } = useGetStatusApiV1SystemStatusGet();
   const isSticker = status?.auth_state === "initial";
 
@@ -30,10 +33,11 @@ function LoginScreen() {
       <LoginPanel
         onLoggedIn={(mode, connected) => {
           if (mode === "initial") {
-            void navigate({ to: "/change-password" });
+            void navigate({ to: "/change-password", search: { redirect } });
             return;
           }
-          void navigate({ to: connected ? "/home" : "/wifi" });
+          if (connected && redirect) void navigate({ href: redirect, replace: true });
+          else void navigate({ to: connected ? "/home" : "/wifi" });
         }}
         onForgotPassword={() => void navigate({ to: "/reset-login" })}
       />

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
+from palmimo_portal.core.app_data import app_data_supported
 from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
 from palmimo_portal.core.display_firmware_activity import DisplayFirmwareActivity
@@ -138,6 +139,11 @@ class VenvMissingError(AppStartError):
 class PlatformNotReadyError(AppStartError):
     def __init__(self) -> None:
         super().__init__("platform_not_ready")
+
+
+class AppDataUnavailableError(AppStartError):
+    def __init__(self) -> None:
+        super().__init__("app_data_unavailable")
 
 
 @dataclass(frozen=True)
@@ -279,6 +285,7 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
             env[request_name] = value
     env["PALMIMO_SERVICE_NAME"] = record.id
 
+    _prepare_app_data(deps.apps_job_ctx, name, repair=False)
     devices = sorted(manifest.devices)
     return _StartPlan(
         record=record,
@@ -289,6 +296,16 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
         layout=layout,
         devices=devices,
     )
+
+
+def _prepare_app_data(ctx: AppsJobContext, name: str, *, repair: bool) -> None:
+    if app_data_supported(ctx):
+        try:
+            ctx.app_data_port.prepare(ctx.app_data_dir / name, repair=repair)
+        except OSError as error:
+            if repair:
+                logger.warning("apps: app data unavailable name=%s: %s", name, error)
+            raise AppDataUnavailableError() from error
 
 
 @dataclass(frozen=True)
@@ -453,6 +470,7 @@ def _continue_start_locked(
             "app restore display maintenance failed app=%s code=%s params=%s", name, error.code, error.params
         )
     on_step("launch")
+    _prepare_app_data(deps.apps_job_ctx, name, repair=True)
     device_specs = [spec for device in plan.devices for spec in DEVICE_ALLOW_SPECS[device]]
     try:
         deps.run_dir.write(

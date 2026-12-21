@@ -1844,7 +1844,9 @@ class DisplayToolError(Exception):
 
 
 class DisplayAssetConverterPort(Protocol):
-    def convert(self, src: Path, dst: Path) -> DisplayAssetConversion: ...
+    def convert(self, src: Path, dst: Path, *, max_output_bytes: int | None = None) -> DisplayAssetConversion:
+        """Raise DisplayBusyError if conversion would write beyond max_output_bytes."""
+        ...
 
     def inspect(self, path: Path) -> DisplayAssetConversion: ...
 
@@ -1872,6 +1874,8 @@ class DisplayAssetPreview:
 
 
 class DisplayAssetPreviewsPort(Protocol):
+    def startup(self) -> None: ...
+
     def shutdown(self) -> None: ...
 
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview: ...

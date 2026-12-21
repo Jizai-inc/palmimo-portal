@@ -11,10 +11,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from palmimo_portal.adapters.display_assets import _read_regular, valid_asset_name
-from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.ports import (
     DISPLAY_ASSET_SOURCE_MAX_BYTES,
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
@@ -53,7 +51,7 @@ class DisplayAssetPreviews:
     _entries: dict[str, _PreviewEntry] = field(default_factory=dict, init=False)
     _pending_cleanup: dict[str, dict[Path, int]] = field(default_factory=dict, init=False)
     _cleanup_retry_at: float | None = field(default=None, init=False)
-    _reservations: set[str] = field(default_factory=set, init=False)
+    _reservations: dict[str, int] = field(default_factory=dict, init=False)
     _timer: threading.Timer | None = field(default=None, init=False)
     _timer_deadline: float | None = field(default=None, init=False)
     _closed: bool = field(default=False, init=False)
@@ -87,6 +85,12 @@ class DisplayAssetPreviews:
                 if re.match(r"\.[0-9a-f]{32}(?:-|\.)", path.name):
                     path.unlink()
         self._initialized = True
+
+    def startup(self) -> None:
+        with self._lock:
+            self._closed = False
+            self._sweep(self.monotonic())
+            self._schedule_sweep()
 
     def shutdown(self) -> None:
         with self._lock:
@@ -126,22 +130,48 @@ class DisplayAssetPreviews:
         self._timer = timer
         timer.start()
 
-    def _reserve(self, token: str, source_size: int) -> None:
+    def _reserve(self, token: str, source_size: int) -> int:
         with self._lock:
             self._prepare()
             self._sweep(self.monotonic())
             try:
-                if self._closed or (self._pending_cleanup and source_size > self._available_bytes()):
+                if self._closed or source_size >= PREVIEW_MAX_BYTES:
                     raise DisplayBusyError()
                 # A conversion can leave files behind even when no token is published.
-                while len(self._entries) + len(self._pending_cleanup) + len(self._reservations) >= PREVIEW_MAX_COUNT:
-                    oldest = next((token for token in self._entries if token not in self._leased), None)
-                    if oldest is None:
+                while (
+                    len(self._entries) + len(self._pending_cleanup) + len(self._reservations) >= PREVIEW_MAX_COUNT
+                    or self._available_bytes() <= source_size
+                ):
+                    if not self._evict_oldest():
                         raise DisplayBusyError()
-                    self._delete(oldest)
-                self._reservations.add(token)
+                # Leave room for a second conversion when the cache is empty.
+                output_limit = min(self._available_bytes() - source_size, max(1, PREVIEW_MAX_BYTES // 2 - source_size))
+                self._reservations[token] = source_size + output_limit
+                return output_limit
             finally:
                 self._schedule_sweep()
+
+    def _grow_reservation(self, token: str, output_limit: int) -> int:
+        with self._lock:
+            try:
+                if self._closed:
+                    raise DisplayBusyError()
+                while self._evict_oldest():
+                    pass
+                additional_bytes = self._available_bytes()
+                if additional_bytes <= 0:
+                    raise DisplayBusyError()
+                self._reservations[token] += additional_bytes
+                return output_limit + additional_bytes
+            finally:
+                self._schedule_sweep()
+
+    def _evict_oldest(self) -> bool:
+        oldest = next((token for token in self._entries if token not in self._leased), None)
+        if oldest is None:
+            return False
+        self._delete(oldest)
+        return True
 
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
         suffix = suffix.lower()
@@ -158,27 +188,29 @@ class DisplayAssetPreviews:
         token = secrets.token_hex(16)
         destination = self.directory / f"{token}.bin"
         original = self.directory / f"{token}{suffix}"
-        self._reserve(token, len(content))
+        limit = self._reserve(token, len(content))
         try:
-            with TemporaryDirectory(dir=self.directory) as work:
-                source = Path(work) / f"source{suffix}"
-                source.write_bytes(content)
-                conversion = self.converter.convert(source, destination)
-                if conversion.ok:
-                    source.replace(original)
+            original.write_bytes(content)
+            try:
+                conversion = self.converter.convert(original, destination, max_output_bytes=limit)
+            except DisplayBusyError:
+                try:
+                    destination.unlink(missing_ok=True)
+                except OSError as error:
+                    raise DisplayBusyError() from error
+                limit = self._grow_reservation(token, limit)
+                conversion = self.converter.convert(original, destination, max_output_bytes=limit)
             preview = DisplayAssetPreview(token, name, destination, conversion, original)
             if conversion.ok:
                 converted_size = destination.stat().st_size
                 source_size = original.stat().st_size
-                size = converted_size + source_size
-                if size > PREVIEW_MAX_BYTES:
-                    raise DisplayAssetConversionError(name, ())
                 with self._lock:
-                    self._make_room(size)
+                    if self._closed or converted_size + source_size > self._reservations[token]:
+                        raise DisplayBusyError()
                     self._entries[token] = _PreviewEntry(
                         preview, self.monotonic() + PREVIEW_TTL_SECONDS, converted_size, source_size
                     )
-                    self._reservations.remove(token)
+                    del self._reservations[token]
                     self._schedule_sweep()
             else:
                 self._discard_unpublished(token, destination, original)
@@ -190,27 +222,18 @@ class DisplayAssetPreviews:
     def _discard_unpublished(self, token: str, destination: Path, original: Path) -> None:
         with self._lock:
             self._entries.pop(token, None)
-            self._reservations.discard(token)
+            self._reservations.pop(token, None)
             self._unlink(token, destination)
             self._unlink(token, original)
             self._schedule_sweep()
 
     def _available_bytes(self) -> int:
-        return PREVIEW_MAX_BYTES - sum(sum(files.values()) for files in self._pending_cleanup.values())
-
-    def _make_room(self, size: int) -> None:
-        self._sweep(self.monotonic())
-        while True:
-            available = self._available_bytes()
-            if self._closed or size > available:
-                raise DisplayBusyError()
-            if size + sum(entry.size for entry in self._entries.values()) <= available:
-                return
-            oldest = next((token for token in self._entries if token not in self._leased), None)
-            if oldest is None:
-                self._lock.wait()
-            else:
-                self._delete(oldest)
+        return (
+            PREVIEW_MAX_BYTES
+            - sum(sum(files.values()) for files in self._pending_cleanup.values())
+            - sum(entry.size for entry in self._entries.values())
+            - sum(self._reservations.values())
+        )
 
     def _sweep(self, now: float, *, retry_cleanup: bool = True) -> None:
         if retry_cleanup:

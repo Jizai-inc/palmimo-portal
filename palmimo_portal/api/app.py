@@ -497,6 +497,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     done/failed decision. A no-op, safe unconditionally, on every other boot.
     """
     adapters: AdapterBundle = app.state.adapters
+    adapters.display_previews.startup()
     app.state.startup_recovery_complete.clear()
     app.state.deferred_startup = DeferredStartup()
     startup_generation = app.state.deferred_startup.generation()

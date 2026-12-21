@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
+from palmimo_portal.adapters.display_assets import DisplayAssetConverter
 from palmimo_portal.adapters.display_previews import DisplayAssetPreviews
-from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.ports import DisplayAssetConversion, DisplayBusyError
 from palmimo_portal.testing.fakes import FakeClockPort, FakeDisplayAssetConverterPort, FakeDisplayAssetPreviews
 
@@ -64,7 +66,7 @@ def test_preview_rejects_a_single_result_over_the_storage_limit(tmp_path: Path, 
         else FakeDisplayAssetPreviews(converter, FakeClockPort().monotonic)
     )
 
-    with pytest.raises(DisplayAssetConversionError):
+    with pytest.raises(DisplayBusyError):
         store.create("happy", b"source", ".json")
 
     if backend == "disk":
@@ -331,3 +333,60 @@ def test_preview_count_includes_failed_cleanup_until_retry(tmp_path: Path, monke
 
     assert store.create("happy", b"new", ".json").conversion.ok
     assert not any(path.exists() for path in paths)
+
+
+def test_preview_evicts_before_writing_concurrent_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("palmimo_portal.adapters.display_previews.PREVIEW_MAX_BYTES", 64)
+    entered = threading.Barrier(3)
+    release = threading.Event()
+
+    class Converter(FakeDisplayAssetConverterPort):
+        def convert_in_memory(self, src: Path, dst: Path) -> DisplayAssetConversion:
+            if src.read_bytes().startswith(b"upload"):
+                entered.wait(2)
+                assert release.wait(5)
+            return super().convert_in_memory(src, dst)
+
+    store = DisplayAssetPreviews(tmp_path / "previews", Converter())
+    try:
+        for _ in range(3):
+            store.create("happy", b"x" * 20, ".json")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            previews = [pool.submit(store.create, "happy", b"upload" + b"x" * 10, ".json") for _ in range(2)]
+            try:
+                entered.wait(2)
+                volume = sum(path.stat().st_size for path in store.directory.rglob("*") if path.is_file())
+                assert volume <= 64
+            finally:
+                release.set()
+            assert all(preview.result(timeout=2).conversion.ok for preview in previews)
+    finally:
+        store.shutdown()
+
+
+def test_preview_limits_converter_writes_to_reserved_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("palmimo_portal.adapters.display_previews.PREVIEW_MAX_BYTES", 24)
+    tool = tmp_path / "converter"
+    tool.write_text(
+        "#!/bin/sh\nset -e\nprintf '%s' '012345678901234567890123456789' > \"$4\"\n"
+        'printf \'%s\\n\' \'{"ok":true,"kind":"vector","bytes":30,"crc32":"00000000","params":{}}\'\n'
+    )
+    tool.chmod(0o700)
+    output_sizes: list[int] = []
+
+    def run(
+        argv: list[str], *, capture_output: bool, text: Literal[True], timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run(argv, capture_output=capture_output, text=text, timeout=timeout)
+        output_sizes.extend(path.stat().st_size for path in (tmp_path / "previews").glob("*.bin"))
+        return result
+
+    store = DisplayAssetPreviews(tmp_path / "previews", DisplayAssetConverter(tool, run))
+    try:
+        with pytest.raises(DisplayBusyError):
+            store.create("happy", b"input", ".json")
+        assert output_sizes
+        assert max(output_sizes) <= 19
+        assert list(store.directory.iterdir()) == []
+    finally:
+        store.shutdown()

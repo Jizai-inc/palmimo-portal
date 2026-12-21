@@ -466,8 +466,8 @@ class DisplayReconciler:
         tree = ctx.app_dir(app_id)
         if tree.is_symlink():
             raise MissingDisplayAssetError(["installed app tree is a symlink"])
-        project = tree / (validate_git_subdir_shape(record.source.subdir) or "")
         try:
+            project = tree / (validate_git_subdir_shape(record.source.subdir) or "")
             ctx.project_environment.check_project_directory(project, root=ctx.apps_dir)
         except (FileNotFoundError, NotADirectoryError, ValueError) as error:
             raise MissingDisplayAssetError(["installed project is missing"]) from error

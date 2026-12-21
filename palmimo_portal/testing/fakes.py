@@ -23,7 +23,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
-from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
 from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
 from palmimo_portal.core.secrets import normalize_host_owner, validate_secret_name, validate_secret_value
@@ -818,9 +817,11 @@ class FakeDisplayAssetConverterPort(DisplayAssetConverterPort):
     inspect_calls: list[Path] = field(default_factory=list)
     error: Exception | None = None
 
-    def convert(self, src: Path, dst: Path) -> DisplayAssetConversion:
+    def convert(self, src: Path, dst: Path, *, max_output_bytes: int | None = None) -> DisplayAssetConversion:
         result = self.convert_in_memory(src, dst)
         if result.ok:
+            if max_output_bytes is not None and len(self.content) > max_output_bytes:
+                raise DisplayBusyError()
             dst.write_bytes(self.content)
         return result
 
@@ -850,6 +851,9 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
         default_factory=lambda: threading.BoundedSemaphore(2), init=False
     )
 
+    def startup(self) -> None:
+        pass
+
     def shutdown(self) -> None:
         pass
 
@@ -871,7 +875,7 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
             converted = self.converter.content
             size = len(converted) + len(content)
             if size > PREVIEW_MAX_BYTES:
-                raise DisplayAssetConversionError(name, ())
+                raise DisplayBusyError()
             with self._lock:
                 self._make_room(size)
                 self._entries[token] = (preview, self.monotonic() + PREVIEW_TTL_SECONDS, converted, content)

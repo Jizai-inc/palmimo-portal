@@ -251,10 +251,10 @@ def test_asset_stage_only_locks_status_and_replace(
     events: list[str] = []
     convert = adapters.asset_converter.convert
 
-    def convert_asset(src: Path, dst: Path) -> DisplayAssetConversion:
+    def convert_asset(src: Path, dst: Path, *, max_output_bytes: int | None = None) -> DisplayAssetConversion:
         with adapters.state.lock_run():
             events.append("convert")
-        return convert(src, dst)
+        return convert(src, dst, max_output_bytes=max_output_bytes)
 
     adapters.asset_converter.convert = convert_asset  # type: ignore[method-assign]
 
@@ -1786,3 +1786,21 @@ def test_manifest_snapshot_ignores_translations_through_a_project_symlink(env: A
     tree.symlink_to(moved, target_is_directory=True)
 
     assert read_manifest_for_app(replace(ctx, app_environment=AppEnvironment()), record).translations == {}
+
+
+@pytest.mark.parametrize("subdir", ["/unexpected", "../unexpected"])
+def test_reconcile_marks_an_invalid_stored_subdir_unfixable(asset_app: FastAPI, env: AssetEnv, subdir: str) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    state = adapters.state.read_apps_state()
+    record = state.apps[APP_ID]
+    adapters.state.write_apps_state(
+        replace(state, apps={APP_ID: replace(record, source=replace(record.source, subdir=subdir))})
+    )
+
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+
+    result = reconciler.state_of(APP_ID)
+    assert (result.state, result.kind) == ("unfixable", "missing")

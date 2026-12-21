@@ -6,8 +6,10 @@ import json
 import logging
 import os
 import re
+import signal
 import stat
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -22,6 +24,7 @@ from palmimo_portal.ports import (
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     DisplayAssetConversion,
     DisplayAssetMessage,
+    DisplayBusyError,
     DisplayFirmwareNeed,
     DisplayToolError,
 )
@@ -308,22 +311,41 @@ def _messages(payload: object) -> tuple[DisplayAssetMessage, ...]:
     return tuple(messages)
 
 
+# Set the limit in a fresh interpreter rather than using preexec_fn in a threaded process.
+_LIMIT_OUTPUT = """
+import os, resource, signal, sys
+limit = int(sys.argv[1])
+_, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+if hard != resource.RLIM_INFINITY:
+    limit = min(limit, hard)
+resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+
+
 @dataclass
 class DisplayAssetConverter:
     tool: Path = Path("/usr/local/libexec/palmimo/palmimo-display-assets")
     runner: object = field(default=subprocess.run)
 
-    def convert(self, src: Path, dst: Path) -> DisplayAssetConversion:
-        return self._run(["convert", str(src), "-o", str(dst), "--json"])
+    def convert(self, src: Path, dst: Path, *, max_output_bytes: int | None = None) -> DisplayAssetConversion:
+        argv = [str(self.tool), "convert", str(src), "-o", str(dst), "--json"]
+        if max_output_bytes is not None:
+            argv = [sys.executable, "-I", "-c", _LIMIT_OUTPUT, str(max_output_bytes), *argv]
+        return self._run(argv, output_limit=(dst, max_output_bytes) if max_output_bytes is not None else None)
 
     def inspect(self, path: Path) -> DisplayAssetConversion:
-        return self._run(["inspect", str(path), "--json"])
+        return self._run([str(self.tool), "inspect", str(path), "--json"])
 
-    def _run(self, arguments: list[str]) -> DisplayAssetConversion:
+    def _run(self, argv: list[str], *, output_limit: tuple[Path, int] | None = None) -> DisplayAssetConversion:
         try:
-            process = self.runner(  # type: ignore[operator]
-                [str(self.tool), *arguments], capture_output=True, text=True, timeout=60.0
-            )
+            process = self.runner(argv, capture_output=True, text=True, timeout=60.0)  # type: ignore[operator]
+            if output_limit is not None and process.returncode:
+                dst, limit = output_limit
+                if process.returncode == -signal.SIGXFSZ or (dst.is_file() and dst.stat().st_size >= limit):
+                    raise DisplayBusyError()
             if process.returncode not in (0, 2):
                 raise ValueError(process.stderr or f"converter exited {process.returncode}")
             if len(process.stdout.strip().splitlines()) != 1:

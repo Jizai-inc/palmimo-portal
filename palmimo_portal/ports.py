@@ -1881,7 +1881,7 @@ class DisplaySyncPort(Protocol):
 
 class AppEnvironmentPort(Protocol):
     def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
-        """Raise OSError on an unreadable declaration in strict mode, otherwise fall back to protocol 1."""
+        """Strict mode propagates transient I/O errors. Invalid declarations fall back to protocol 1."""
         ...
 
 

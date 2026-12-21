@@ -384,7 +384,7 @@ def _plan_start(deps: StartDeps, name: str, *, host: str, origin: StartOrigin) -
     except DisplayAssetsPendingError:
         reconciler = deps.apps_job_ctx.display_reconcile
         if reconciler is not None:
-            reconciler.request({name})
+            reconciler.request({name}, coalesce=True)
         raise
     assets = []
     for asset_name, asset in plan.manifest.assets.items():

@@ -506,3 +506,47 @@ def test_recovery_firmware_writes_block_power_and_release_on_every_exit(
                 release.set()
                 work.result(timeout=5)
         assert client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS).status_code == 200
+
+
+@pytest.mark.parametrize("candidate", ["autostart", "preempted"])
+def test_camera_only_app_does_not_choose_initial_display_protocol(startup_app: FastAPI, candidate: str) -> None:
+    adapters: FakeAdapterBundle = startup_app.state.adapters
+    adapters.app_environment.display_firmware_need = "1"
+    install(startup_app, "camera", auto=candidate == "autostart", display=False)
+    project = startup_app.state.apps_job_context.app_dir("camera")
+    manifest = project / "palmimo.toml"
+    manifest.write_text(manifest.read_text().replace("devices=[]", 'devices=["camera"]'))
+    if candidate == "preempted":
+        adapters.state.write_preempted_app(PreemptedApp("camera", "wifi-setup"))
+    with TestClient(startup_app):
+        assert adapters.platform.desire_display_firmware_calls[0] == (2, "initial")
+
+
+def test_manual_stop_during_initial_selection_cancels_startup(
+    startup_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapters: FakeAdapterBundle = startup_app.state.adapters
+    install(startup_app, "auto", auto=True)
+    startup_app.state.settings = replace(startup_app.state.settings, startup_run_in_thread=True)
+    entered, release = threading.Event(), threading.Event()
+
+    def preempted() -> None:
+        if threading.current_thread().name == "palmimo-portal-startup" and not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+        return None
+
+    monkeypatch.setattr(adapters.state, "read_preempted_app", preempted)
+    with TestClient(startup_app) as client:
+        try:
+            assert entered.wait(3)
+            client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+            adapters.saved_networks.save("home", "", first=False)
+            login_session(client, "hunter2")
+            result = client.post("/api/v1/apps/auto/stop", headers=CSRF_HEADERS)
+            assert result.status_code == 202
+        finally:
+            release.set()
+        startup_app.state.startup_thread.join(3)
+        assert not startup_app.state.startup_thread.is_alive()
+        assert not adapters.app_unit.start_calls

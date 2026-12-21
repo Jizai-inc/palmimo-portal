@@ -45,7 +45,8 @@ export function useAppStart(apps: StartableApp[]) {
   const { error, reset, variables } = mutation;
   const assetState = apps.find((app) => app.id === variables?.name)?.display_assets?.state;
   useEffect(() => {
-    if (error && assetState !== requestedApp.current?.display_assets?.state) reset();
+    if (error instanceof PortalApiError && error.code.startsWith("display_assets_")
+      && assetState !== requestedApp.current?.display_assets?.state) reset();
   }, [assetState, error, reset]);
 
   const launch = (app: StartableApp) => {

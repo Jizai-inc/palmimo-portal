@@ -139,7 +139,7 @@ class DisplayReconciler:
                 app_id: entry.result for app_id, entry in self._entries.items() if entry.result.state == "unfixable"
             }
 
-    def request(self, apps: Iterable[str] | None = None) -> None:
+    def request(self, apps: Iterable[str] | None = None, *, coalesce: bool = False) -> None:
         with self._lock:
             self._generation += 1
             ticket = self._generation
@@ -149,7 +149,7 @@ class DisplayReconciler:
                 self._discovery_delay = 60.0
             else:
                 for app_id in apps:
-                    self._enqueue(app_id, ticket)
+                    self._enqueue(app_id, ticket, coalesce=coalesce)
 
     def retry_capacity_failures(self) -> None:
         with self._lock:
@@ -176,13 +176,14 @@ class DisplayReconciler:
             if entry is not None and entry.generation == ticket:
                 del self._entries[app_id]
 
-    def _enqueue(self, app_id: str, generation: int) -> None:
+    def _enqueue(self, app_id: str, generation: int, *, coalesce: bool = False) -> None:
         entry = self._entries.get(app_id)
         if entry is None:
             self._entries[app_id] = _Entry(generation)
         elif entry.generation < generation:
             if (
-                entry.failure is None
+                coalesce
+                and entry.failure is None
                 and entry.result.state == "pending"
                 and (entry.due is not None and entry.due <= self._monotonic())
             ):

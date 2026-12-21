@@ -235,7 +235,7 @@ def get_status(
         display_reconcile=_display_reconcile_for(request, state),
         display_sync=DisplaySyncInfo(
             pending=pending.pending if pending is not None else False,
-            reason=pending.reason if pending is not None else None,
+            reason=pending.reason if pending is not None and _has_full_session(request) else None,
             running=display_sync.running if display_sync is not None else False,
         ),
     )

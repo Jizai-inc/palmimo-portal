@@ -104,8 +104,8 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
         // The job can outlive its dialog and finish while the cached detail is still fresh.
         if (deleteRequested && !waitingForDelete && deleteOutcome === null) return 3_000;
         const app = query.state.data;
-        if (app?.display_assets?.state === "pending") return app.display_assets.reason ? 15_000 : 3_000;
         if (app && shouldPollAppStatus(app.status)) return 3_000;
+        if (app?.display_assets?.state === "pending") return app.display_assets.reason ? 15_000 : 3_000;
         return app?.display_assets?.state === "unfixable" ? 10_000 : false;
       },
     },

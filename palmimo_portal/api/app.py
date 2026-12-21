@@ -117,6 +117,7 @@ from palmimo_portal.ports import (
     AdapterUnavailableError,
     AppJob,
     AppNotFoundError,
+    AppRecord,
     AppsState,
     AppsStateFileState,
     AuthFileState,
@@ -498,6 +499,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     adapters: AdapterBundle = app.state.adapters
     app.state.startup_recovery_complete.clear()
     app.state.deferred_startup = DeferredStartup()
+    startup_generation = app.state.deferred_startup.generation()
     await anyio.to_thread.run_sync(app.state.wifi_setup.startup)
     telemetry_thread = threading.Thread(
         target=app.state.telemetry_service.reconcile, daemon=True, name="palmimo-telemetry-reconcile"
@@ -513,7 +515,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.exception("update: finalize_after_restart failed at startup")
 
     ctx: AppsJobContext = app.state.apps_job_context
-    resume: str | None = None
+    resume: AppRecord | None = None
     orphans_stopped = _stop_orphan_sync_units(adapters, ctx)
     try:
         apps_state, apps_file_state = adapters.state.read_apps_state_with_status()
@@ -529,13 +531,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         else:
             logger.error("apps: ledger corrupt; skipping the orphan app directory sweep")
         manifest_exists, venv_exists = disk_state_checks(ctx, apps_state)
-        finalized_apps, resume = finalize_apps_state(
+        finalized_apps, resume_id = finalize_apps_state(
             apps_state,
             manifest_exists=manifest_exists,
             venv_exists=venv_exists,
             now=time.time(),
             boot_id=adapters.platform.read_boot_id(),
         )
+        if resume_id is not None:
+            resume = finalized_apps.apps[resume_id]
         if finalized_apps != apps_state:
             adapters.state.update_apps_state(lambda _: finalized_apps)
         logger.info("apps: startup finalize -> current_job=%s", finalized_apps.current_job)
@@ -603,13 +607,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.startup_thread = None
     if settings.startup_run_in_thread:
         app.state.startup_thread = threading.Thread(
-            target=lambda: _startup_sequence(app, resume, setup_enabled, start_watcher, startup_stop),
+            target=lambda: _startup_sequence(
+                app, resume, setup_enabled, start_watcher, startup_stop, startup_generation
+            ),
             daemon=True,
             name="palmimo-portal-startup",
         )
         app.state.startup_thread.start()
     else:
-        _startup_sequence(app, resume, setup_enabled, start_watcher, startup_stop)
+        _startup_sequence(app, resume, setup_enabled, start_watcher, startup_stop, startup_generation)
     try:
         yield
     finally:
@@ -688,7 +694,12 @@ def _backfill_display_requirements(app: FastAPI) -> None:
 
 
 def _startup_sequence(
-    app: FastAPI, resume: str | None, setup_enabled: bool, start_watcher: Callable[[], None], stopped: threading.Event
+    app: FastAPI,
+    resume: AppRecord | None,
+    setup_enabled: bool,
+    start_watcher: Callable[[], None],
+    stopped: threading.Event,
+    generation: int,
 ) -> None:
     adapters: AdapterBundle = app.state.adapters
     deps: StartDeps = app.state.start_deps
@@ -725,15 +736,15 @@ def _startup_sequence(
         if resume is not None and not skip_autostart:
             skip_autostart = True
             try:
-                job = _start_at_boot(app, resume, origin="resume")
+                job = _start_at_boot(app, resume, origin="resume", generation=generation)
                 scheduled_display = job is not None and job.state == "running" and job.step == "firmware"
             except Exception:
                 logger.exception("startup: app resume failed")
         elif resume is not None:
-            logger.info("startup: resume suppressed by preempt recovery app=%s", resume)
+            logger.info("startup: resume suppressed by preempt recovery app=%s", resume.id)
         if app.state.settings.autostart_enabled and not skip_autostart:
             try:
-                job = _run_autostart(app)
+                job = _run_autostart(app, generation)
                 scheduled_display = job is not None and job.state == "running" and job.step == "firmware"
             except Exception:
                 logger.exception("autostart: startup autostart failed")
@@ -773,16 +784,17 @@ def _startup_sequence(
             app.state.periodic_scheduler.trigger("display_sync")
 
 
-def _start_at_boot(app: FastAPI, name: str, *, origin: Literal["autostart", "resume"]) -> AppJob | None:
+def _start_at_boot(
+    app: FastAPI, record: AppRecord, *, origin: Literal["autostart", "resume"], generation: int
+) -> AppJob | None:
     deferred: DeferredStartup = app.state.deferred_startup
-    generation = deferred.generation()
-    app.state.display_reconcile.reconcile(app.state.apps_job_context, {name}, wait_for_locks=True)
+    app.state.display_reconcile.reconcile(app.state.apps_job_context, {record.id}, wait_for_locks=True)
     return deferred.start(
-        app.state.start_job_runner, name, host=socket.gethostname(), origin=origin, generation=generation
+        app.state.start_job_runner, record, host=socket.gethostname(), origin=origin, generation=generation
     )
 
 
-def _run_autostart(app: FastAPI) -> AppJob | None:
+def _run_autostart(app: FastAPI, generation: int) -> AppJob | None:
     """Start the first eligible autostart app unless its unit survived the restart."""
     adapters: AdapterBundle = app.state.adapters
     apps_state = adapters.state.read_apps_state()
@@ -804,7 +816,7 @@ def _run_autostart(app: FastAPI) -> AppJob | None:
 
     logger.info("autostart: selected name=%s", selected)
     try:
-        return _start_at_boot(app, selected, origin="autostart")
+        return _start_at_boot(app, apps_state.apps[selected], origin="autostart", generation=generation)
     except AppNotFoundError as error:
         logger.warning("autostart: failed reason=%s", error)
     except (AppStartError, PolkitDeniedError) as error:

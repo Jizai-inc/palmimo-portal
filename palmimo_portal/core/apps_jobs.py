@@ -446,7 +446,10 @@ def _read_manifest(project_dir: Path, manifest_filename: str = DEFAULT_MANIFEST_
 
     manifest = parse_manifest(manifest_path.read_text(encoding="utf-8"), read_include=read_include)
     for asset in manifest.assets.values():
-        asset_source_path(project_dir, asset.file)
+        try:
+            asset_source_path(project_dir, asset.file)
+        except OSError as error:
+            raise ManifestValidationError([f"invalid asset source {asset.file!r}: {error}"]) from error
     return replace(manifest, translations=_read_translations(project_dir, manifest_filename))
 
 

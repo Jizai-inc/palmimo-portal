@@ -1121,7 +1121,10 @@ it.each([
   expect(await screen.findByText(message)).toBeInTheDocument();
 });
 
-it("clears the start refusal when face assets become verified", async () => {
+it.each([
+  ["display_assets_pending", "Preparing face assets. Wait a moment and try again.", true],
+  ["platform_not_ready", "This device's software platform needs an update before this app can start.", false],
+])("updates the %s start refusal when face assets become verified", async (code, refusal, clears) => {
   const app = detail();
   let state = "pending";
   server.use(
@@ -1129,15 +1132,38 @@ it("clears the start refusal when face assets become verified", async () => {
       ...app, display_assets: { state, kind: null, reason: null },
     })),
     http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({
-      error: { code: "display_assets_pending", params: {} },
+      error: { code, params: {} },
     }, { status: 409 })),
     getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
   );
   const { queryClient } = renderWithRouter(<AppDetailPanel id={app.id} />);
   await userEvent.click(await screen.findByRole("button", { name: "Start" }));
-  const refusal = "Preparing face assets. Wait a moment and try again.";
   expect(await screen.findByText(refusal)).toBeInTheDocument();
   state = "verified";
   await act(async () => { await queryClient.invalidateQueries({ queryKey: ["/api/v1/apps/palmimo.teleop"] }); });
-  await waitFor(() => expect(screen.queryByText(refusal)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("status", { name: "Preparing face assets" })).not.toBeInTheDocument());
+  if (clears) await waitFor(() => expect(screen.queryByText(refusal)).not.toBeInTheDocument());
+  else expect(screen.getByText(refusal)).toBeInTheDocument();
+});
+
+
+it.each(["starting", "stopping"] as const)("polls a %s app promptly even while face verification is delayed", async (initial) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let status: AppDetailResponse["status"] = initial;
+    const app = detail();
+    server.use(
+      http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+        ...app, status, display_assets: { state: "pending", kind: null, reason: "verification_failed" },
+      })),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    );
+    renderWithRouter(<AppDetailPanel id={app.id} />);
+    await screen.findByText("Face assets could not be verified. Try again in a moment.");
+    status = "stopped";
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeInTheDocument());
+  } finally {
+    vi.useRealTimers();
+  }
 });

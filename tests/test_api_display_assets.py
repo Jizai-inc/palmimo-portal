@@ -565,3 +565,29 @@ def test_manual_sync_queues_orphan_cleanup_and_runs_only_flash_sync_in_request(
     assert actions == ["sync", "zip.small"]
     assert ("zip.small" in adapters.platform.display_assets.apps) is uninstall_fails
     assert adapters.state.read_display_sync() is None
+
+
+def test_put_reports_capacity_conflict_from_the_tool(
+    client: TestClient, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def capacity_error(name: str, path: Path | None) -> None:
+        raise DisplayToolError("store filled after preview", short_by=4096)
+
+    preview = _preview(client)
+    monkeypatch.setattr(adapters.platform, "override_display_asset", capacity_error)
+    response = client.put(f"{BASE}/standard/happy", json={"token": preview["token"]}, headers=HEADERS)
+    assert response.status_code == 409
+    assert response.json()["error"] == {"code": "display_capacity_exceeded", "params": {"short_by": 4096}}
+
+
+def test_display_sync_reason_requires_full_session(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle
+) -> None:
+    adapters.state.write_display_sync(DisplaySyncPending(True, "/private/tool/details", None))
+    assert client.get("/api/v1/system/status").json()["display_sync"]["reason"] == "/private/tool/details"
+    with TestClient(app) as anonymous:
+        assert anonymous.get("/api/v1/system/status").json()["display_sync"] == {
+            "pending": True,
+            "running": False,
+            "reason": None,
+        }

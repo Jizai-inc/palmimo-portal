@@ -57,15 +57,16 @@ def asset_source_path(project_dir: Path, path: str) -> Path:
     try:
         validate_asset_path(path)
         candidate = project_dir.resolve()
+        mode = 0
         for part in Path(path).parts:
             candidate = candidate / part
             mode = candidate.lstat().st_mode
             if stat.S_ISLNK(mode):
                 raise ValueError("asset paths cannot follow symlinks")
-        if not stat.S_ISREG(candidate.lstat().st_mode):
+        if not stat.S_ISREG(mode):
             raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"])
         return candidate
-    except FileNotFoundError as error:
+    except (FileNotFoundError, NotADirectoryError) as error:
         raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"]) from error
     except ValueError as error:
         raise ManifestValidationError([f"invalid asset source {path!r}: {error}"]) from error

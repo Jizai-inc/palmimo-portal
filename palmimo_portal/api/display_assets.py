@@ -17,7 +17,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from palmimo_portal.api.deps import require_auth, require_full_session, require_provisioned
 from palmimo_portal.api.errors import PortalError
-from palmimo_portal.core.apps_assets import DisplayAssetConversionError, DisplayCapacityError
+from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.core.display_assets import (
     DisplayAssetCapacity,
     DisplayAssetsService,
@@ -132,8 +132,6 @@ def _translate_errors() -> Iterator[None]:
         raise PortalError(404, "display_asset_unknown") from error
     except DisplayPreviewExpiredError as error:
         raise PortalError(409, "display_asset_preview_expired") from error
-    except DisplayCapacityError as error:
-        raise PortalError(409, "display_capacity_exceeded", short_by=error.short_by) from error
     except DisplayAssetConversionError as error:
         raise PortalError(422, "display_asset_invalid", errors=[asdict(entry) for entry in error.errors]) from error
     except (AppsLockTimeoutError, RunLockTimeoutError) as error:
@@ -141,6 +139,8 @@ def _translate_errors() -> Iterator[None]:
     except DisplayBusyError as error:
         raise PortalError(409, "display_busy") from error
     except DisplayToolError as error:
+        if error.short_by is not None:
+            raise PortalError(409, "display_capacity_exceeded", short_by=error.short_by) from error
         logger.error("display asset tool failed: %s", error.reason)
         raise PortalError(500, "internal_error") from error
 

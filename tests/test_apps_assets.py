@@ -663,25 +663,28 @@ def test_startup_reconciles_autostart_before_launch_and_defers_other_apps(
     assert blocked is contended
 
 
-def test_repeated_request_during_replace_coalesces_with_completion(
+def test_job_request_during_conversion_supersedes_in_flight_result(
     asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from palmimo_portal.core.apps_jobs import _reserve_display_reconcile
+
     ctx, adapters, runner = env
     assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
     adapters.platform.display_assets.apps.clear()
     reconciler = asset_app.state.display_reconcile
-    original = adapters.platform.replace_display_assets
+    original = adapters.asset_converter.convert
 
-    def save(app_id: str, directory: Path) -> str:
-        assert reconciler.running
-        reconciler.request({app_id})
-        return original(app_id, directory)
+    def convert(source: Path, directory: Path) -> DisplayAssetConversion:
+        _reserve_display_reconcile(ctx, APP_ID)
+        return original(source, directory)
 
-    monkeypatch.setattr(adapters.platform, "replace_display_assets", save)
-    reconciler.reconcile(ctx, {APP_ID})
-    assert not reconciler.running
+    with monkeypatch.context() as patch:
+        patch.setattr(adapters.asset_converter, "convert", convert)
+        reconciler.reconcile(ctx, {APP_ID})
+    assert APP_ID not in adapters.platform.display_assets.apps
+    assert reconciler.state_of(APP_ID).state == "pending"
+    reconciler.tick(ctx)
     assert reconciler.state_of(APP_ID).state == "verified"
-    assert APP_ID in adapters.platform.display_assets.apps
 
 
 @pytest.mark.parametrize("unavailable", ["platform", "tool"])
@@ -1285,7 +1288,7 @@ def test_startup_waits_for_assets_and_honors_manual_stop(
             adapters.clock.monotonic_value += 60
             asset_app.state.periodic_scheduler.tick()
         assert asset_app.state.display_reconcile.state_of(APP_ID).state == "verified"
-        assert adapters.app_unit.start_calls == ([APP_ID] if manual_action == "none" else [])
+        assert adapters.app_unit.start_calls == ([] if manual_action == "stop" else [APP_ID])
 
 
 def test_start_refusal_during_conversion_keeps_the_result(
@@ -1331,6 +1334,7 @@ def test_reconcile_leaves_unreadable_inputs_pending(
     source = ctx.app_dir(APP_ID) / "welcome.json"
     venv = ctx.app_dir(APP_ID) / ".venv"
     original = Path.lstat
+    original_stat = Path.stat
 
     def lstat(path: Path) -> Any:
         if path == source:
@@ -1340,7 +1344,13 @@ def test_reconcile_leaves_unreadable_inputs_pending(
     if unreadable == "source":
         monkeypatch.setattr(Path, "lstat", lstat)
     else:
-        (venv / "lib/python3.12/site-packages/palmimo_sdk-2.dist-info").mkdir(parents=True)
+
+        def stat(path: Path, **kwargs: Any) -> Any:
+            if path == venv:
+                raise OSError(errno.EIO, "venv read error")
+            return original_stat(path, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", stat)
         ctx = replace(ctx, app_environment=AppEnvironment())
     reconciler = asset_app.state.display_reconcile
     reconciler.reconcile(ctx, {APP_ID})
@@ -1437,3 +1447,135 @@ def test_discovery_counts_status_failures_before_the_first_asset_inventory(
         reconciler.tick(ctx)
         adapters.clock.monotonic_value += 240
     assert reconciler.state_of(APP_ID).reason == "verification_failed"
+
+
+@pytest.mark.parametrize("blocker", ["readiness", "wifi", "preempted", "other_running", "apps_lock", "run_lock"])
+def test_deferred_start_retries_after_temporary_blocker(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, blocker: str
+) -> None:
+    from palmimo_portal.core.apps_start_job import StartJobRunner
+    from palmimo_portal.ports import PreemptedApp, UnitStatus
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    assert runner.start_install(prepare_install_zip(ctx, archive()), requested_name="other").state == "done"
+    for app_id in (APP_ID, "zip.other"):
+        python = ctx.app_dir(app_id) / ".venv/bin/python"
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.touch()
+    adapters.state.update_apps_state(
+        lambda state: replace(state, apps={**state.apps, APP_ID: replace(state.apps[APP_ID], autostart=True)})
+    )
+    adapters.platform.display_assets.apps.pop(APP_ID)
+    adapters.asset_converter.error = DisplayBusyError()
+    asset_app.state.start_job_runner = StartJobRunner(asset_app.state.start_deps, run_in_thread=False)
+    with TestClient(asset_app):
+        adapters.asset_converter.error = None
+        reconciler = asset_app.state.display_reconcile
+        reconciler.reconcile(ctx, {APP_ID})
+        assert reconciler.state_of(APP_ID).state == "verified"
+        with monkeypatch.context() as patch, contextlib.ExitStack() as locks:
+            if blocker in {"apps_lock", "run_lock"}:
+                lock = adapters.state.lock_apps if blocker == "apps_lock" else adapters.state.lock_run
+                locks.enter_context(lock())
+            elif blocker == "readiness":
+                deps = replace(asset_app.state.start_deps, platform_ready=lambda: False)
+                patch.setattr(asset_app.state.start_job_runner, "_deps", deps)
+            elif blocker == "wifi":
+                deps = replace(asset_app.state.start_deps, wifi_setup_active=lambda: True)
+                patch.setattr(asset_app.state.start_job_runner, "_deps", deps)
+            elif blocker == "preempted":
+                adapters.state.write_preempted_app(PreemptedApp("zip.other", "wifi-setup"))
+            else:
+                patch.setitem(adapters.app_unit.statuses, "zip.other", UnitStatus("active", "running", "success", 0))
+            asset_app.state.periodic_scheduler.tick()
+            assert adapters.app_unit.start_calls == []
+        adapters.state.write_preempted_app(None)
+        adapters.clock.monotonic_value += 10
+        asset_app.state.periodic_scheduler.tick()
+        assert adapters.app_unit.start_calls == [APP_ID]
+
+
+@pytest.mark.parametrize("change", ["reinstall", "default"])
+def test_deferred_start_drops_replaced_or_no_longer_default_app(asset_app: FastAPI, env: AssetEnv, change: str) -> None:
+    from palmimo_portal.core.apps_start_job import StartJobRunner
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    python = ctx.app_dir(APP_ID) / ".venv/bin/python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    adapters.state.update_apps_state(
+        lambda state: replace(state, apps={APP_ID: replace(state.apps[APP_ID], autostart=True)})
+    )
+    adapters.platform.display_assets.apps.pop(APP_ID)
+    adapters.asset_converter.error = DisplayBusyError()
+    asset_app.state.start_job_runner = StartJobRunner(asset_app.state.start_deps, run_in_thread=False)
+    with TestClient(asset_app):
+        adapters.asset_converter.error = None
+        if change == "reinstall":
+            assert runner.start_delete(APP_ID).state == "done"
+            assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+            python.parent.mkdir(parents=True, exist_ok=True)
+            python.touch()
+        else:
+            adapters.state.update_apps_state(
+                lambda state: replace(state, apps={APP_ID: replace(state.apps[APP_ID], autostart=False)})
+            )
+            asset_app.state.display_reconcile.reconcile(ctx, {APP_ID})
+        adapters.clock.monotonic_value += 10
+        asset_app.state.periodic_scheduler.tick()
+        assert adapters.app_unit.start_calls == []
+
+
+@pytest.mark.parametrize("broken", ["venv_missing", "missing_record", "bad_declaration", "path_through_file"])
+def test_reconcile_classifies_broken_inputs_as_unfixable(asset_app: FastAPI, env: AssetEnv, broken: str) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    kind = "conversion"
+    project = ctx.app_dir(APP_ID)
+    if broken == "path_through_file":
+        kind = "missing"
+        ledger = adapters.state.read_apps_state()
+        record = ledger.apps[APP_ID]
+        assert record.manifest is not None
+        manifest = {
+            **record.manifest,
+            "assets": {"welcome": {"file": "welcome.json/nested.json", "description": "Welcome"}},
+        }
+        adapters.state.write_apps_state(replace(ledger, apps={APP_ID: replace(record, manifest=manifest)}))
+    else:
+        ctx = replace(ctx, app_environment=AppEnvironment())
+        if broken != "venv_missing":
+            site = project / ".venv/lib/python3.12/site-packages"
+            dist = site / "palmimo_sdk-2.dist-info"
+            dist.mkdir(parents=True)
+            if broken == "bad_declaration":
+                (dist / "RECORD").write_text("palmimo_sdk/display_firmware.json,,\n")
+                (site / "palmimo_sdk").mkdir()
+                (site / "palmimo_sdk/display_firmware.json").write_text("invalid")
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "unfixable"
+    assert reconciler.state_of(APP_ID).kind == kind
+
+
+def test_manifest_validation_reports_an_unreadable_asset_source(env: AssetEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    import errno
+
+    from palmimo_portal.core.manifest import ManifestValidationError
+
+    ctx, _, _ = env
+    original = Path.lstat
+
+    def unreadable(path: Path) -> Any:
+        if path.name == "welcome.json":
+            raise OSError(errno.EIO, "cannot read asset")
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", unreadable)
+    with pytest.raises(ManifestValidationError, match="cannot read asset"):
+        prepare_install_zip(ctx, archive())

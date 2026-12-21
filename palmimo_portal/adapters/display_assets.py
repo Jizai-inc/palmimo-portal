@@ -94,8 +94,8 @@ class AppEnvironment:
             raise ValueError("invalid firmware declaration schema or protocol")
         except (OSError, ValueError, csv.Error) as error:
             logger.warning("display firmware declaration unreadable venv=%s reason=%s", venv, error)
-            if strict:
-                raise OSError("installed display firmware requirement could not be read") from error
+            if strict and isinstance(error, OSError) and not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                raise
             return "1"
 
 

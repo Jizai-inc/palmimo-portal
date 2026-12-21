@@ -34,7 +34,6 @@ export function TelemetryRecords() {
     query: { refetchOnWindowFocus: false },
   });
   const [selected, setSelected] = useState<string | null>(null);
-  const download = useFileDownload();
   const files = query.data?.files ?? [];
   return (
     <section className="flex min-w-0 flex-col gap-3.5">
@@ -46,7 +45,6 @@ export function TelemetryRecords() {
             variant="outline"
             disabled={query.isFetching}
             onClick={() => {
-              download.cancel();
               setSelected(null);
               void query.refetch();
             }}
@@ -123,7 +121,7 @@ export function TelemetryRecords() {
                     </Badge>
                   ) : null}
                 </div>
-                <RecordActions path={file.path} onView={() => setSelected(file.path)} download={download} />
+                <RecordActions path={file.path} onView={() => setSelected(file.path)} />
               </li>
             ))}
           </ul>
@@ -155,22 +153,14 @@ export function TelemetryRecords() {
   );
 }
 
-function RecordActions({ path, onView, download }: {
-  path: string;
-  onView: () => void;
-  download: ReturnType<typeof useFileDownload>;
-}) {
+function RecordActions({ path, onView }: { path: string; onView: () => void }) {
   const { t } = useTranslation();
+  const { start, isPending, error } = useFileDownload();
   const url = getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl({ path });
-  const isPending = download.url === url && download.isPending;
-  const error = download.url === url ? download.error : null;
   return (
     <>
       <div className="flex flex-wrap gap-1 md:justify-end">
-        <Button type="button" variant="outline" size="sm" onClick={() => {
-          if (download.url !== url) download.cancel();
-          onView();
-        }}>
+        <Button type="button" variant="outline" size="sm" onClick={onView}>
           {t("telemetry.showRecord")}
         </Button>
         <Button
@@ -179,7 +169,7 @@ function RecordActions({ path, onView, download }: {
           size="sm"
           disabled={isPending}
           aria-busy={isPending}
-          onClick={() => download.start(url, path.slice(path.lastIndexOf("/") + 1))}
+          onClick={() => start(url, path.slice(path.lastIndexOf("/") + 1))}
         >
           {t(isPending ? "common.downloading" : "telemetry.download")}
         </Button>

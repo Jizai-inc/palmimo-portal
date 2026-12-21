@@ -5,7 +5,7 @@ import { downloadFile } from "@/api/client";
 
 export function useFileDownload() {
   const active = useRef<AbortController | null>(null);
-  const { mutate, reset, variables, isPending, error } = useMutation({
+  const { mutate, isPending, error } = useMutation({
     mutationFn: ({ url, filename, signal }: { url: string; filename: string; signal: AbortSignal }) =>
       downloadFile(url, filename, signal),
   });
@@ -19,11 +19,5 @@ export function useFileDownload() {
     mutate({ url, filename, signal: controller.signal });
   }
 
-  function cancel() {
-    active.current?.abort();
-    active.current = null;
-    reset();
-  }
-
-  return { start, cancel, url: variables?.url, isPending, error };
+  return { start, isPending, error };
 }

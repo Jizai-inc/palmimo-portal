@@ -12,6 +12,7 @@ import { getGetTelemetryApiV1TelemetryGetQueryKey } from "@/api/generated/teleme
 import { TelemetryPanel } from "@/components/TelemetryPanel";
 import { TelemetryRecords } from "@/components/TelemetryRecords";
 import i18n from "@/i18n";
+import { deferDownload } from "@/test/deferDownload";
 import { renderWithProviders, renderWithRouter } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -994,42 +995,84 @@ it("previews the last hundred lines with size warnings and saves an authenticate
   );
 });
 
-it.each(["another file", "unmount"])("aborts a telemetry download without saving on %s", async (action) => {
+it.each(["Download", "View"])("continues an active telemetry download when clicking %s on another row", async (action) => {
   const files = ["first.jsonl", "second.jsonl"].map((path) => ({ path, size: 5, modified_at: 100, active: false }));
-  let signal: AbortSignal | undefined;
+  const firstRequested = vi.fn();
   let finish = () => {};
   const pending = new Promise<void>((resolve) => { finish = resolve; });
-  const save = vi.fn();
-  const saveSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(save);
+  const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn(() => "blob:telemetry");
+    static revokeObjectURL = vi.fn();
+  });
   server.use(
     http.get("*/api/v1/telemetry/files", () => HttpResponse.json({ available: true, files })),
     http.get("*/api/v1/telemetry/files/content", () => HttpResponse.json({ lines: [], limited: false })),
     http.get("*/api/v1/telemetry/files/download", async ({ request }) => {
-      signal = request.signal;
-      await pending;
+      if (new URL(request.url).searchParams.get("path") === files[0].path) {
+        firstRequested();
+        await pending;
+      }
       return new HttpResponse("file", { headers: { "Content-Type": "application/x-ndjson" } });
     }),
   );
   const user = userEvent.setup();
-  const { unmount } = renderWithProviders(<TelemetryRecords />);
+  renderWithProviders(<TelemetryRecords />);
   try {
     const first = await screen.findByRole("listitem", { name: "first.jsonl" });
     await user.click(within(first).getByRole("button", { name: "Download" }));
-    await waitFor(() => expect(signal).toBeDefined());
-    if (action === "another file") {
-      const second = screen.getByRole("listitem", { name: "second.jsonl" });
-      await user.click(within(second).getByRole("button", { name: "View" }));
-      await screen.findByRole("alertdialog");
+    await waitFor(() => expect(firstRequested).toHaveBeenCalledTimes(1));
+
+    const second = screen.getByRole("listitem", { name: "second.jsonl" });
+    await user.click(within(second).getByRole("button", { name: action }));
+    if (action === "Download") {
+      await waitFor(() => expect(save.mock.contexts[0]).toHaveAttribute("download", files[1].path));
     } else {
-      unmount();
+      await screen.findByRole("alertdialog");
     }
-    await waitFor(() => expect(signal?.aborted).toBe(true));
-    expect(within(first).queryByRole("alert")).not.toBeInTheDocument();
-  } finally {
     await act(async () => finish());
-    saveSpy.mockRestore();
+
+    await waitFor(() => expect(save.mock.contexts.map((link) => (link as HTMLAnchorElement).download)).toEqual(
+      action === "Download" ? [files[1].path, files[0].path] : [files[0].path],
+    ));
+  } finally {
+    finish();
+    save.mockRestore();
+    vi.unstubAllGlobals();
   }
-  expect(save).not.toHaveBeenCalled();
+});
+
+it("aborts a telemetry download without saving on unmount", async () => {
+  const path = "first.jsonl";
+  const download = deferDownload("/api/v1/telemetry/files/download");
+  const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn(() => "blob:telemetry");
+    static revokeObjectURL = vi.fn();
+  });
+  server.use(http.get("*/api/v1/telemetry/files", () => HttpResponse.json({
+    available: true, files: [{ path, size: 5, modified_at: 100, active: false }],
+  })));
+  const user = userEvent.setup();
+  const { unmount } = renderWithProviders(<TelemetryRecords />);
+  try {
+    const row = await screen.findByRole("listitem", { name: path });
+    await user.click(within(row).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(download.signal).toBeDefined());
+    unmount();
+
+    await act(async () => {
+      download.release();
+      await download.bodyRead;
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(download.signal?.aborted).toBe(true);
+  } finally {
+    download.release();
+    download.restore();
+    save.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("cancels a file edit and clears the retention notice when its prefix is restored", async () => {

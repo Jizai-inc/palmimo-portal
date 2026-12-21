@@ -134,7 +134,7 @@ function FilePreview({ id, path, entry, onError }: PreviewProps) {
         aria-busy={fileDownload.isPending}
         onClick={() => fileDownload.start(getDownloadAppDataApiV1AppsIdDataDownloadGetUrl(id, { path }), entry.name)}
       >
-        {t(fileDownload.isPending ? "common.downloading" : "appData.download")}
+        {fileDownload.isPending ? t("common.downloading") : t("appData.download")}
       </Button>
       <ApiErrorAlert error={fileDownload.error} />
     </>

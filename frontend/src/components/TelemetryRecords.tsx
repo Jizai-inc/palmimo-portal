@@ -171,7 +171,7 @@ function RecordActions({ path, onView }: { path: string; onView: () => void }) {
           aria-busy={isPending}
           onClick={() => start(url, path.slice(path.lastIndexOf("/") + 1))}
         >
-          {t(isPending ? "common.downloading" : "telemetry.download")}
+          {isPending ? t("common.downloading") : t("telemetry.download")}
         </Button>
       </div>
       {error ? <div className="md:col-span-full"><ApiErrorAlert error={error} /></div> : null}

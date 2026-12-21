@@ -757,16 +757,7 @@ def _startup_sequence(
     except Exception:
         logger.exception("wifi-setup: monitor could not start")
     ctx: AppsJobContext = app.state.apps_job_context
-    runner: StartJobRunner = app.state.start_job_runner
-
-    def sweep_after_start() -> None:
-        while runner.is_alive():
-            if stopped.wait(0.05):
-                return
-        if not stopped.is_set():
-            sweep_app_data(ctx)
-
-    threading.Thread(target=sweep_after_start, daemon=True, name="palmimo-app-data-sweep").start()
+    threading.Thread(target=sweep_app_data, args=(ctx, stopped), daemon=True, name="palmimo-app-data-sweep").start()
 
 
 def _run_autostart(app: FastAPI) -> AppJob | None:

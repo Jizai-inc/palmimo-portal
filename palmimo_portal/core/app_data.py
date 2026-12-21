@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import codecs
 import logging
+from contextlib import ExitStack
 from pathlib import Path
+from threading import Event
 from typing import TYPE_CHECKING, Literal
 
 from palmimo_portal.core.relative_paths import is_relative_path
-from palmimo_portal.ports import AppsStateFileState
+from palmimo_portal.ports import AppsLockTimeoutError, AppsStateFileState
 
 
 if TYPE_CHECKING:
@@ -29,6 +31,7 @@ DEFAULT_APP_DATA_PREVIEW_BYTES = 64 * 1024
 MAX_APP_DATA_PREVIEW_BYTES = 1024 * 1024
 MAX_APP_DATA_IMAGE_BYTES = 16 * 1024 * 1024
 APP_DATA_IMAGE_SIGNATURE_BYTES = 12
+APP_DATA_SWEEP_RETRY_SECONDS = 2.0
 
 AppDataImageType = Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
 
@@ -77,9 +80,11 @@ def remove_app_data(ctx: AppsJobContext, source: Path) -> str | None:
     return purge_trashed_app_data(ctx, target) if target is not None else None
 
 
-def clean_app_data(ctx: AppsJobContext, *, orphan_only: bool = False) -> list[str]:
+def clean_app_data(ctx: AppsJobContext, *, orphan_only: bool = False, stopped: Event | None = None) -> list[str]:
     leftovers: list[str] = []
     for root in (ctx.app_data_trash_dir, ctx.app_data_dir):
+        if stopped is not None and stopped.is_set():
+            break
         try:
             children = ctx.app_data_port.children(root)
         except Exception as error:
@@ -87,11 +92,13 @@ def clean_app_data(ctx: AppsJobContext, *, orphan_only: bool = False) -> list[st
             leftovers.append(str(root))
             continue
         for child in children:
+            if stopped is not None and stopped.is_set():
+                return leftovers
             try:
                 if root == ctx.app_data_trash_dir:
                     leftover = purge_trashed_app_data(ctx, child)
                 elif orphan_only:
-                    leftover = _remove_orphan(ctx, child)
+                    leftover = _remove_orphan(ctx, child, stopped)
                 else:
                     leftover = remove_app_data(ctx, child)
             except Exception as error:
@@ -102,9 +109,23 @@ def clean_app_data(ctx: AppsJobContext, *, orphan_only: bool = False) -> list[st
     return leftovers
 
 
-def _remove_orphan(ctx: AppsJobContext, child: Path) -> str | None:
+def _remove_orphan(ctx: AppsJobContext, child: Path, stopped: Event | None) -> str | None:
     assert ctx.state is not None
-    with ctx.state.lock_apps():
+    with ExitStack() as locks:
+        deferred = False
+        while stopped is None or not stopped.is_set():
+            try:
+                locks.enter_context(ctx.state.lock_apps())
+                break
+            except AppsLockTimeoutError:
+                if stopped is None:
+                    raise
+                if not deferred:
+                    logger.info("apps: app data sweep deferred by apps.lock path=%s", child)
+                    deferred = True
+                stopped.wait(APP_DATA_SWEEP_RETRY_SECONDS)
+        else:
+            return None
         state, status = ctx.state.read_apps_state_with_status()
         if child.name in state.apps or status not in {
             AppsStateFileState.ABSENT,
@@ -115,9 +136,10 @@ def _remove_orphan(ctx: AppsJobContext, child: Path) -> str | None:
     return purge_trashed_app_data(ctx, target) if target is not None else None
 
 
-def sweep_app_data(ctx: AppsJobContext) -> None:
+def sweep_app_data(ctx: AppsJobContext, stopped: Event | None = None) -> None:
+    stopped = stopped or Event()
     try:
-        if app_data_supported(ctx):
-            clean_app_data(ctx, orphan_only=True)
+        if not stopped.is_set() and app_data_supported(ctx):
+            clean_app_data(ctx, orphan_only=True, stopped=stopped)
     except Exception:
         logger.exception("apps: app data sweep failed at startup")

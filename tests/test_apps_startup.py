@@ -1,5 +1,6 @@
 import shutil
 import threading
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
@@ -88,37 +89,21 @@ def test_startup_backfills_only_unknown_requirements_with_existing_venvs(startup
         assert apps["missing"].display_firmware is None
 
 
-def test_startup_sweeps_orphan_app_data_after_autostart(startup_app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    from palmimo_portal.core.apps_start_job import StartJobRunner
-
-    install(startup_app, "auto", auto=True, display=False)
+def test_startup_retries_orphan_app_data_after_apps_lock_is_released(startup_app: FastAPI) -> None:
     adapters: FakeAdapterBundle = startup_app.state.adapters
-    adapters.platform.desire_display_firmware(2, "initial")
     ctx = startup_app.state.apps_job_context
     orphan = ctx.app_data_dir / "orphan"
     app_data = FakeAppDataPort(paths={orphan: None})
     ctx.app_data = app_data
-    startup_app.state.start_job_runner = StartJobRunner(startup_app.state.start_deps)
-    entered, release = threading.Event(), threading.Event()
-    original_start = adapters.app_unit.start
-
-    def start(name: str) -> None:
-        entered.set()
-        assert release.wait(5)
-        original_start(name)
-
-    monkeypatch.setattr(adapters.app_unit, "start", start)
-    with TestClient(startup_app):
-        try:
-            assert entered.wait(3)
+    with ExitStack() as lifespan:
+        with adapters.state.lock_apps():
+            lifespan.enter_context(TestClient(startup_app))
             sweep = next((thread for thread in threading.enumerate() if thread.name == "palmimo-app-data-sweep"), None)
             if sweep is not None:
                 sweep.join(timeout=0.2)
             assert orphan in app_data.paths
-        finally:
-            release.set()
         if sweep is not None:
-            sweep.join(timeout=3)
+            sweep.join(timeout=5)
         assert orphan not in app_data.paths
 
 

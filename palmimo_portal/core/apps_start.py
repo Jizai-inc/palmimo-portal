@@ -345,6 +345,10 @@ def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
     return PrecheckResult(ok=True)
 
 
+def manages_display_firmware(need: DisplayFirmwareNeed | None, manifest: Manifest | None) -> bool:
+    return need in {"1", "2"} and manifest is not None and "motor_display" in manifest.devices
+
+
 def _plan_start(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
     plan = _run_prechecks(deps, name, host=host)
     environment = deps.apps_job_ctx.app_environment
@@ -373,7 +377,7 @@ def _plan_start(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
     return replace(
         plan,
         need=need,
-        display_stage=need in {"1", "2"} and "motor_display" in plan.devices,
+        display_stage=manages_display_firmware(need, plan.manifest),
         assets_json=json.dumps({"schema": 1, "assets": assets}) if assets else None,
     )
 

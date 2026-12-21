@@ -726,7 +726,7 @@ describe("AppDetailPanel", () => {
   it("hides start confirmation and progress while the data dialog is open", async () => {
     const user = userEvent.setup();
     server.use(
-      getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: "2", env: [] })),
+      getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: "2", display_firmware_managed: true, env: [] })),
       getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
       http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({ job: startJob }, { status: 202 })),
     );
@@ -1028,7 +1028,7 @@ it.each(["stopped", "broken", "needs_repair"] as const)("offers retired official
 
 it.each(["1", "2", null] as const)("alerts only for an old display requirement %s in detail", async (firmware) => {
   server.use(
-    getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: firmware, env: [] })),
+    getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: firmware, display_firmware_managed: firmware !== null, env: [] })),
     getListAppsApiV1AppsGetMockHandler({ apps: [] }),
     getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
     getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
@@ -1037,4 +1037,21 @@ it.each(["1", "2", null] as const)("alerts only for an old display requirement %
   renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
   await screen.findByRole("button", { name: "Start" });
   expect(screen.queryAllByRole("alert")).toHaveLength(firmware === "1" ? 1 : 0);
+});
+
+it("starts an app with unmanaged firmware without showing firmware guidance or confirmation", async () => {
+  server.use(
+    getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: "1", display_firmware_managed: false, env: [] })),
+    getListAppsApiV1AppsGetMockHandler({ apps: [] }),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    http.get("*/api/v1/platform", () => HttpResponse.json({ ready: true, display_firmware_desired: 2 })),
+    http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({ job: startJob }, { status: 202 })),
+    http.get("*/api/v1/apps/jobs/start-1", () => HttpResponse.json(startJob)),
+  );
+  renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+  await userEvent.click(await screen.findByRole("button", { name: "Start" }));
+
+  expect(await screen.findByRole("alertdialog", { name: "Starting palmimo-teleop" })).toBeInTheDocument();
+  expect(screen.queryByText(i18n.t("display.firmware.legacy"))).not.toBeInTheDocument();
+  expect(screen.queryByText(i18n.t("display.firmware.switchRequired"))).not.toBeInTheDocument();
 });

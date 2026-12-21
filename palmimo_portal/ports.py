@@ -1830,6 +1830,9 @@ class DisplayAssetConverterPort(Protocol):
     def inspect(self, path: Path) -> DisplayAssetConversion: ...
 
 
+PREVIEW_TTL_SECONDS = 600
+
+
 @dataclass(frozen=True)
 class DisplayAssetPreview:
     token: str

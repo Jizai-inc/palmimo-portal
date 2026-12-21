@@ -13,7 +13,7 @@ from starlette.testclient import TestClient
 
 from palmimo_portal.api.app import create_app
 from palmimo_portal.core.apps_job_runner import AppsJobRunner
-from palmimo_portal.core.apps_jobs import AppsJobContext, commit_install, prepare_install_zip
+from palmimo_portal.core.apps_jobs import AppsJobContext, commit_install, prepare_install_git, prepare_install_zip
 from palmimo_portal.ports import (
     AppAssetsStatus,
     DisplayAssetConversion,
@@ -142,6 +142,39 @@ def test_asset_capacity_reserves_rounded_space_for_largest_asset(
     else:
         assert adapters.state.read_apps_state().apps[APP_ID].display_firmware == "2"
         assert not (ctx.app_dir(APP_ID) / ".display-assets").exists()
+
+
+@pytest.mark.parametrize("update", [False, True])
+def test_git_assets_preserve_app_owned_display_assets_directory(
+    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner], monkeypatch: pytest.MonkeyPatch, update: bool
+) -> None:
+    ctx, adapters, runner = env
+    url = "https://example.com/repo"
+
+    def clone(url: str, ref: str, ref_kind: str, dest: Path, **kwargs: Any) -> str:
+        dest.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
+            zipped.extractall(dest)
+        owned = dest / ".display-assets"
+        owned.mkdir()
+        (owned / "owned.bin").write_bytes(b"app data")
+        return "next-commit"
+
+    monkeypatch.setattr(adapters.git, "clone_shallow", clone)
+    if update:
+        assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+        original = adapters.state.read_apps_state().apps[APP_ID]
+        source = replace(original.source, type="git", url=url, ref="main", ref_kind="branch")
+        adapters.state.update_apps_state(lambda state: replace(state, apps={APP_ID: replace(original, source=source)}))
+        job = runner.start_update(APP_ID)
+    else:
+        prepared = prepare_install_git(ctx, url=url, ref="main", ref_kind="branch")
+        job = runner.start_install(prepared)
+
+    assert job.state == "done", job.error
+    [app_id] = adapters.state.read_apps_state().apps
+    assert (ctx.app_dir(app_id) / ".display-assets" / "owned.bin").read_bytes() == b"app data"
+    assert not adapters.platform.replace_display_assets_calls[-1][1].exists()
 
 
 @pytest.mark.parametrize("busy", [False, True])

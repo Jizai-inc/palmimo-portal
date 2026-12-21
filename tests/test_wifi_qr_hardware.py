@@ -930,6 +930,19 @@ def test_v2_display_reports_communication_failure_after_two_failed_transfers(mod
     assert first.closed and second.closed
 
 
+def test_v2_display_reports_communication_failure_after_two_failed_initial_transfers(module: Any) -> None:
+    clock = Clock()
+    first, second = StreamSerial(clock, failure="ack"), StreamSerial(clock, failure="ack")
+    ports = deque([first, second])
+
+    with pytest.raises(module.ReaderOperationError) as caught:
+        module.Display(port_factory=ports.popleft, clock=clock)
+
+    assert type(caught.value) is module.ReaderOperationError
+    assert not ports
+    assert first.closed and second.closed
+
+
 @pytest.mark.parametrize("error_type", ["DeviceUnavailableError", "ReservationUnavailableError"])
 def test_stream_preserves_failure_when_reconnect_cannot_open_port(module: Any, error_type: str) -> None:
     serial = StreamSerial(Clock())

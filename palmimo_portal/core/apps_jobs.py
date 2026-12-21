@@ -955,7 +955,6 @@ def commit_install(
         prepared.manifest,
         app_id,
         prepared.project_dir,
-        prepared.staging_container,
         had_assets=False,
         on_step=on_step,
     )
@@ -1119,7 +1118,6 @@ def update_git(
             manifest,
             name,
             project_dir,
-            staging_container,
             had_assets=bool(record.manifest and record.manifest.get("assets")),
             on_step=on_step,
         )
@@ -1155,7 +1153,7 @@ def update_git(
                 old_tree = ctx.app_dir(name)
                 if not old_tree.exists():
                     old_tree = ctx.trash_dir / job_id
-                _restore_update_assets(ctx, record, old_tree, staging_container)
+                _restore_update_assets(ctx, record, old_tree)
             raise
         on_step("register")
         if dropped_bindings:
@@ -1213,24 +1211,23 @@ def update_git(
             purge_path(ctx, staging_container)
 
 
-def _restore_update_assets(ctx: AppsJobContext, record: AppRecord, old_tree: Path, staging: Path) -> None:
+def _restore_update_assets(ctx: AppsJobContext, record: AppRecord, old_tree: Path) -> None:
     try:
-        _replace_assets_from_tree(ctx, record, old_tree, staging)
+        _replace_assets_from_tree(ctx, record, old_tree)
     except Exception as error:
         logger.warning("apps: display assets could not be restored app=%s reason=%s", record.id, error)
         if ctx.state is not None:
             _queue_display_asset_repair(ctx.state, record.id)
 
 
-def _replace_assets_from_tree(ctx: AppsJobContext, record: AppRecord, tree: Path, staging: Path) -> None:
+def _replace_assets_from_tree(ctx: AppsJobContext, record: AppRecord, tree: Path) -> None:
     project = resolve_subdir(tree, record.source.subdir)
     manifest = (
         manifest_from_snapshot(record.manifest)
         if record.manifest is not None
         else _read_manifest(project, _manifest_filename_for(record.source))
     )
-    with ctx.disk.temporary_directory(staging) as directory:
-        stage_display_assets(ctx, manifest, record.id, project, directory, had_assets=True, on_step=_no_step)
+    stage_display_assets(ctx, manifest, record.id, project, had_assets=True, on_step=_no_step)
 
 
 def repair_app_display_assets(ctx: AppsJobContext, app_id: str) -> None:
@@ -1244,7 +1241,7 @@ def repair_app_display_assets(ctx: AppsJobContext, app_id: str) -> None:
         with ctx.state.lock_run():
             ctx.platform.uninstall_display_assets(app_id)
     else:
-        _replace_assets_from_tree(ctx, record, ctx.app_dir(app_id), ctx.staging_dir)
+        _replace_assets_from_tree(ctx, record, ctx.app_dir(app_id))
 
 
 def _queue_display_asset_repair(state: StateStore, app_id: str) -> None:

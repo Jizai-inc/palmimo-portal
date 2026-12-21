@@ -258,6 +258,11 @@
             ],
             "title": "Display Firmware"
           },
+          "display_firmware_managed": {
+            "default": false,
+            "title": "Display Firmware Managed",
+            "type": "boolean"
+          },
           "env": {
             "items": {
               "$ref": "#/components/schemas/EnvSpecInfo"
@@ -803,6 +808,11 @@
               }
             ],
             "title": "Display Firmware"
+          },
+          "display_firmware_managed": {
+            "default": false,
+            "title": "Display Firmware Managed",
+            "type": "boolean"
           },
           "exit_code": {
             "anyOf": [

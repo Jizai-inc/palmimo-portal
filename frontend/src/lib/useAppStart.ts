@@ -6,12 +6,12 @@ import type { AppJobInfo, AppSummary } from "@/api/generated/models";
 import { getGetPlatformApiV1PlatformGetQueryKey, useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platform";
 import { getGetStatusApiV1SystemStatusGetQueryKey } from "@/api/generated/system/system";
 
-export type StartableApp = Pick<AppSummary, "id" | "name" | "display_firmware">;
+export type StartableApp = Pick<AppSummary, "id" | "name" | "display_firmware" | "display_firmware_managed">;
 
 export function useAppStart(apps: StartableApp[]) {
   const client = useQueryClient();
   const { data: platform, error: platformError } = useGetPlatformApiV1PlatformGet(undefined, {
-    query: { enabled: apps.some((app) => app.display_firmware === "1" || app.display_firmware === "2") },
+    query: { enabled: apps.some((app) => app.display_firmware_managed) },
   });
   const [confirmation, setConfirmation] = useState<{ app: StartableApp; unknown: boolean } | null>(null);
   const [confirmationVisible, setConfirmationVisible] = useState(false);
@@ -53,7 +53,7 @@ export function useAppStart(apps: StartableApp[]) {
       mutation.reset();
       const need = app.display_firmware;
       const desired = platformError ? null : platform?.display_firmware_desired;
-      if ((need === "1" || need === "2") && Number(need) !== desired) {
+      if (app.display_firmware_managed && Number(need) !== desired) {
         setConfirmation({ app, unknown: desired == null });
         setConfirmationVisible(true);
       } else {

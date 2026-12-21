@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -67,7 +66,6 @@ def stage_display_assets(
     manifest: Manifest,
     app_id: str,
     project_dir: Path,
-    staging_dir: Path,
     *,
     had_assets: bool,
     on_step: Callable[[str], None],
@@ -89,36 +87,34 @@ def stage_display_assets(
             raise DisplayAssetsRequireV2Error(missing)
     if ctx.asset_converter is None or ctx.platform is None or ctx.state is None:
         raise RuntimeError("display asset dependencies are unavailable")
-    directory = staging_dir / ".display-assets"
-    directory.mkdir(mode=0o750)
-    sizes = []
-    for name, asset in manifest.assets.items():
-        conversion = ctx.asset_converter.convert(asset_source_path(project_dir, asset.file), directory / f"{name}.bin")
-        if not conversion.ok:
-            raise DisplayAssetConversionError(name, conversion.errors)
-        invalid_slots = set(asset.params) - conversion.params.keys()
-        if invalid_slots or (asset.params and conversion.kind != "vector"):
-            raise ManifestValidationError(
-                [f"asset {name} has invalid slots: {sorted(invalid_slots or asset.params.keys())}"]
-            )
-        if conversion.bytes is None:
-            raise ValueError(f"asset {name} has no converted byte count")
-        sizes.append(((conversion.bytes + 4095) // 4096) * 4096)
-    try:
-        with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
-            status = ctx.platform.display_assets_status()
-            occupied = [*sizes, *(((asset.bytes + 4095) // 4096) * 4096 for asset in status.standard)]
-            short_by = sum(occupied) + max(occupied, default=0) - status.capacity
-            if short_by > 0:
-                raise DisplayCapacityError(short_by)
-            try:
-                ctx.platform.replace_display_assets(app_id, directory)
-            except DisplayToolError as error:
-                if error.short_by is not None:
-                    raise DisplayCapacityError(error.short_by) from error
-                raise
-    except RunLockTimeoutError as error:
-        raise DisplayBusyError("display asset synchronization is busy") from error
-    # The staging container itself can become the installed tree.
-    shutil.rmtree(directory)
+    with ctx.disk.temporary_directory(ctx.staging_dir) as directory:
+        sizes = []
+        for name, asset in manifest.assets.items():
+            source = asset_source_path(project_dir, asset.file)
+            conversion = ctx.asset_converter.convert(source, directory / f"{name}.bin")
+            if not conversion.ok:
+                raise DisplayAssetConversionError(name, conversion.errors)
+            invalid_slots = set(asset.params) - conversion.params.keys()
+            if invalid_slots or (asset.params and conversion.kind != "vector"):
+                raise ManifestValidationError(
+                    [f"asset {name} has invalid slots: {sorted(invalid_slots or asset.params.keys())}"]
+                )
+            if conversion.bytes is None:
+                raise ValueError(f"asset {name} has no converted byte count")
+            sizes.append(((conversion.bytes + 4095) // 4096) * 4096)
+        try:
+            with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
+                status = ctx.platform.display_assets_status()
+                occupied = [*sizes, *(((asset.bytes + 4095) // 4096) * 4096 for asset in status.standard)]
+                short_by = sum(occupied) + max(occupied, default=0) - status.capacity
+                if short_by > 0:
+                    raise DisplayCapacityError(short_by)
+                try:
+                    ctx.platform.replace_display_assets(app_id, directory)
+                except DisplayToolError as error:
+                    if error.short_by is not None:
+                        raise DisplayCapacityError(error.short_by) from error
+                    raise
+        except RunLockTimeoutError as error:
+            raise DisplayBusyError("display asset synchronization is busy") from error
     return need

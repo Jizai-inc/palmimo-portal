@@ -124,6 +124,7 @@ from palmimo_portal.core.apps_start import (
     autostart_apps,
     default_app,
     derive_run_status,
+    manages_display_firmware,
     missing_env,
     precheck_report,
     resolve_running_url,
@@ -372,6 +373,7 @@ class AppSummary(PublicAvailabilityResponse):
     url: str | None = None
     missing_env: list[str] = Field(default_factory=list)
     display_firmware: DisplayFirmwareNeed | None = None
+    display_firmware_managed: bool = False
     display_assets: list[str] = Field(default_factory=list)
 
 
@@ -451,6 +453,7 @@ class AppDetailResponse(PublicAvailabilityResponse):
     url: str | None = None
     missing_env: list[str] = Field(default_factory=list)
     display_firmware: DisplayFirmwareNeed | None = None
+    display_firmware_managed: bool = False
     display_assets: list[str] = Field(default_factory=list)
 
 
@@ -717,6 +720,13 @@ def _snapshot_manifest(record: AppRecord) -> Manifest | None:
         return None
 
 
+def _installed_manifest(ctx: AppsJobContext, record: AppRecord) -> Manifest | None:
+    try:
+        return apps_jobs.read_manifest_for_app(ctx, record)
+    except (InvalidManifestSourceError, ManifestValidationError):
+        return None
+
+
 def _update_status(record: AppRecord, ctx: AppsJobContext) -> dict[str, Any]:
     if is_public_source(record):
         source = effective_public_source(ctx.public_catalog_cache, record)
@@ -750,6 +760,9 @@ def _summary(
     status, exit_code, reason = _run_status(record, state, app_unit, deps.run_dir, deps.state)
     url = resolve_running_url(deps, record, host=host) if status == "running" else None
     manifest = _snapshot_manifest(record)
+    firmware_manifest = manifest
+    if record.manifest is None and record.display_firmware in {"1", "2"}:
+        firmware_manifest = _installed_manifest(deps.apps_job_ctx, record)
     return AppSummary(
         name=record.name,
         id=record.id,
@@ -771,6 +784,7 @@ def _summary(
         url=url,
         missing_env=_missing_env(record, manifest, deps.apps_job_ctx.secrets, registered),
         display_firmware=record.display_firmware,
+        display_firmware_managed=manages_display_firmware(record.display_firmware, firmware_manifest),
         display_assets=sorted(manifest.assets) if manifest is not None else [],
     )
 
@@ -841,10 +855,7 @@ def _detail(
     deps: StartDeps,
     host: str,
 ) -> AppDetailResponse:
-    try:
-        manifest = apps_jobs.read_manifest_for_app(ctx, record)
-    except (InvalidManifestSourceError, ManifestValidationError):
-        manifest = None
+    manifest = _installed_manifest(ctx, record)
     status, exit_code, reason = _run_status(record, state, app_unit, deps.run_dir, deps.state)
     url = resolve_running_url(deps, record, host=host) if status == "running" else None
     return AppDetailResponse(
@@ -870,6 +881,7 @@ def _detail(
         url=url,
         missing_env=_missing_env(record, manifest, secrets, _registered_secret_names(secrets)),
         display_firmware=record.display_firmware,
+        display_firmware_managed=manages_display_firmware(record.display_firmware, manifest),
         display_assets=sorted(manifest.assets) if manifest is not None else [],
     )
 

@@ -23,6 +23,7 @@ export interface AppDetailResponse {
   devices: string[];
   display_assets?: string[];
   display_firmware?: AppDetailResponseDisplayFirmware;
+  display_firmware_managed?: boolean;
   env: EnvSpecInfo[];
   exit_code?: number | null;
   id: string;

@@ -24,6 +24,7 @@ export interface AppSummary {
   credential_rejected: boolean;
   display_assets?: string[];
   display_firmware?: AppSummaryDisplayFirmware;
+  display_firmware_managed?: boolean;
   exit_code?: number | null;
   id: string;
   installed_at: number | null;

@@ -24,7 +24,12 @@ from palmimo_portal.ports import (
     StandardAssetStatus,
 )
 from palmimo_portal.settings import Settings
-from palmimo_portal.testing.fakes import FakeAdapterBundle, FakeDisplaySyncService, FakePlatformPort
+from palmimo_portal.testing.fakes import (
+    FakeAdapterBundle,
+    FakeDisplayAssetPreviews,
+    FakeDisplaySyncService,
+    FakePlatformPort,
+)
 from tests.conftest import CSRF_HEADERS as HEADERS
 from tests.conftest import login_session
 
@@ -78,6 +83,18 @@ def _preview(client: TestClient, name: str = "happy") -> dict:
     response = client.post(f"{BASE}/standard/{name}/preview", files={"file": ("face.gif", b"source")}, headers=HEADERS)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_fake_preview_leaves_existing_preview_directory_untouched(client: TestClient, settings: Settings) -> None:
+    directory = settings.state_dir / "display-assets"
+    directory.mkdir(parents=True)
+    existing = directory / "existing.bin"
+    existing.write_bytes(b"existing preview")
+
+    _preview(client)
+
+    assert list(directory.iterdir()) == [existing]
+    assert existing.read_bytes() == b"existing preview"
 
 
 @pytest.mark.parametrize("operation", ["put", "delete"])
@@ -139,10 +156,12 @@ def test_preview_put_roundtrip_uses_converted_asset_and_consumes_token(
     assert preview["crc32"] == "12345678"
     assert preview["capacity"]["ok"] is True
     captured = []
+    previews = adapters.display_previews
+    assert isinstance(previews, FakeDisplayAssetPreviews)
 
     def save(name: str, path: Path | None) -> None:
         assert name == "happy" and path is not None
-        captured.append(path.read_bytes())
+        captured.append(previews.read_bytes(path))
 
     monkeypatch.setattr(adapters.platform, "override_display_asset", save)
     response = client.put(f"{BASE}/standard/happy", json={"token": preview["token"]}, headers=HEADERS)

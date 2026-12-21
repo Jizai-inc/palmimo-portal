@@ -39,6 +39,7 @@ from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
     IDENTITY_UNAVAILABLE,
+    PREVIEW_TTL_SECONDS,
     AppDataEntry,
     AppDataPort,
     AppDataUsage,
@@ -58,6 +59,7 @@ from palmimo_portal.ports import (
     DiskPort,
     DisplayAssetConversion,
     DisplayAssetConverterPort,
+    DisplayAssetPreview,
     DisplayAssetPreviewsPort,
     DisplayAssetsStatus,
     DisplayDesireResult,
@@ -782,11 +784,15 @@ class FakeDisplayAssetConverterPort(DisplayAssetConverterPort):
     error: Exception | None = None
 
     def convert(self, src: Path, dst: Path) -> DisplayAssetConversion:
+        result = self.convert_in_memory(src, dst)
+        if result.ok:
+            dst.write_bytes(self.content)
+        return result
+
+    def convert_in_memory(self, src: Path, dst: Path) -> DisplayAssetConversion:
         self.convert_calls.append((src, dst))
         if self.error is not None:
             raise self.error
-        if self.result.ok:
-            dst.write_bytes(self.content)
         return self.result
 
     def inspect(self, path: Path) -> DisplayAssetConversion:
@@ -794,6 +800,57 @@ class FakeDisplayAssetConverterPort(DisplayAssetConverterPort):
         if self.error is not None:
             raise self.error
         return self.result
+
+
+@dataclass
+class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
+    converter: FakeDisplayAssetConverterPort
+    monotonic: Callable[[], float]
+    _entries: dict[str, tuple[DisplayAssetPreview, float, bytes]] = field(default_factory=dict, init=False)
+    _leased: dict[str, int] = field(default_factory=dict, init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+
+    def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
+        token = secrets.token_hex(16)
+        path = Path("display-previews") / f"{token}.bin"
+        conversion = self.converter.convert_in_memory(path.with_suffix(suffix), path)
+        preview = DisplayAssetPreview(token, name, path, conversion)
+        with self._lock:
+            now = self.monotonic()
+            for key, (_, deadline, _) in list(self._entries.items()):
+                if deadline <= now and key not in self._leased:
+                    del self._entries[key]
+            if conversion.ok:
+                self._entries[token] = (preview, now + PREVIEW_TTL_SECONDS, self.converter.content)
+        return preview
+
+    @contextlib.contextmanager
+    def open(self, name: str, token: str) -> Iterator[DisplayAssetPreview | None]:
+        preview = None
+        with self._lock:
+            entry = self._entries.get(token)
+            if entry is not None and entry[1] > self.monotonic() and entry[0].name == name:
+                preview = entry[0]
+                self._leased[token] = self._leased.get(token, 0) + 1
+        try:
+            yield preview
+        finally:
+            if preview is not None:
+                with self._lock:
+                    self._leased[token] -= 1
+                    if not self._leased[token]:
+                        del self._leased[token]
+                        if self._entries[token][1] <= self.monotonic():
+                            del self._entries[token]
+
+    def delete(self, token: str) -> None:
+        with self._lock:
+            if token not in self._leased:
+                self._entries.pop(token, None)
+
+    def read_bytes(self, path: Path) -> bytes:
+        with self._lock:
+            return self._entries[path.stem][2]
 
 
 @dataclass

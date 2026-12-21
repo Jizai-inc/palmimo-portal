@@ -2,9 +2,16 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getGetAppApiV1AppsNameGetMockHandler, getGetLogsApiV1AppsNameLogsGetMockHandler, getListAppsApiV1AppsGetMockHandler } from "@/api/generated/apps/apps.msw";
+import {
+  getGetAppApiV1AppsNameGetMockHandler,
+  getGetAppApiV1AppsNameGetResponseMock,
+  getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler,
+  getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler,
+  getGetLogsApiV1AppsNameLogsGetMockHandler,
+  getListAppsApiV1AppsGetMockHandler,
+} from "@/api/generated/apps/apps.msw";
 import { getGetPublicCatalogApiV1CatalogPublicGetMockHandler } from "@/api/generated/catalog/catalog.msw";
 import type { AppDetailResponse } from "@/api/generated/models";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
@@ -17,6 +24,10 @@ import { queryClient } from "@/lib/queryClient";
 // and paint nothing new.
 import { routeTree } from "@/routeTree.gen";
 import { server } from "@/test/server";
+
+vi.mock("@/components/AppDataWorkspace", () => {
+  throw new Error("Failed to fetch dynamically imported module");
+});
 
 const SYSTEM_STATUS = {
   state: "connected",
@@ -145,6 +156,32 @@ describe("apps child routes through the real route tree", () => {
     await user.click(screen.getByRole("link", { name: "Close" }));
 
     expect(await screen.findByRole("button", { name: "Delete this app" })).toBeInTheDocument();
+  });
+
+  it("offers a reload inside the dialog when the data chunk fails", async () => {
+    const id = "palmimo.teleop";
+    stubAppsPage();
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(getGetAppApiV1AppsNameGetResponseMock({
+        id, name: "Teleop", status: "stopped", env: [],
+      })),
+      getGetPlatformApiV1PlatformGetMockHandler({
+        installed_at: null, installed_version: 14, latest: null, latest_error: null,
+        ready: true, reason: null, required_version: 1, verify_diffs: [],
+      }),
+      getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler({
+        available: true, bytes: 0, files: 0, truncated: false, unreadable_dirs: 0,
+      }),
+      getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler({
+        available: true, path: "", entries: [], truncated: false,
+      }),
+      getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
+    );
+    renderAt(`/apps/${id}?data=`);
+
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByRole("alert")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Reload page" })).toBeEnabled();
   });
 
   // direct navigation or a reload -- only a route parameter named `$id` (not `$name`) routes a

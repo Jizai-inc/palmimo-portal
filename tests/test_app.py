@@ -11,14 +11,15 @@ import logging
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
+from starlette.middleware.base import RequestResponseEndpoint
 from starlette.testclient import TestClient
 
 from palmimo_portal.api.app import HostGuardMiddleware, create_app
 from palmimo_portal.settings import Settings
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 def _built_static_dir(tmp_path: Path) -> Path:
@@ -28,6 +29,48 @@ def _built_static_dir(tmp_path: Path) -> Path:
     (static_dir / "index.html").write_text("<!doctype html><title>Palmimo DevKit</title>", encoding="utf-8")
     (static_dir / "assets" / "index.js").write_text("// built asset\n", encoding="utf-8")
     return static_dir
+
+
+@pytest.mark.parametrize(
+    ("path", "host", "status"),
+    [
+        ("/", "testserver", 200),
+        ("/apps/x", "testserver", 200),
+        ("/assets/index.js", "testserver", 200),
+        ("/api/v1/system/status", "testserver", 200),
+        ("/api/v1/system/status", "evil.example.com", 421),
+        ("/hotspot-detect.html", "captive.apple.com", 302),
+        ("/api/missing", "testserver", 404),
+        ("/api/fails", "testserver", 500),
+    ],
+)
+def test_responses_deny_framing(tmp_path: Path, path: str, host: str, status: int) -> None:
+    settings = Settings(allowed_hosts=frozenset({"testserver"}), static_dir=_built_static_dir(tmp_path))
+    app = create_app(settings)
+
+    @app.middleware("http")
+    async def fail_on_request(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if request.url.path == "/api/fails":
+            raise RuntimeError("request failed")
+        return await call_next(request)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get(path, headers={"Host": host}, follow_redirects=False)
+
+    assert response.status_code == status
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+
+
+@pytest.mark.parametrize("path", ["/", "/index.html", "/apps/x"])
+def test_frontend_responses_require_cache_revalidation(tmp_path: Path, path: str) -> None:
+    settings = Settings(allowed_hosts=frozenset({"testserver"}), static_dir=_built_static_dir(tmp_path))
+
+    with TestClient(create_app(settings)) as client:
+        response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-cache"
 
 
 def test_docs_are_hidden_by_default(client: TestClient) -> None:

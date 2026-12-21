@@ -10,7 +10,8 @@ from starlette.testclient import TestClient
 from palmimo_portal.api.app import create_app
 from palmimo_portal.ports import AppJob, AppRecord, AppSource, DisplayFirmwareResult, PreemptedApp
 from palmimo_portal.settings import Settings
-from palmimo_portal.testing.fakes import FakeAdapterBundle
+from palmimo_portal.testing.fakes import FakeAdapterBundle, FakeAppDataPort
+from tests.conftest import CSRF_HEADERS, login_session
 
 
 @pytest.fixture
@@ -85,6 +86,40 @@ def test_startup_backfills_only_unknown_requirements_with_existing_venvs(startup
         assert apps["unknown"].display_firmware == "2"
         assert apps["known"].display_firmware == "1"
         assert apps["missing"].display_firmware is None
+
+
+def test_startup_sweeps_orphan_app_data_after_autostart(startup_app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    from palmimo_portal.core.apps_start_job import StartJobRunner
+
+    install(startup_app, "auto", auto=True, display=False)
+    adapters: FakeAdapterBundle = startup_app.state.adapters
+    adapters.platform.desire_display_firmware(2, "initial")
+    ctx = startup_app.state.apps_job_context
+    orphan = ctx.app_data_dir / "orphan"
+    app_data = FakeAppDataPort(paths={orphan: None})
+    ctx.app_data = app_data
+    startup_app.state.start_job_runner = StartJobRunner(startup_app.state.start_deps)
+    entered, release = threading.Event(), threading.Event()
+    original_start = adapters.app_unit.start
+
+    def start(name: str) -> None:
+        entered.set()
+        assert release.wait(5)
+        original_start(name)
+
+    monkeypatch.setattr(adapters.app_unit, "start", start)
+    with TestClient(startup_app):
+        try:
+            assert entered.wait(3)
+            sweep = next((thread for thread in threading.enumerate() if thread.name == "palmimo-app-data-sweep"), None)
+            if sweep is not None:
+                sweep.join(timeout=0.2)
+            assert orphan in app_data.paths
+        finally:
+            release.set()
+        if sweep is not None:
+            sweep.join(timeout=3)
+        assert orphan not in app_data.paths
 
 
 def test_startup_skips_display_desire_when_platform_not_ready(startup_app: FastAPI) -> None:
@@ -414,13 +449,12 @@ def test_initial_firmware_maintenance_blocks_power_only_while_writing(
 
     monkeypatch.setattr(adapters.platform, "ensure_display_firmware", ensure)
     monkeypatch.setattr(adapters.platform, "sync_display_assets", sync)
-    headers = {"X-Requested-With": "PalmimoPortal"}
     with TestClient(startup_app) as client:
         try:
             assert entered.wait(3)
-            client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=headers)
-            client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=headers)
-            response = client.post(f"/api/v1/system/{operation}", headers=headers)
+            client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+            login_session(client, "hunter2")
+            response = client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS)
             assert response.status_code == (409 if phase == "firmware" else 200)
             if phase == "firmware":
                 assert response.json()["error"]["code"] == "platform_update_in_progress"
@@ -429,7 +463,7 @@ def test_initial_firmware_maintenance_blocks_power_only_while_writing(
             release.set()
             startup_app.state.startup_thread.join(3)
         assert not startup_app.state.startup_thread.is_alive()
-        assert client.post(f"/api/v1/system/{operation}", headers=headers).status_code == 200
+        assert client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS).status_code == 200
         assert getattr(adapters.system, f"{operation}_calls") == (1 if phase == "firmware" else 2)
 
 
@@ -460,11 +494,10 @@ def test_recovery_firmware_writes_block_power_and_release_on_every_exit(
         return DisplayFirmwareResult("current")
 
     monkeypatch.setattr(adapters.platform, "ensure_display_firmware", ensure)
-    headers = {"X-Requested-With": "PalmimoPortal"}
     with TestClient(startup_app) as client:
-        client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=headers)
+        client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
         adapters.saved_networks.save("home", "", first=False)
-        client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=headers)
+        login_session(client, "hunter2")
         adapters.state.write_preempted_app(PreemptedApp("face", owner))
 
         def restore() -> None:
@@ -480,11 +513,11 @@ def test_recovery_firmware_writes_block_power_and_release_on_every_exit(
             work = pool.submit(restore)
             try:
                 assert entered.wait(3)
-                response = client.post(f"/api/v1/system/{operation}", headers=headers)
+                response = client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS)
                 assert response.status_code == 409
                 assert response.json()["error"]["code"] == "platform_update_in_progress"
                 assert getattr(adapters.system, f"{operation}_calls") == 0
             finally:
                 release.set()
                 work.result(timeout=5)
-        assert client.post(f"/api/v1/system/{operation}", headers=headers).status_code == 200
+        assert client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS).status_code == 200

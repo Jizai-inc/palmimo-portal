@@ -92,8 +92,16 @@ class TmpfsRunDirPort(RunDirPort):
                 if assets is not None:
                     os.chown(assets_path, -1, gid)
 
-    def remove(self, name: str) -> None:
-        shutil.rmtree(self._app_dir(name), ignore_errors=True)
+    def remove(self, name: str, *, strict: bool = False) -> None:
+        path = self._app_dir(name)
+        try:
+            shutil.rmtree(path, ignore_errors=not strict)
+        except FileNotFoundError:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                return
+            raise
 
     def remove_all(self) -> None:
         # Only the per-app subdirectories are removed, never `self._run_dir`

@@ -11,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ProgressBar";
 import { appJobStepLabel } from "@/lib/appStatus";
@@ -30,6 +30,7 @@ export function AppJobDialog({
   open = true,
   title,
   completedMessage,
+  visible = true,
   onClose,
   onDone,
   onFailed,
@@ -38,6 +39,7 @@ export function AppJobDialog({
   open?: boolean;
   title: string;
   completedMessage?: string;
+  visible?: boolean;
   onClose: () => void;
   /** Called once, the first render the job is observed `done`. */
   onDone: (job: AppJobInfo) => void;
@@ -69,7 +71,7 @@ export function AppJobDialog({
   }, [job?.id, job?.state]);
 
   return (
-    <AlertDialog open={jobId !== null && open} onOpenChange={(open) => !open && onClose()}>
+    <AlertDialog open={jobId !== null && open && visible} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
@@ -91,6 +93,12 @@ export function AppJobDialog({
           <div className="flex flex-col gap-3">
             <p role="status" className="text-sm">{completedMessage ?? t("apps.jobCompleted")}</p>
             {job.warning ? <Alert><AlertDescription>{t("display.firmware.unavailable")}</AlertDescription></Alert> : null}
+            {job.error ? (
+              <Alert className="border-warning-border bg-warning-soft text-warning-foreground">
+                <AlertTitle>{t("apps.jobCleanupWarning")}</AlertTitle>
+                <AlertDescription className="[overflow-wrap:anywhere]">{job.error}</AlertDescription>
+              </Alert>
+            ) : null}
           </div>
         ) : (
           <div className="flex flex-col gap-2">

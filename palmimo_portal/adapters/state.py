@@ -40,6 +40,7 @@ import logging
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -1003,26 +1004,30 @@ class JsonFileStateStore(StateStore):
         )
 
     def read_apps_state(self) -> AppsState:
-        if not self._apps_state_path.is_file():
-            return AppsState()
-        try:
-            return self._parse_apps_state(self._apps_state_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, KeyError, OSError, TypeError, ValueError) as error:
-            logger.error("apps: state file unreadable path=%s reason=%s", self._apps_state_path, error)
-            return AppsState()
+        return self.read_apps_state_with_status()[0]
 
     def apps_state_file_state(self) -> AppsStateFileState:
-        if not self._apps_state_path.is_file():
-            return AppsStateFileState.ABSENT
+        return self.read_apps_state_with_status()[1]
+
+    def read_apps_state_with_status(self) -> tuple[AppsState, AppsStateFileState]:
+        path = self._apps_state_path
         try:
-            self._parse_apps_state(self._apps_state_path.read_text(encoding="utf-8"))
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                return AppsState(), AppsStateFileState.ABSENT
+            if stat.S_ISLNK(info.st_mode):
+                info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError("apps.json must be a regular file")
+            state = self._parse_apps_state(path.read_text(encoding="utf-8"))
         except LegacyAppsLedgerError as error:
-            logger.warning("apps: state file uses legacy keys path=%s reason=%s", self._apps_state_path, error)
-            return AppsStateFileState.LEGACY
-        except (json.JSONDecodeError, KeyError, OSError, TypeError, ValueError) as error:
-            logger.error("apps: state file unreadable path=%s reason=%s", self._apps_state_path, error)
-            return AppsStateFileState.CORRUPT
-        return AppsStateFileState.PRESENT
+            logger.warning("apps: state file uses legacy keys path=%s reason=%s", path, error)
+            return AppsState(), AppsStateFileState.LEGACY
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            logger.error("apps: state file unreadable path=%s reason=%s", path, error)
+            return AppsState(), AppsStateFileState.CORRUPT
+        return state, AppsStateFileState.PRESENT
 
     def write_apps_state(self, state: AppsState) -> None:
         payload = {

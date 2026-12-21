@@ -35,12 +35,15 @@ DEFAULT_UPDATE_REPO = "Jizai-inc/palmimo-portal"
 DEFAULT_PORTAL_UNIT = "palmimo-portal.service"
 DEFAULT_UV_BIN = "uv"
 DEFAULT_APPS_DIR = Path("/var/lib/palmimo/apps")
+DEFAULT_APP_DATA_DIR = Path("/var/lib/palmimo/app-data")
+DEFAULT_APP_DATA_TRASH_DIR = Path("/var/lib/palmimo/app-data-trash")
+BINDINGS_FILENAME = "bindings.json"
 DEFAULT_SECRETS_DIR = Path("/var/lib/palmimo/secrets")
 DEFAULT_RUN_DIR = Path("/run/palmimo/apps")
 DEFAULT_UV_CACHE_DIR = Path("/var/lib/palmimo/uv-cache")
 DEFAULT_PLATFORM_REPO = "Jizai-inc/palmimo-image"
 DEFAULT_PUBLIC_CATALOG_URL = "https://apps.palmimo.dev/v1/catalog.json"
-DEFAULT_REQUIRED_PLATFORM_VERSION = 14
+DEFAULT_REQUIRED_PLATFORM_VERSION = 16
 DEFAULT_SUDO_BIN = "sudo"
 DEFAULT_PLATFORM_DIR = Path("/var/lib/palmimo/platform")
 DEFAULT_OTELCOL_BIN = "/usr/local/bin/otelcol-k8s"
@@ -53,6 +56,10 @@ DEFAULT_TELEMETRY_LOG_DIR = Path(TELEMETRY_LOG_ROOT)
 AdapterMode = Literal["fake", "real"]
 UpdateChannel = Literal["stable", "prerelease"]
 DEFAULT_UPDATE_CHANNEL: UpdateChannel = "stable"
+
+
+def _paths_overlap(left: Path, right: Path) -> bool:
+    return left.is_relative_to(right) or right.is_relative_to(left)
 
 
 @dataclass(frozen=True)
@@ -103,6 +110,8 @@ class Settings:
     update_restart_delay_seconds: float = 1.0
     #: Where installed apps live (design doc 2.1's apps/ tree). Env PALMIMO_APPS_DIR.
     apps_dir: Path = DEFAULT_APPS_DIR
+    app_data_dir: Path = DEFAULT_APP_DATA_DIR
+    app_data_trash_dir: Path = DEFAULT_APP_DATA_TRASH_DIR
     #: Where the secret value store / bindings / git credentials live. Env PALMIMO_SECRETS_DIR.
     secrets_dir: Path = DEFAULT_SECRETS_DIR
     #: Where a running app's env/argv.json live (tmpfiles.d, gone on reboot). Env PALMIMO_RUN_DIR.
@@ -149,6 +158,33 @@ class Settings:
     telemetry_lock_path: Path | None = None
     telemetry_pending_path: Path | None = None
     telemetry_log_dir: Path = DEFAULT_TELEMETRY_LOG_DIR
+    app_data_roots_valid: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        valid = False
+        if self.app_data_dir.is_absolute() and self.app_data_trash_dir.is_absolute():
+            try:
+                data = self.app_data_dir.resolve()
+                trash = self.app_data_trash_dir.resolve()
+                protected = (
+                    self.state_dir.resolve(),
+                    self.secrets_dir.resolve(),
+                    self.apps_dir.resolve(),
+                    self.static_dir.resolve(),
+                    self.portal_dir.resolve(),
+                )
+                valid = not _paths_overlap(data, trash) and not any(
+                    _paths_overlap(root, directory) for root in (data, trash) for directory in protected
+                )
+            except (OSError, RuntimeError):
+                valid = False
+        object.__setattr__(self, "app_data_roots_valid", valid)
+        if not valid:
+            logger.warning(
+                "apps: app data disabled: invalid data/trash roots %s and %s",
+                self.app_data_dir,
+                self.app_data_trash_dir,
+            )
 
 
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
@@ -231,6 +267,8 @@ def get_settings() -> Settings:
         portal_unit=portal_unit,
         uv_bin=uv_bin,
         apps_dir=apps_dir,
+        app_data_dir=Path(os.environ.get("PALMIMO_APP_DATA_DIR", str(DEFAULT_APP_DATA_DIR))),
+        app_data_trash_dir=Path(os.environ.get("PALMIMO_APP_DATA_TRASH_DIR", str(DEFAULT_APP_DATA_TRASH_DIR))),
         secrets_dir=secrets_dir,
         run_dir=run_dir,
         uv_cache_dir=uv_cache_dir,

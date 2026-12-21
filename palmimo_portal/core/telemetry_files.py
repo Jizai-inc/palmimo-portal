@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
+from palmimo_portal.core.relative_paths import is_relative_path
 from palmimo_portal.core.telemetry import (
     TelemetrySettings,
     TelemetryValidationError,
@@ -29,16 +29,7 @@ class ParsedTelemetryLine:
 
 
 def validate_record_path(path: str) -> None:
-    try:
-        path.encode("utf-8")
-    except UnicodeError:
-        raise TelemetryValidationError("path", "invalid_relative_path") from None
-    if (
-        not path
-        or path.startswith("/")
-        or ".." in path.split("/")
-        or any(unicodedata.category(c) == "Cc" for c in path)
-    ):
+    if not is_relative_path(path):
         raise TelemetryValidationError("path", "invalid_relative_path")
 
 

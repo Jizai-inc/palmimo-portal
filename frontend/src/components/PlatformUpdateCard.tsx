@@ -131,7 +131,7 @@ export function PlatformUpdateCard({
           {job?.state === "running" ? (
             <div className="flex flex-col gap-2 rounded-lg bg-muted p-3">
               {firmwareRunning ? <p className="text-sm">{t("update.displayFirmwareWriting")}</p> : null}
-              <ProgressBar label={t(firmwareRunning ? "update.displayFirmwareWriting" : "common.inProgress")} />
+              <ProgressBar label={firmwareRunning ? t("update.displayFirmwareWriting") : t("common.inProgress")} />
             </div>
           ) : job?.state === "failed" ? (
             <Alert variant="destructive">

@@ -29,9 +29,10 @@ from palmimo_portal.core.auth import SESSION_COOKIE_NAME
 from palmimo_portal.ports import Identity
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 from palmimo_portal.wiring import AdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 STICKER_PASSWORD = "sticker-correct-horse"
 DEVICE_ID = "palmimo-042"
 
@@ -47,8 +48,7 @@ def _carry_identity(adapters: FakeAdapterBundle, password: str = STICKER_PASSWOR
 
 
 def _initial_login(client: TestClient) -> None:
-    response = client.post("/api/v1/auth/login", json={"password": STICKER_PASSWORD}, headers=CSRF_HEADERS)
-    assert response.status_code == 200
+    login_session(client, STICKER_PASSWORD)
 
 
 def _promote_to_full(client: TestClient) -> None:
@@ -60,6 +60,7 @@ def _promote_to_full(client: TestClient) -> None:
         headers=CSRF_HEADERS,
     )
     assert response.status_code == 200
+    client.headers["X-Palmimo-Session"] = response.json()["session_token"]
 
 
 def test_reset_on_an_identity_device_with_a_set_password_succeeds(
@@ -95,12 +96,13 @@ def test_a_full_session_cookie_issued_before_the_reset_is_rejected_after(
     adapters.saved_networks.save("home", "", first=False)
     old_cookie = client.cookies.get(SESSION_COOKIE_NAME)
     assert old_cookie is not None
+    old_header = client.headers["X-Palmimo-Session"]
 
     client.post("/api/v1/auth/reset", headers=CSRF_HEADERS)
 
     stale_client = TestClient(client.app, cookies={SESSION_COOKIE_NAME: old_cookie})
     stale_client.headers["Host"] = "testserver"
-    response = stale_client.get("/api/v1/ssh-keys")
+    response = stale_client.get("/api/v1/ssh-keys", headers={"X-Palmimo-Session": old_header})
     assert response.status_code == 401
 
 

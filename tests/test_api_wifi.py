@@ -20,15 +20,16 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 from palmimo_portal.wiring import AdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 def test_status_reflects_the_network_ports_current_state(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.network.status = WifiStatus(state=ConnectionState.CONNECTED, ssid="home", ip_address="198.51.100.42")
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     response = client.get("/api/v1/wifi/status")
 
@@ -320,7 +321,7 @@ def test_connect_while_connected_saves_the_new_network_first_and_switches_keepin
     adapters.network.status = WifiStatus(state=ConnectionState.CONNECTED, ssid="OldNet", ip_address="198.51.100.7")
     adapters.saved_networks.saved = ["OldNet"]
     adapters.saved_networks.active = "OldNet"
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     response = client.post("/api/v1/wifi/connect", json={"ssid": "NewNet", "psk": "secret123"}, headers=CSRF_HEADERS)
 
@@ -344,7 +345,7 @@ def test_wifi_endpoints_require_a_session_once_provisioned(client: TestClient, a
 def test_wifi_endpoints_are_open_again_with_a_valid_session(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     response = client.get("/api/v1/wifi/status")
 
@@ -385,7 +386,7 @@ def test_wifi_reachable_after_logging_in_while_unprovisioned_with_a_password_alr
     client: TestClient, adapters: FakeAdapterBundle
 ) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
     response = client.get("/api/v1/wifi/status")
 
@@ -394,7 +395,7 @@ def test_wifi_reachable_after_logging_in_while_unprovisioned_with_a_password_alr
 
 def _setup_and_login(client: TestClient) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
 
 def test_forget_returns_200_and_the_fake_records_the_call(client: TestClient, adapters: FakeAdapterBundle) -> None:
@@ -433,7 +434,7 @@ def test_forget_rejects_an_initial_mode_session(client: TestClient, adapters: Fa
     adapters.identity.identity = Identity(device_id="0001", initial_password="sticker-pw")
     adapters.network.status = WifiStatus(state=ConnectionState.CONNECTED, ssid="home", ip_address="198.51.100.42")
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "sticker-pw"}, headers=CSRF_HEADERS)
+    login_session(client, "sticker-pw")
 
     response = client.delete("/api/v1/wifi/connection", headers=CSRF_HEADERS)
 

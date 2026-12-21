@@ -58,7 +58,7 @@ def test_server_preserves_peer_address_and_reset_budget_with_forwarded_headers(
     setup_password(adapters.state, "owner-password")
     before = adapters.state.read_auth()
     assert before is not None
-    headers = {"X-Requested-With": "PalmimoPortal", "X-Forwarded-For": "192.0.2.50"}
+    headers = {"X-Requested-With": "PalmimoPortal/2", "X-Forwarded-For": "192.0.2.50"}
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()

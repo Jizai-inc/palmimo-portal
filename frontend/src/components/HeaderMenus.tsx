@@ -48,7 +48,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean } = {}) {
           disabled={logout.isPending}
           onSelect={() =>
             logout.mutate(undefined, {
-              onSuccess: () => {
+              onSettled: () => {
                 // No screen after this point may keep rendering pre-logout auth state from cache.
                 queryClient.clear();
                 void navigate({ to: "/login" });

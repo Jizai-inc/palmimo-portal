@@ -3,12 +3,13 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from palmimo_portal.adapters import telemetry_files
 from palmimo_portal.adapters.telemetry_files import DirectoryTelemetryFilesPort
 from palmimo_portal.core.telemetry import (
     default_settings,
@@ -18,16 +19,17 @@ from palmimo_portal.core.telemetry import (
 )
 from palmimo_portal.ports import Identity, PlatformInstalled, PolkitDeniedError
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 URL = "/api/v1/telemetry"
 
 
 def _login(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
 
 def _settings(*, http: bool = False) -> dict[str, Any]:
@@ -312,7 +314,7 @@ def test_telemetry_routes_enforce_provisioning_authentication_full_session_and_c
         expected = 401
     if gate == "initial":
         adapters.identity.identity = Identity("device-test", "sticker-secret")
-        client.post("/api/v1/auth/login", json={"password": "sticker-secret"}, headers=CSRF_HEADERS)
+        login_session(client, "sticker-secret")
         expected = 403
     if gate == "csrf":
         _login(client, adapters)
@@ -611,11 +613,11 @@ def test_record_download_streams_bytes_with_attachment_basename_and_closes_file(
             assert size is not None and 0 < size <= 64 * 1024
             return super().read(size)
 
-    def open_file(path: str) -> CheckedStream:
+    def open_file(path: str) -> tuple[CheckedStream, int]:
         assert path == f"nested/{filename}"
         handle = CheckedStream(content)
         handles.append(handle)
-        return handle
+        return handle, len(content)
 
     monkeypatch.setattr(adapters.telemetry_files, "open", open_file)
     response = client.get(f"{URL}/files/download", params={"path": f"nested/{filename}"})
@@ -834,3 +836,27 @@ def test_telemetry_reports_journal_readability_for_the_current_invocation(
     response = client.get(URL)
     assert response.status_code == 200
     assert response.json()["status"]["journald_readable"] is (readable if current else None)
+
+
+def test_record_download_stops_at_the_size_observed_on_open(
+    app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _login(client, adapters)
+    path = tmp_path / "logs.jsonl"
+    original = b'{"original": true}\n'
+    path.write_bytes(original)
+    open_regular_file = telemetry_files.open_regular_file
+
+    def open_and_append(directory: int, name: str) -> tuple[BinaryIO, int]:
+        handle, size = open_regular_file(directory, name)
+        with path.open("ab") as writer:
+            writer.write(b'{"appended": true}\n')
+        return handle, size
+
+    monkeypatch.setattr(telemetry_files, "open_regular_file", open_and_append)
+    app.state.adapters = replace(app.state.adapters, telemetry_files=DirectoryTelemetryFilesPort(tmp_path))
+
+    response = client.get(f"{URL}/files/download", params={"path": path.name})
+
+    assert response.status_code == 200
+    assert response.content == original

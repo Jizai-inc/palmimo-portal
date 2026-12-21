@@ -420,6 +420,8 @@ class AppsJobRunner:
 
         def run() -> None:
             original_record = None
+            files_detached = False
+            cleanup_error = None
             try:
 
                 def unregister(current: AppsState) -> AppsState:
@@ -428,13 +430,16 @@ class AppsJobRunner:
                     return replace(new_state, current_job=replace(job, step="cleanup"), current_job_app=name)
 
                 self._state.update_apps_state(unregister)
-                leftover = purge_app_files(self._ctx, name, on_step=lambda step: self._advance(name, step))
+                leftovers = purge_app_files(self._ctx, name, on_step=lambda step: self._advance(name, step))
+                files_detached = True
+                if leftovers:
+                    cleanup_error = "could not remove " + ", ".join(leftovers)
                 done = replace(
                     job,
                     state="done",
                     step="cleanup",
                     finished_at=time.time(),
-                    error=(f"could not remove {leftover}" if leftover else None),
+                    error=cleanup_error,
                 )
                 self._state.update_apps_state(
                     lambda final: AppsState(
@@ -453,16 +458,16 @@ class AppsJobRunner:
                     mask_authorization_lines(str(error)),
                 )
                 failed = replace(
-                    job, state="failed", error=str(error), error_code=_job_error_code(error), finished_at=time.time()
+                    job,
+                    state="failed",
+                    error=f"{error}. {cleanup_error}" if cleanup_error else str(error),
+                    error_code=_job_error_code(error),
+                    finished_at=time.time(),
                 )
 
                 def fail_delete(final: AppsState) -> AppsState:
                     final_apps = dict(final.apps)
-                    if original_record is not None:
-                        # The ledger entry (dropped by `delete_from_ledger` before file
-                        # cleanup ran) must come back rather than vanish -- a delete
-                        # that fails midway must leave a visible, retryable app, not
-                        # a silent hole in the ledger.
+                    if original_record is not None and not files_detached:
                         final_apps[name] = replace(original_record, last_job=failed)
                         return AppsState(apps=final_apps, current_job=None, current_job_app=None)
                     return AppsState(

@@ -7,5 +7,6 @@
 
 export interface LoginResponse {
   mode: string;
+  session_token: string;
   status?: string;
 }

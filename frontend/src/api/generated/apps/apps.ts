@@ -24,6 +24,9 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AppDataContentResponse,
+  AppDataEntriesResponse,
+  AppDataUsageResponse,
   AppDetailResponse,
   AppJobAcceptedResponse,
   AppJobInfo,
@@ -32,6 +35,10 @@ import type {
   BindingsRequest,
   DefaultAppRequest,
   DefaultAppResponse,
+  DownloadAppDataApiV1AppsIdDataDownloadGetParams,
+  GetAppDataContentApiV1AppsIdDataContentGetParams,
+  GetAppDataEntriesApiV1AppsIdDataEntriesGetParams,
+  GetAppDataImageApiV1AppsIdDataImageGetParams,
   GetLogsApiV1AppsNameLogsGetParams,
   HTTPValidationError,
   LabelRequest,
@@ -779,7 +786,567 @@ export const useResetAppsApiV1AppsResetPost = <TError = unknown,
       > => {
       return useMutation(getResetAppsApiV1AppsResetPostMutationOptions(options), queryClient);
     }
-    export const getDeleteAppApiV1AppsNameDeleteUrl = (name: string,) => {
+    export const getGetAppDataContentApiV1AppsIdDataContentGetUrl = (id: string,
+    params?: GetAppDataContentApiV1AppsIdDataContentGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/apps/${id}/data/content?${stringifiedParams}` : `/api/v1/apps/${id}/data/content`
+}
+
+/**
+ * @summary Get App Data Content
+ */
+export const getAppDataContentApiV1AppsIdDataContentGet = async (id: string,
+    params?: GetAppDataContentApiV1AppsIdDataContentGetParams, options?: Parameters<typeof customFetch>[1]): Promise<AppDataContentResponse> => {
+
+  return customFetch<AppDataContentResponse>(getGetAppDataContentApiV1AppsIdDataContentGetUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAppDataContentApiV1AppsIdDataContentGetQueryKey = (id: string,
+    params?: GetAppDataContentApiV1AppsIdDataContentGetParams,) => {
+    return [
+    `/api/v1/apps/${id}/data/content`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAppDataContentApiV1AppsIdDataContentGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError = HTTPValidationError>(id: string,
+    params?: GetAppDataContentApiV1AppsIdDataContentGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAppDataContentApiV1AppsIdDataContentGetQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>> = ({ signal }) => getAppDataContentApiV1AppsIdDataContentGet(id,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAppDataContentApiV1AppsIdDataContentGetQueryResult = NonNullable<Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>>
+export type GetAppDataContentApiV1AppsIdDataContentGetQueryError = HTTPValidationError
+
+
+/** @summary Get App Data Content */
+export function useGetAppDataContentApiV1AppsIdDataContentGet<TData = Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError = HTTPValidationError>(
+ id: string,
+    params: undefined |  GetAppDataContentApiV1AppsIdDataContentGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Content */
+export function useGetAppDataContentApiV1AppsIdDataContentGet<TData = Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataContentApiV1AppsIdDataContentGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Content */
+export function useGetAppDataContentApiV1AppsIdDataContentGet<TData = Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataContentApiV1AppsIdDataContentGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Content */
+export function useGetAppDataContentApiV1AppsIdDataContentGet<TData = Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataContentApiV1AppsIdDataContentGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataContentApiV1AppsIdDataContentGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAppDataContentApiV1AppsIdDataContentGetQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getDownloadAppDataApiV1AppsIdDataDownloadGetUrl = (id: string,
+    params?: DownloadAppDataApiV1AppsIdDataDownloadGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/apps/${id}/data/download?${stringifiedParams}` : `/api/v1/apps/${id}/data/download`
+}
+
+/**
+ * @summary Download App Data
+ */
+export const downloadAppDataApiV1AppsIdDataDownloadGet = async (id: string,
+    params?: DownloadAppDataApiV1AppsIdDataDownloadGetParams, options?: Parameters<typeof customFetch>[1]): Promise<Blob> => {
+
+  return customFetch<Blob>(getDownloadAppDataApiV1AppsIdDataDownloadGetUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDownloadAppDataApiV1AppsIdDataDownloadGetQueryKey = (id: string,
+    params?: DownloadAppDataApiV1AppsIdDataDownloadGetParams,) => {
+    return [
+    `/api/v1/apps/${id}/data/download`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getDownloadAppDataApiV1AppsIdDataDownloadGetQueryOptions = <TData = Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError = HTTPValidationError>(id: string,
+    params?: DownloadAppDataApiV1AppsIdDataDownloadGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadAppDataApiV1AppsIdDataDownloadGetQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>> = ({ signal }) => downloadAppDataApiV1AppsIdDataDownloadGet(id,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DownloadAppDataApiV1AppsIdDataDownloadGetQueryResult = NonNullable<Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>>
+export type DownloadAppDataApiV1AppsIdDataDownloadGetQueryError = HTTPValidationError
+
+
+/** @summary Download App Data */
+export function useDownloadAppDataApiV1AppsIdDataDownloadGet<TData = Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError = HTTPValidationError>(
+ id: string,
+    params: undefined |  DownloadAppDataApiV1AppsIdDataDownloadGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>,
+          TError,
+          Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Download App Data */
+export function useDownloadAppDataApiV1AppsIdDataDownloadGet<TData = Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: DownloadAppDataApiV1AppsIdDataDownloadGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>,
+          TError,
+          Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Download App Data */
+export function useDownloadAppDataApiV1AppsIdDataDownloadGet<TData = Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: DownloadAppDataApiV1AppsIdDataDownloadGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Download App Data */
+export function useDownloadAppDataApiV1AppsIdDataDownloadGet<TData = Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: DownloadAppDataApiV1AppsIdDataDownloadGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAppDataApiV1AppsIdDataDownloadGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDownloadAppDataApiV1AppsIdDataDownloadGetQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getGetAppDataEntriesApiV1AppsIdDataEntriesGetUrl = (id: string,
+    params?: GetAppDataEntriesApiV1AppsIdDataEntriesGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/apps/${id}/data/entries?${stringifiedParams}` : `/api/v1/apps/${id}/data/entries`
+}
+
+/**
+ * @summary Get App Data Entries
+ */
+export const getAppDataEntriesApiV1AppsIdDataEntriesGet = async (id: string,
+    params?: GetAppDataEntriesApiV1AppsIdDataEntriesGetParams, options?: Parameters<typeof customFetch>[1]): Promise<AppDataEntriesResponse> => {
+
+  return customFetch<AppDataEntriesResponse>(getGetAppDataEntriesApiV1AppsIdDataEntriesGetUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryKey = (id: string,
+    params?: GetAppDataEntriesApiV1AppsIdDataEntriesGetParams,) => {
+    return [
+    `/api/v1/apps/${id}/data/entries`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError = HTTPValidationError>(id: string,
+    params?: GetAppDataEntriesApiV1AppsIdDataEntriesGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>> = ({ signal }) => getAppDataEntriesApiV1AppsIdDataEntriesGet(id,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAppDataEntriesApiV1AppsIdDataEntriesGetQueryResult = NonNullable<Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>>
+export type GetAppDataEntriesApiV1AppsIdDataEntriesGetQueryError = HTTPValidationError
+
+
+/** @summary Get App Data Entries */
+export function useGetAppDataEntriesApiV1AppsIdDataEntriesGet<TData = Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError = HTTPValidationError>(
+ id: string,
+    params: undefined |  GetAppDataEntriesApiV1AppsIdDataEntriesGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Entries */
+export function useGetAppDataEntriesApiV1AppsIdDataEntriesGet<TData = Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataEntriesApiV1AppsIdDataEntriesGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Entries */
+export function useGetAppDataEntriesApiV1AppsIdDataEntriesGet<TData = Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataEntriesApiV1AppsIdDataEntriesGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Entries */
+export function useGetAppDataEntriesApiV1AppsIdDataEntriesGet<TData = Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataEntriesApiV1AppsIdDataEntriesGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataEntriesApiV1AppsIdDataEntriesGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAppDataEntriesApiV1AppsIdDataEntriesGetQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getGetAppDataImageApiV1AppsIdDataImageGetUrl = (id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/apps/${id}/data/image?${stringifiedParams}` : `/api/v1/apps/${id}/data/image`
+}
+
+/**
+ * @summary Get App Data Image
+ */
+export const getAppDataImageApiV1AppsIdDataImageGet = async (id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: Parameters<typeof customFetch>[1]): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetAppDataImageApiV1AppsIdDataImageGetUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAppDataImageApiV1AppsIdDataImageGetQueryKey = (id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams,) => {
+    return [
+    `/api/v1/apps/${id}/data/image`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAppDataImageApiV1AppsIdDataImageGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAppDataImageApiV1AppsIdDataImageGetQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>> = ({ signal }) => getAppDataImageApiV1AppsIdDataImageGet(id,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAppDataImageApiV1AppsIdDataImageGetQueryResult = NonNullable<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>>
+export type GetAppDataImageApiV1AppsIdDataImageGetQueryError = HTTPValidationError
+
+
+/** @summary Get App Data Image */
+export function useGetAppDataImageApiV1AppsIdDataImageGet<TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(
+ id: string,
+    params: undefined |  GetAppDataImageApiV1AppsIdDataImageGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Image */
+export function useGetAppDataImageApiV1AppsIdDataImageGet<TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Image */
+export function useGetAppDataImageApiV1AppsIdDataImageGet<TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Image */
+export function useGetAppDataImageApiV1AppsIdDataImageGet<TData = Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError = HTTPValidationError>(
+ id: string,
+    params?: GetAppDataImageApiV1AppsIdDataImageGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataImageApiV1AppsIdDataImageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAppDataImageApiV1AppsIdDataImageGetQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getGetAppDataUsageApiV1AppsIdDataUsageGetUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/apps/${id}/data/usage`
+}
+
+/**
+ * @summary Get App Data Usage
+ */
+export const getAppDataUsageApiV1AppsIdDataUsageGet = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<AppDataUsageResponse> => {
+
+  return customFetch<AppDataUsageResponse>(getGetAppDataUsageApiV1AppsIdDataUsageGetUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAppDataUsageApiV1AppsIdDataUsageGetQueryKey = (id: string,) => {
+    return [
+    `/api/v1/apps/${id}/data/usage`
+    ] as const;
+    }
+
+
+export const getGetAppDataUsageApiV1AppsIdDataUsageGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError = HTTPValidationError>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAppDataUsageApiV1AppsIdDataUsageGetQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>> = ({ signal }) => getAppDataUsageApiV1AppsIdDataUsageGet(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAppDataUsageApiV1AppsIdDataUsageGetQueryResult = NonNullable<Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>>
+export type GetAppDataUsageApiV1AppsIdDataUsageGetQueryError = HTTPValidationError
+
+
+/** @summary Get App Data Usage */
+export function useGetAppDataUsageApiV1AppsIdDataUsageGet<TData = Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError = HTTPValidationError>(
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Usage */
+export function useGetAppDataUsageApiV1AppsIdDataUsageGet<TData = Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError = HTTPValidationError>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Usage */
+export function useGetAppDataUsageApiV1AppsIdDataUsageGet<TData = Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError = HTTPValidationError>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get App Data Usage */
+export function useGetAppDataUsageApiV1AppsIdDataUsageGet<TData = Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError = HTTPValidationError>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppDataUsageApiV1AppsIdDataUsageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAppDataUsageApiV1AppsIdDataUsageGetQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getDeleteAppApiV1AppsNameDeleteUrl = (name: string,) => {
 
 
 
@@ -1815,7 +2382,14 @@ export const usePutSourceApiV1AppsNameSourcePut = <TError = HTTPValidationError,
 /**
  * Accept a start job after synchronous prechecks and display release.
  *
- * Precheck refusals return 404 or 409. Failures after acceptance are recorded on the job.
+ * Failures after acceptance are recorded on the job.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 for precheck refusals
+ *         (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
+ *         ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
+ *         ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
+ *         ``app_data_unavailable``).
  * @summary Start App Endpoint
  */
 export const startAppEndpointApiV1AppsNameStartPost = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
@@ -1870,7 +2444,14 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /**
  * Accept a start job after synchronous prechecks and display release.
  *
- * Precheck refusals return 404 or 409. Failures after acceptance are recorded on the job.
+ * Failures after acceptance are recorded on the job.
+ *
+ * Raises:
+ *     PortalError: 404 ``app_not_found``; 409 for precheck refusals
+ *         (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
+ *         ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
+ *         ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
+ *         ``app_data_unavailable``).
  * @summary Start App Endpoint
  */
 export const useStartAppEndpointApiV1AppsNameStartPost = <TError = HTTPValidationError,

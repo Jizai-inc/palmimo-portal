@@ -13,7 +13,7 @@ from starlette.testclient import TestClient
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 def test_ssh_keys_list_is_blocked_while_unprovisioned(client: TestClient) -> None:

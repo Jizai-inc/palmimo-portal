@@ -46,9 +46,10 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 #: `_install_zip()`'s default name is `zip`-namespaced (design doc 3.9); the
 #: git-sourced constants below install from `https://example.com/repo`
@@ -148,7 +149,7 @@ def directory_app_data(app: FastAPI) -> None:
 def _authenticated_client(client: TestClient, adapters: FakeAdapterBundle) -> TestClient:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     return client
 
 
@@ -448,7 +449,9 @@ def test_git_source_endpoint_does_not_block_other_requests_while_cloning(
             async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
                 await ac.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
                 adapters.saved_networks.save("home", "", first=False)
-                await ac.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+                login = await ac.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+                assert login.status_code == 200
+                ac.headers["X-Palmimo-Session"] = login.json()["session_token"]
 
                 slow_task = asyncio.ensure_future(
                     ac.post(
@@ -2247,7 +2250,7 @@ def test_app_data_image_streams_the_file_inline_with_restrictive_headers(
     assert response.headers["Content-Type"] == image_type
     assert response.headers["Content-Disposition"].split(";", 1)[0] == "inline"
     assert response.headers["X-Content-Type-Options"] == "nosniff"
-    assert response.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert response.headers["Content-Security-Policy"] == "default-src 'none'; sandbox; frame-ancestors 'none'"
     assert response.headers["Cross-Origin-Resource-Policy"] == "same-origin"
     assert response.headers["Cache-Control"] == "no-store"
     assert response.content == data

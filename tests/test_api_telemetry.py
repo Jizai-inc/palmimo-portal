@@ -19,16 +19,17 @@ from palmimo_portal.core.telemetry import (
 )
 from palmimo_portal.ports import Identity, PlatformInstalled, PolkitDeniedError
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 URL = "/api/v1/telemetry"
 
 
 def _login(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
 
 def _settings(*, http: bool = False) -> dict[str, Any]:
@@ -313,7 +314,7 @@ def test_telemetry_routes_enforce_provisioning_authentication_full_session_and_c
         expected = 401
     if gate == "initial":
         adapters.identity.identity = Identity("device-test", "sticker-secret")
-        client.post("/api/v1/auth/login", json={"password": "sticker-secret"}, headers=CSRF_HEADERS)
+        login_session(client, "sticker-secret")
         expected = 403
     if gate == "csrf":
         _login(client, adapters)

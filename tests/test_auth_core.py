@@ -79,7 +79,7 @@ def test_change_password_rotates_the_signing_key() -> None:
 def test_change_password_invalidates_sessions_signed_under_the_old_key() -> None:
     store = FakeStateStore()
     original = setup_password(store, "hunter2")
-    token = issue_session(original.signing_key)
+    token, _ = issue_session(original.signing_key)
     assert verify_session(original.signing_key, token) is True
 
     updated = change_password(store, "new-password")
@@ -108,7 +108,7 @@ def test_generate_signing_key_is_random() -> None:
 
 def test_session_token_rejects_tampering() -> None:
     signing_key = generate_signing_key()
-    token = issue_session(signing_key)
+    token, _ = issue_session(signing_key)
 
     assert verify_session(signing_key, token) is True
     assert verify_session(signing_key, token + "x") is False
@@ -117,7 +117,7 @@ def test_session_token_rejects_tampering() -> None:
 
 def test_session_token_expires() -> None:
     signing_key = generate_signing_key()
-    token = issue_session(signing_key)
+    token, _ = issue_session(signing_key)
 
     # A negative max_age is always exceeded by a non-negative elapsed age,
     # so this is a deterministic "already expired" check with no sleeping.
@@ -126,7 +126,7 @@ def test_session_token_expires() -> None:
 
 def test_issue_session_defaults_to_full_mode() -> None:
     signing_key = generate_signing_key()
-    token = issue_session(signing_key)
+    token, _ = issue_session(signing_key)
 
     payload = decode_session(signing_key, token)
 
@@ -136,7 +136,7 @@ def test_issue_session_defaults_to_full_mode() -> None:
 
 def test_issue_session_carries_the_given_mode() -> None:
     signing_key = generate_signing_key()
-    token = issue_session(signing_key, mode="initial")
+    token, _ = issue_session(signing_key, mode="initial")
 
     payload = decode_session(signing_key, token)
 
@@ -146,7 +146,7 @@ def test_issue_session_carries_the_given_mode() -> None:
 
 def test_decode_session_is_none_for_a_tampered_token() -> None:
     signing_key = generate_signing_key()
-    token = issue_session(signing_key)
+    token, _ = issue_session(signing_key)
 
     assert decode_session(signing_key, token + "x") is None
 

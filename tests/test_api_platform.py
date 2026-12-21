@@ -22,9 +22,10 @@ from palmimo_portal.adapters.platform import GitHubPlatformBundleSource
 from palmimo_portal.ports import PlatformJob, PlatformUpdateState, Release, ReleaseSourceError, UpdateJob, UpdateState
 from palmimo_portal.settings import DEFAULT_REQUIRED_PLATFORM_VERSION, Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 READY_MANIFEST = {
     "version": DEFAULT_REQUIRED_PLATFORM_VERSION,
@@ -74,7 +75,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 def _authenticated_client(client: TestClient, adapters: FakeAdapterBundle) -> TestClient:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     return client
 
 
@@ -482,7 +483,7 @@ def test_startup_finalize_marks_an_interrupted_platform_job_as_failed(
     with TestClient(app) as client:
         client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
         adapters.saved_networks.save("home", "", first=False)
-        client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+        login_session(client, "hunter2")
         response = client.get("/api/v1/platform/update")
 
     job = response.json()["job"]

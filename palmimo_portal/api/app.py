@@ -1,19 +1,17 @@
 """FastAPI assembly: the middleware chain, router registration, and adapter wiring.
 
-Middleware runs outside-in as **HostGuard -> Session -> CSRF -> router**:
+Middleware runs outside-in as **ResponseHeaders -> HostGuard -> Session -> CSRF -> router**:
 
 - :class:`HostGuardMiddleware` rejects DNS-rebinding-style requests (a
   ``Host`` header that names neither this machine nor an explicitly allowed
   one) with 421, before anything else runs -- except an OS captive-portal
   probe while the setup AP is up, which it redirects to this machine so the
   AP's captive portal opens automatically.
-- :class:`SessionMiddleware` reads the session cookie, if any, and records
-  whether it verifies against the current signing key on
-  ``request.state.authenticated`` — it never itself rejects a request,
-  since many endpoints are intentionally reachable without a session.
+- :class:`SessionMiddleware` records whether the signed cookie and
+  ``X-Palmimo-Session`` header authenticate against the current signing key.
   Enforcement is per-route, via :func:`~palmimo_portal.api.deps.require_auth` /
   :func:`~palmimo_portal.api.deps.require_wifi_access`.
-- :class:`CSRFMiddleware` requires the ``X-Requested-With: PalmimoPortal``
+- :class:`CSRFMiddleware` requires the ``X-Requested-With: PalmimoPortal/2``
   header on every state-changing request — a header a cross-site form
   submission cannot attach.
 
@@ -25,6 +23,7 @@ the exception handlers registered in :func:`create_app`.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import socket
 import struct
@@ -42,7 +41,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from palmimo_portal.api import apps as apps_api
 from palmimo_portal.api import auth as auth_api
@@ -71,7 +72,16 @@ from palmimo_portal.core.apps_start import (
     reconcile_run_dirs,
     start_app,
 )
-from palmimo_portal.core.auth import SESSION_COOKIE_NAME, LoginRateLimiter, ResetRateLimiter, decode_session
+from palmimo_portal.core.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_HEADER_NAME,
+    SESSION_MODE_FULL,
+    SESSION_MODE_INITIAL,
+    LoginRateLimiter,
+    ResetRateLimiter,
+    decode_session,
+    session_header_token,
+)
 from palmimo_portal.core.display_firmware import restore_preempted_app, run_display_firmware
 from palmimo_portal.core.periodic import build_scheduler
 from palmimo_portal.core.platform import (
@@ -119,7 +129,7 @@ logger = logging.getLogger("palmimo_portal")
 
 STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 CSRF_HEADER_NAME = "x-requested-with"
-CSRF_HEADER_VALUE = "PalmimoPortal"
+CSRF_HEADER_VALUE = "PalmimoPortal/2"
 
 # How long HostGuard trusts its cached snapshot of this machine's own
 # hostnames/IPs before re-resolving. Short enough that an address which
@@ -312,56 +322,41 @@ class HostGuardMiddleware(BaseHTTPMiddleware):
 
 
 class SessionMiddleware(BaseHTTPMiddleware):
-    """Reads the session cookie and records whether it verifies, without enforcing anything.
-
-    Two signing keys are tried depending on ``auth.json``'s state -- never
-    both, never when CORRUPT:
-
-    - **PRESENT** (full mode): verified against ``AuthState.signing_key``.
-      A password change rotates this key, invalidating every full-mode
-      session at once.
-    - **ABSENT** (initial mode, only reachable with an identity file):
-      verified against
-      :meth:`~palmimo_portal.ports.StateStore.read_or_create_initial_signing_key`.
-      Changing the password from initial mode creates ``auth.json`` under a
-      fresh full-mode key, so an initial-mode token stops matching either
-      key the moment that happens -- no separate revocation step needed.
-    - **CORRUPT**: neither key is consulted -- a cookie issued before
-      corruption must not keep authenticating against untrustworthy state.
-
-    ``request.state.session_mode`` records which kind of session (if any)
-    verified -- ``"full"``, ``"initial"``, or ``None`` -- for
-    :func:`~palmimo_portal.api.deps.require_full_session` to gate on.
-    """
+    """The initial signing key is trusted only while auth storage is absent and identity is present."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Any:
         request.state.authenticated = False
         request.state.session_mode = None
-        token = request.cookies.get(SESSION_COOKIE_NAME)
-        if token:
+        cookie = request.cookies.get(SESSION_COOKIE_NAME)
+        header = request.headers.get(SESSION_HEADER_NAME)
+        if cookie and header:
             adapters = request.app.state.adapters
             state: StateStore = adapters.state
             identity_store: IdentityStore = adapters.identity
             auth = state.read_auth()
             if auth is not None:
-                payload = decode_session(auth.signing_key, token)
-                if payload is not None:
+                signing_key, default_mode = auth.signing_key, SESSION_MODE_FULL
+            elif state.auth_state() is AuthFileState.ABSENT and isinstance(identity_store.read_identity(), Identity):
+                signing_key, default_mode = state.read_or_create_initial_signing_key(), SESSION_MODE_INITIAL
+            else:
+                return await call_next(request)
+
+            payload = decode_session(signing_key, cookie)
+            if payload is not None:
+                sid = payload.get("sid")
+                if (
+                    isinstance(sid, str)
+                    and sid
+                    and hmac.compare_digest(
+                        header.encode("latin-1"), session_header_token(signing_key, sid).encode("ascii")
+                    )
+                ):
                     request.state.authenticated = True
-                    request.state.session_mode = payload.get("mode", "full")
-            elif state.auth_state() is not AuthFileState.CORRUPT and isinstance(
-                identity_store.read_identity(), Identity
-            ):
-                initial_key = state.read_or_create_initial_signing_key()
-                payload = decode_session(initial_key, token)
-                if payload is not None:
-                    request.state.authenticated = True
-                    request.state.session_mode = payload.get("mode", "initial")
+                    request.state.session_mode = payload.get("mode", default_mode)
         return await call_next(request)
 
 
 class CSRFMiddleware(BaseHTTPMiddleware):
-    """Requires ``X-Requested-With: PalmimoPortal`` on every state-changing request."""
-
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Any:
         if request.method in STATE_CHANGING_METHODS and request.headers.get(CSRF_HEADER_NAME) != CSRF_HEADER_VALUE:
             return JSONResponse(
@@ -369,6 +364,32 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                 content={"error": {"code": "csrf_header_missing", "params": {}}},
             )
         return await call_next(request)
+
+
+class ResponseHeadersMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Frame-Options"] = "DENY"
+                policy = headers.get("Content-Security-Policy")
+                frame_ancestors = "frame-ancestors 'none'"
+                headers["Content-Security-Policy"] = f"{policy}; {frame_ancestors}" if policy else frame_ancestors
+                path = scope["path"]
+                if path == "/assets" or path.startswith("/assets/"):
+                    headers.setdefault("Cache-Control", "no-cache")
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+class _PortalApp(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        # Starlette's ServerErrorMiddleware wraps middleware registered via add_middleware.
+        return ResponseHeadersMiddleware(super().build_middleware_stack())
 
 
 def _error_envelope(status_code: int, code: str, params: dict[str, Any]) -> JSONResponse:
@@ -667,7 +688,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     adapters = build_adapters(settings)
     always_allowed_hosts = frozenset({"localhost", "127.0.0.1"}) | settings.allowed_hosts
 
-    app = FastAPI(
+    app = _PortalApp(
         title="Palmimo Portal",
         docs_url="/docs" if settings.enable_docs else None,
         redoc_url="/redoc" if settings.enable_docs else None,
@@ -794,8 +815,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         wifi_setup_active=lambda: app.state.wifi_setup.status().mode in {"starting", "active", "stopping"},
     )
 
-    # Order matters: the last middleware added is the outermost, so adding
-    # CSRF then Session then HostGuard makes requests hit HostGuard first.
+    # HostGuard must run before Session and CSRF.
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(SessionMiddleware)
     app.add_middleware(HostGuardMiddleware, always_allowed_hosts=always_allowed_hosts, network=adapters.network)
@@ -867,7 +887,7 @@ def _mount_frontend(app: FastAPI, static_dir: Path) -> None:
 
     @app.get("/", include_in_schema=False)
     def _serve_index() -> FileResponse:
-        return FileResponse(index_path)
+        return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def _serve_spa(full_path: str) -> FileResponse:
@@ -889,8 +909,8 @@ def _mount_frontend(app: FastAPI, static_dir: Path) -> None:
                 candidate.resolve().relative_to(static_dir.resolve())
             except ValueError as error:
                 raise HTTPException(status_code=404, detail={"code": "not_found", "params": {}}) from error
-            return FileResponse(candidate)
-        return FileResponse(index_path)
+            return _serve_index() if candidate == index_path else FileResponse(candidate)
+        return _serve_index()
 
 
 def _log_startup_banner(settings: Settings) -> None:

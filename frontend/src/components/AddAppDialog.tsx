@@ -30,10 +30,14 @@ export function AddAppDialog({
   const queryClient = useQueryClient();
   const [installJob, setInstallJob] = useState<{ jobId: string; name: string } | null>(null);
 
+  function finishInstall(job?: AppJobInfo) {
+    setInstallJob(null);
+    if (job) onInstalled(job.app_id);
+  }
+
   function handleJobDone(job: AppJobInfo) {
     void refreshAppQueries(queryClient);
-    setInstallJob(null);
-    onInstalled(job.app_id);
+    if (!job.error) finishInstall(job);
   }
 
   return (
@@ -65,7 +69,7 @@ export function AddAppDialog({
       <AppJobDialog
         jobId={installJob?.jobId ?? null}
         title={t("appAdd.installingTitle", { name: installJob?.name ?? "" })}
-        onClose={() => setInstallJob(null)}
+        onClose={finishInstall}
         onDone={handleJobDone}
       />
     </>

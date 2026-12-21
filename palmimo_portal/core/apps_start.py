@@ -13,6 +13,7 @@ from palmimo_portal.core.app_data import app_data_supported
 from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
 from palmimo_portal.core.display_firmware_activity import DisplayFirmwareActivity
+from palmimo_portal.core.display_reconcile import FailureKind
 from palmimo_portal.core.display_sync import DisplaySyncService
 from palmimo_portal.core.manifest import (
     Manifest,
@@ -88,6 +89,16 @@ class DisplayFirmwareStartError(AppStartError):
 class DisplaySyncStartError(AppStartError):
     def __init__(self, reason: str | None = None) -> None:
         super().__init__("display_sync_failed", reason=reason)
+
+
+class DisplayAssetsPendingError(AppStartError):
+    def __init__(self) -> None:
+        super().__init__("display_assets_pending")
+
+
+class DisplayAssetsUnavailableError(AppStartError):
+    def __init__(self, record: AppRecord, kind: FailureKind | None, reason: str | None) -> None:
+        super().__init__("display_assets_unavailable", kind=kind, reason=reason, source_type=record.source.type)
 
 
 class DisplayRecoveryPendingError(AppStartError):
@@ -218,7 +229,7 @@ class _StartPlan:
     assets_json: str | None = None
 
 
-def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
+def _run_prechecks(deps: StartDeps, name: str, *, host: str, origin: StartOrigin = "api") -> _StartPlan:
     """Run design doc 3.5 steps 1-5, raising the same subclass :func:`start_app` would. Never writes anything."""
     apps_state = deps.state.read_apps_state()
     if name not in apps_state.apps:
@@ -285,6 +296,24 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
             env[request_name] = value
     env["PALMIMO_SERVICE_NAME"] = record.id
 
+    environment = deps.apps_job_ctx.app_environment
+    need = environment.read_display_firmware_need(layout.project / ".venv") if environment else "none"
+    display_stage = manages_display_firmware(need, manifest)
+    reconciler = deps.apps_job_ctx.display_reconcile
+    if display_stage and manifest.assets:
+        assets = reconciler.state_of(record.id) if reconciler is not None else None
+        if assets is None or assets.state != "verified":
+            if origin == "restore":
+                logger.warning(
+                    "app restore proceeding with %s display assets app=%s",
+                    assets.state if assets is not None else "pending",
+                    record.id,
+                )
+            elif assets is None or assets.state == "pending":
+                raise DisplayAssetsPendingError()
+            else:
+                raise DisplayAssetsUnavailableError(record, assets.kind, assets.reason)
+
     devices = sorted(manifest.devices)
     return _StartPlan(
         record=record,
@@ -294,6 +323,8 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
         argv=argv,
         layout=layout,
         devices=devices,
+        need=need,
+        display_stage=display_stage,
     )
 
 
@@ -309,18 +340,14 @@ def _prepare_app_data(ctx: AppsJobContext, name: str, *, repair: bool) -> None:
 
 @dataclass(frozen=True)
 class PrecheckResult:
-    """The would-be outcome of :func:`start_app`'s prechecks, without starting anything.
-
-    Backs ``GET /apps/{id}/diagnostics``'s ``[precheck]`` section (design
-    doc 3.2): a support agent needs to see *why* a start would fail without
-    actually starting the app. ``code``/``names``/``running`` mirror
-    :class:`AppStartError`'s own shape 1:1.
-    """
+    """The read-only outcome of start prechecks for app diagnostics."""
 
     ok: bool
     code: str | None = None
     names: list[str] | None = None
     running: str | None = None
+    kind: str | None = None
+    reason: str | None = None
 
 
 def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
@@ -341,6 +368,8 @@ def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
             code=error.code,
             names=cast(list[str] | None, error.params.get("names")),
             running=cast(str | None, error.params.get("running")),
+            kind=cast(str | None, error.params.get("kind")),
+            reason=cast(str | None, error.params.get("reason")),
         )
     return PrecheckResult(ok=True)
 
@@ -349,10 +378,14 @@ def manages_display_firmware(need: DisplayFirmwareNeed | None, manifest: Manifes
     return need in {"1", "2"} and manifest is not None and "motor_display" in manifest.devices
 
 
-def _plan_start(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
-    plan = _run_prechecks(deps, name, host=host)
-    environment = deps.apps_job_ctx.app_environment
-    need = environment.read_display_firmware_need(plan.layout.project / ".venv") if environment else "none"
+def _plan_start(deps: StartDeps, name: str, *, host: str, origin: StartOrigin) -> _StartPlan:
+    try:
+        plan = _run_prechecks(deps, name, host=host, origin=origin)
+    except DisplayAssetsPendingError:
+        reconciler = deps.apps_job_ctx.display_reconcile
+        if reconciler is not None:
+            reconciler.request({name})
+        raise
     assets = []
     for asset_name, asset in plan.manifest.assets.items():
         translations = {}
@@ -376,8 +409,6 @@ def _plan_start(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
     _prepare_app_data(deps.apps_job_ctx, name, repair=True)
     return replace(
         plan,
-        need=need,
-        display_stage=manages_display_firmware(need, plan.manifest),
         assets_json=json.dumps({"schema": 1, "assets": assets}) if assets else None,
     )
 
@@ -395,7 +426,7 @@ def _start_app_locked(
     deps: StartDeps, name: str, *, host: str, on_step: Callable[[str], None] = _no_step, origin: StartOrigin = "api"
 ) -> str | None:
     on_step("precheck")
-    plan = _plan_start(deps, name, host=host)
+    plan = _plan_start(deps, name, host=host, origin=origin)
     on_step("release")
     _release_start(deps, plan, origin)
     return _continue_start_locked(deps, plan, on_step=on_step, origin=origin)

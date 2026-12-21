@@ -1,3 +1,4 @@
+import { PortalApiError } from "@/api/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
@@ -33,6 +34,11 @@ export function useAppStart(apps: StartableApp[]) {
       setJob({ id: data.job.id, app: requestedApp.current ?? { id: name, name } });
       setJobVisible(true);
       refresh(name);
+    },
+    onError: (error, { name }) => {
+      if (error instanceof PortalApiError && (error.code === "display_assets_pending" || error.code === "display_assets_unavailable")) {
+        refresh(name);
+      }
     },
     onSettled: () => { inFlight.current = false; },
   } });

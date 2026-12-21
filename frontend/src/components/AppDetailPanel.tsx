@@ -25,6 +25,7 @@ import { useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platfor
 import { useListSecretsApiV1SecretsGet } from "@/api/generated/secrets/secrets";
 import { getGetStatusApiV1SystemStatusGetQueryKey } from "@/api/generated/system/system";
 import type { PublicUpdateSourceInfo, AppDetailResponse, ParamSpecInfo, SourceUpdateRequestRefKind } from "@/api/generated/models";
+import { displayAssetsUnavailableMessage } from "@/lib/apiErrorMessage";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { appIdNamePart } from "@/components/AppIdLabel";
 import { AppStartDialogs } from "@/components/AppStartDialogs";
@@ -102,7 +103,9 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
       refetchInterval: (query) => {
         // The job can outlive its dialog and finish while the cached detail is still fresh.
         if (deleteRequested && !waitingForDelete && deleteOutcome === null) return 3_000;
-        return query.state.data && shouldPollAppStatus(query.state.data.status) ? 3_000 : false;
+        const app = query.state.data;
+        if (app && (app.display_assets?.state === "pending" || shouldPollAppStatus(app.status))) return 3_000;
+        return app?.display_assets?.state === "unfixable" ? 10_000 : false;
       },
     },
   });
@@ -142,6 +145,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
     return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
   }
 
+  const startErrorCode = startApp.error instanceof PortalApiError ? startApp.error.code : null;
   const tone = appStatusTone(app.status);
   const busy = isAppStatusBusy(app.status);
   // This app's own status comes from the detail query, not the list: nothing on this page refetches
@@ -194,6 +198,18 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
           <AlertTitle>{t("appDetail.brokenReasonTitle")}</AlertTitle>
           <AlertDescription>{app.broken_reason}</AlertDescription>
         </Alert>
+      ) : null}
+
+      {app.display_assets?.state === "unfixable" && !app.broken_reason && startErrorCode !== "display_assets_unavailable" ? (
+        <Alert className="border-warning-border bg-warning-soft text-warning-foreground">
+          <AlertDescription className="[overflow-wrap:anywhere]">
+            {displayAssetsUnavailableMessage(t, app.display_assets.kind, app.display_assets.reason, app.source.type)}
+          </AlertDescription>
+        </Alert>
+      ) : app.display_assets?.state === "pending" && startErrorCode !== "display_assets_pending" ? (
+        <p role="status" aria-label={t("display.assets.preparing")} className="text-sm text-muted-foreground">
+          {t("display.assets.preparing")}
+        </p>
       ) : null}
 
       <ApiErrorAlert error={updateApp.error} />
@@ -266,12 +282,12 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
           if (deleteOutcome === "done") onDeleted();
           if (job?.kind === "delete" && deleteOutcome === "failed") invalidate();
         }}
-        onDone={() => {
+        onDone={(result) => {
           const wasDelete = job?.kind === "delete";
           if (wasDelete) {
             setDeleteOutcome("done");
           } else {
-            setJob(null);
+            if (!result.error) setJob(null);
             void refreshAppQueries(queryClient, id);
             setUpdateCompleted((value) => value + 1);
           }

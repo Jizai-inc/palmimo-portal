@@ -74,6 +74,17 @@ class DisplaySyncInfo(BaseModel):
     reason: str | None
 
 
+class DisplayReconcileAppInfo(BaseModel):
+    id: str
+    name: str
+
+
+class DisplayReconcileInfo(BaseModel):
+    running: bool = False
+    failure_count: int = 0
+    failed_apps: list[DisplayReconcileAppInfo] | None = None
+
+
 class SystemStatus(BaseModel):
     state: str
     hostname: str
@@ -90,6 +101,8 @@ class SystemStatus(BaseModel):
     display_sync: DisplaySyncInfo = Field(
         default_factory=lambda: DisplaySyncInfo(pending=False, running=False, reason=None)
     )
+
+    display_reconcile: DisplayReconcileInfo = Field(default_factory=DisplayReconcileInfo)
 
 
 def _has_full_session(request: Request) -> bool:
@@ -114,6 +127,30 @@ def _running_app_for(request: Request, app_unit: AppUnitPort, state: StateStore)
         name=running.name,
         state=cast(Literal["running", "starting", "stopping"], running.state),
     )
+
+
+def _display_reconcile_for(request: Request, state: StateStore) -> DisplayReconcileInfo:
+    full_session = _has_full_session(request)
+    reconciler = request.app.state.display_reconcile
+    ctx = request.app.state.apps_job_context
+    running = reconciler.running
+    failures = reconciler.failures()
+    result = DisplayReconcileInfo(failed_apps=[] if full_session else None)
+    if not (running or failures) or not reconciler.available(ctx):
+        return result
+    result.running = running
+    if not failures:
+        return result
+    ledger, file_state = state.read_apps_state_with_status()
+    if file_state is not AppsStateFileState.PRESENT:
+        return result
+    ids = ledger.apps.keys() & failures.keys()
+    result.failure_count = len(ids)
+    if full_session:
+        result.failed_apps = [
+            DisplayReconcileAppInfo(id=app_id, name=ledger.apps[app_id].name) for app_id in sorted(ids)
+        ]
+    return result
 
 
 class StatusResponse(BaseModel):
@@ -195,6 +232,7 @@ def get_status(
         disk_free_bytes=disk.free_bytes(settings.state_dir),
         running_app=_running_app_for(request, app_unit, state),
         wifi_setup=WifiSetupInfo(mode=wifi_setup.mode, screen=wifi_setup.screen, reason=wifi_setup.reason),
+        display_reconcile=_display_reconcile_for(request, state),
         display_sync=DisplaySyncInfo(
             pending=pending.pending if pending is not None else False,
             reason=pending.reason if pending is not None else None,

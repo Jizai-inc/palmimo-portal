@@ -112,6 +112,8 @@ from palmimo_portal.core.apps_start import (
     AppJobInProgressStartError,
     AppRunningError,
     AppStartError,
+    DisplayAssetsPendingError,
+    DisplayAssetsUnavailableError,
     DisplayRecoveryPendingError,
     EnvUnboundError,
     ManifestInvalidError,
@@ -132,6 +134,7 @@ from palmimo_portal.core.apps_start import (
     with_default_app,
 )
 from palmimo_portal.core.apps_zip import UPLOAD_MAX_BYTES
+from palmimo_portal.core.display_reconcile import FailureKind
 from palmimo_portal.core.legacy_official import is_retired_official, legacy_official
 from palmimo_portal.core.manifest import (
     InvalidManifestFilenameError,
@@ -213,6 +216,10 @@ def _raise_for_start_error(error: Exception) -> NoReturn:
     `tests/test_i18n_parity.py`'s static scan of `PortalError(...)` call
     sites can find it -- see that test's module docstring.
     """
+    if isinstance(error, DisplayAssetsPendingError):
+        raise PortalError(409, "display_assets_pending") from error
+    if isinstance(error, DisplayAssetsUnavailableError):
+        raise PortalError(409, "display_assets_unavailable", **error.params) from error
     if isinstance(error, DisplayRecoveryPendingError):
         raise PortalError(409, "display_recovery_pending") from error
     if isinstance(error, AppBusyError):
@@ -345,6 +352,12 @@ class PublicAvailabilityResponse(BaseModel):
         return handler(cast(CoreSchema, schema))
 
 
+class DisplayAssetsInfo(BaseModel):
+    state: Literal["verified", "pending", "unfixable"]
+    kind: FailureKind | None
+    reason: str | None
+
+
 class AppSummary(PublicAvailabilityResponse):
     """One app's ledger entry plus a coarse status.
 
@@ -374,7 +387,7 @@ class AppSummary(PublicAvailabilityResponse):
     missing_env: list[str] = Field(default_factory=list)
     display_firmware: DisplayFirmwareNeed | None = None
     display_firmware_managed: bool = False
-    display_assets: list[str] = Field(default_factory=list)
+    display_assets: DisplayAssetsInfo | None = None
 
 
 class AppsListResponse(BaseModel):
@@ -454,7 +467,7 @@ class AppDetailResponse(PublicAvailabilityResponse):
     missing_env: list[str] = Field(default_factory=list)
     display_firmware: DisplayFirmwareNeed | None = None
     display_firmware_managed: bool = False
-    display_assets: list[str] = Field(default_factory=list)
+    display_assets: DisplayAssetsInfo | None = None
 
 
 class ManifestPreviewResponse(BaseModel):
@@ -754,6 +767,16 @@ def _update_status(record: AppRecord, ctx: AppsJobContext) -> dict[str, Any]:
     return {"update_available": record.update_available, "latest_commit": record.latest_commit}
 
 
+def _display_assets_for(ctx: AppsJobContext, record: AppRecord, manifest: Manifest | None) -> DisplayAssetsInfo | None:
+    if manifest is None or not manifest.assets:
+        return None
+    reconciler = ctx.display_reconcile
+    if reconciler is None:
+        return DisplayAssetsInfo(state="pending", kind=None, reason=None)
+    status = reconciler.state_of(record.id)
+    return DisplayAssetsInfo(state=status.state, kind=status.kind, reason=status.reason)
+
+
 def _summary(
     record: AppRecord, state: AppsState, app_unit: AppUnitPort, deps: StartDeps, host: str, registered: set[str]
 ) -> AppSummary:
@@ -785,7 +808,7 @@ def _summary(
         missing_env=_missing_env(record, manifest, deps.apps_job_ctx.secrets, registered),
         display_firmware=record.display_firmware,
         display_firmware_managed=manages_display_firmware(record.display_firmware, firmware_manifest),
-        display_assets=sorted(manifest.assets) if manifest is not None else [],
+        display_assets=_display_assets_for(deps.apps_job_ctx, record, manifest),
     )
 
 
@@ -882,7 +905,7 @@ def _detail(
         missing_env=_missing_env(record, manifest, secrets, _registered_secret_names(secrets)),
         display_firmware=record.display_firmware,
         display_firmware_managed=manages_display_firmware(record.display_firmware, manifest),
-        display_assets=sorted(manifest.assets) if manifest is not None else [],
+        display_assets=_display_assets_for(ctx, record, manifest),
     )
 
 
@@ -1467,7 +1490,8 @@ def start_app_endpoint(
             (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
             ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
             ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
-            ``app_data_unavailable``).
+            ``app_data_unavailable``, ``display_assets_pending``,
+            ``display_assets_unavailable``).
     """
     _ensure_not_corrupt(state_store)
     try:

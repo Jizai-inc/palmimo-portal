@@ -12,6 +12,7 @@ import type { AppDetailResponseTranslations } from './appDetailResponseTranslati
 import type { AppJobInfo } from './appJobInfo';
 import type { AppManifestInfo } from './appManifestInfo';
 import type { AppSourceInfo } from './appSourceInfo';
+import type { DisplayAssetsInfo } from './displayAssetsInfo';
 import type { EnvSpecInfo } from './envSpecInfo';
 import type { PublicUpdateSourceInfo } from './publicUpdateSourceInfo';
 
@@ -21,7 +22,7 @@ export interface AppDetailResponse {
   broken_reason: string | null;
   description: string;
   devices: string[];
-  display_assets?: string[];
+  display_assets?: DisplayAssetsInfo | null;
   display_firmware?: AppDetailResponseDisplayFirmware;
   display_firmware_managed?: boolean;
   env: EnvSpecInfo[];

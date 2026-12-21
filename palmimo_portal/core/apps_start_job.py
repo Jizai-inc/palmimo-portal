@@ -57,7 +57,7 @@ class StartJobRunner:
                 locks.enter_context(deps.state.lock_run(timeout_s=RUN_LOCK_WAIT_SECONDS))
             except RunLockTimeoutError:
                 raise AppBusyError() from None
-            plan = _plan_start(deps, name, host=host)
+            plan = _plan_start(deps, name, host=host, origin=origin)
             _release_start(deps, plan, origin)
             platform = deps.apps_job_ctx.platform
             job = AppJob(

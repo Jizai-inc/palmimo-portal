@@ -205,7 +205,9 @@ def test_app_list_and_detail_report_display_requirements(
     for payload in (listed.json()["apps"][0], detail.json()):
         assert payload["display_firmware"] == need
         assert payload["display_firmware_managed"] is (motor_display and need in {"1", "2"})
-        assert payload["display_assets"] == (["blink", "wave"] if need == "2" else [])
+        assert payload["display_assets"] == (
+            {"state": "verified", "kind": None, "reason": None} if need == "2" else None
+        )
 
 
 def _zip_bytes_with_two_manifests() -> bytes:
@@ -333,7 +335,7 @@ def test_list_apps_shows_a_deleting_row_after_the_ledger_entry_is_removed(
             "missing_env": [],
             "display_firmware": None,
             "display_firmware_managed": False,
-            "display_assets": [],
+            "display_assets": None,
         }
     ]
 

@@ -98,6 +98,10 @@ def _precheck_line(precheck: PrecheckResult) -> str:
         parts.append(f"names={precheck.names}")
     if precheck.running:
         parts.append(f"running={precheck.running}")
+    if precheck.kind:
+        parts.append(f"kind={precheck.kind}")
+    if precheck.reason:
+        parts.append(f"reason={precheck.reason}")
     return " ".join(parts)
 
 

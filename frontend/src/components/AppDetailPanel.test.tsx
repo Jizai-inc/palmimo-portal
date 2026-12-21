@@ -676,7 +676,7 @@ describe("AppDetailPanel", () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalled());
   });
 
-  it("shows the updated source and removes the update action when an update job finishes", async () => {
+  it.each([null, "Face assets have not been installed yet"])("shows the updated source after completion, with warning %s", async (warning) => {
     const user = userEvent.setup();
     let updated = false;
     server.use(
@@ -686,7 +686,7 @@ describe("AppDetailPanel", () => {
       http.post("*/api/v1/apps/palmimo.teleop/update", () => HttpResponse.json({ job: { id: "job-update", kind: "update", state: "running", step: "sync", error: null, started_at: 1, finished_at: null, dropped_bindings: [], dropped_params: [], lock_generated: false } }, { status: 202 })),
       http.get("*/api/v1/apps/jobs/job-update", () => {
         updated = true;
-        return HttpResponse.json({ id: "job-update", kind: "update", state: "done", step: "register", error: null, started_at: 1, finished_at: 2, dropped_bindings: [], dropped_params: [], lock_generated: false });
+        return HttpResponse.json({ id: "job-update", kind: "update", state: "done", step: "register", error: warning, started_at: 1, finished_at: 2, dropped_bindings: [], dropped_params: [], lock_generated: false });
       }),
     );
     renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
@@ -694,6 +694,11 @@ describe("AppDetailPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Check for updates" }));
     await user.click(await screen.findByRole("button", { name: "Update" }));
 
+    if (warning) {
+      const dialog = await screen.findByRole("alertdialog");
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(warning);
+      await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    }
     await waitFor(() => expect(screen.getByText("v2")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
   });
@@ -1054,4 +1059,45 @@ it("starts an app with unmanaged firmware without showing firmware guidance or c
   expect(await screen.findByRole("alertdialog", { name: "Starting palmimo-teleop" })).toBeInTheDocument();
   expect(screen.queryByText(i18n.t("display.firmware.legacy"))).not.toBeInTheDocument();
   expect(screen.queryByText(i18n.t("display.firmware.switchRequired"))).not.toBeInTheDocument();
+});
+
+it.each([
+  ["git", "conversion", "Update or delete the app."],
+  ["zip", "missing", "Delete and reinstall the app."],
+  ["zip", "capacity", "Reset the standard asset overrides or delete another app."],
+] as const)("shows the face asset reason and recovery for %s with %s", async (type, kind, recovery) => {
+  const app = detail();
+  const reason = "The source asset is unavailable";
+  const startReason = "The source asset could not be read";
+  server.use(
+    http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+      ...app, source: { ...app.source, type }, display_assets: { state: "unfixable", kind, reason },
+    })),
+    http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({
+      error: { code: "display_assets_unavailable", params: { kind, reason: startReason, source_type: type } },
+    }, { status: 409 })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+  );
+  renderWithRouter(<AppDetailPanel id={app.id} />);
+  expect(await screen.findByText(new RegExp(recovery, "u"))).toHaveTextContent(reason);
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(await screen.findByText(new RegExp(startReason, "u"))).toHaveTextContent(recovery);
+  expect(screen.queryByText(new RegExp(reason, "u"))).not.toBeInTheDocument();
+});
+
+it("shows pending face assets quietly and explains a temporary start refusal", async () => {
+  const app = detail();
+  server.use(
+    http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+      ...app, display_assets: { state: "pending", kind: null, reason: null },
+    })),
+    http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({
+      error: { code: "display_assets_pending", params: {} },
+    }, { status: 409 })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+  );
+  renderWithRouter(<AppDetailPanel id={app.id} />);
+  expect(await screen.findByRole("status", { name: "Preparing face assets" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(await screen.findByText("Preparing face assets. Wait a moment and try again.")).toBeInTheDocument();
 });

@@ -329,3 +329,19 @@ describe("AppShell update badge", () => {
     expect(checkSpy).not.toHaveBeenCalled();
   });
 });
+
+it("links failed face asset sets to their app while reconciliation runs", async () => {
+  stubStatuses();
+  server.use(http.get("*/api/v1/system/status", () => HttpResponse.json({
+    ...getGetStatusApiV1SystemStatusGetResponseMock({ running_app: null }),
+    display_reconcile: {
+      running: true,
+      failure_count: 1,
+      failed_apps: [{ id: "zip.face", name: "Face app" }],
+    },
+  })));
+  renderAppShell();
+
+  expect(await screen.findByRole("link", { name: "Face app" })).toHaveAttribute("href", "/apps/zip.face");
+  expect(screen.getByRole("status", { name: "Preparing face assets" })).toBeInTheDocument();
+});

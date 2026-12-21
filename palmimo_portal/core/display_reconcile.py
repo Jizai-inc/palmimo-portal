@@ -118,7 +118,7 @@ class DisplayReconciler:
             result = entry.result if entry.result.state == "unfixable" else _PENDING
             self._entries[app_id] = replace(entry, generation=generation, result=result, due=0.0)
 
-    def _available(self, ctx: AppsJobContext) -> bool:
+    def available(self, ctx: AppsJobContext) -> bool:
         try:
             return (
                 ctx.state is not None
@@ -133,11 +133,11 @@ class DisplayReconciler:
     def reconcile(self, ctx: AppsJobContext, apps: Iterable[str] | None = None) -> None:
         targets = set(apps) if apps is not None else None
         self.request(targets)
-        if self._available(ctx):
+        if self.available(ctx):
             self._run(ctx, targets, one=False)
 
     def tick(self, ctx: AppsJobContext) -> None:
-        available = self._available(ctx)
+        available = self.available(ctx)
         with self._lock:
             became_available = available and self._was_available is False
             self._was_available = available

@@ -8,6 +8,7 @@ import { useGetStatusApiV1WifiStatusGet } from "@/api/generated/wifi/wifi";
 import { useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platform";
 import { useGetStatusApiV1SystemStatusGet } from "@/api/generated/system/system";
 import { useGetStatusApiV1UpdateStatusGet } from "@/api/generated/update/update";
+import { DisplayReconcileBanner } from "@/components/DisplayReconcileBanner";
 import { DisplaySyncBanner } from "@/components/DisplaySyncBanner";
 import { AppHeader } from "@/components/AppHeader";
 import { Breadcrumbs } from "@/components/Breadcrumbs";
@@ -212,6 +213,7 @@ export function AppShell({
         <main className={cn("min-w-0 flex-1 px-5 py-6 md:px-12 md:py-10", fitViewport && "flex min-h-0 flex-col overflow-y-auto")}>
           <div className={cn("mx-auto flex w-full max-w-[1040px] flex-col gap-7", fitViewport && "min-h-0 flex-1")}>
             <DisplaySyncBanner status={systemStatus?.display_sync} />
+            <DisplayReconcileBanner status={systemStatus?.display_reconcile} />
             {title || breadcrumbs ? (
               <div className={cn("flex flex-col gap-2", fitViewport && "shrink-0")}>
                 {breadcrumbs ? <Breadcrumbs items={breadcrumbs} label={t("common.breadcrumb")} /> : null}

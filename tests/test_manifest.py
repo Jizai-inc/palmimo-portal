@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from palmimo_portal.adapters.display_assets import AppEnvironment
 from palmimo_portal.core.manifest import (
     InvalidManifestFilenameError,
     ManifestValidationError,
@@ -540,7 +541,7 @@ def test_manifest_loading_rejects_unsafe_include_files(tmp_path: Path, source: s
         (tmp_path / "more.toml").write_bytes(b"\xff")
     (tmp_path / "palmimo.toml").write_text(ASSET_MANIFEST + f'[assets]\ninclude="{include_path}"')
     with pytest.raises(ManifestValidationError):
-        _read_manifest(tmp_path)
+        _read_manifest(tmp_path, app_environment=AppEnvironment())
 
 
 @pytest.mark.parametrize("padded", [False, True])
@@ -554,7 +555,10 @@ def test_manifest_loading_expands_include_relative_to_app_directory(tmp_path: Pa
     (tmp_path / "declarations" / "more.toml").write_text(content)
     (tmp_path / "bye.gif").write_bytes(b"gif")
     (tmp_path / "palmimo.variant.toml").write_text(ASSET_MANIFEST + '[assets]\ninclude="declarations/more.toml"')
-    assert _read_manifest(tmp_path, "palmimo.variant.toml").assets["bye"].file == "bye.gif"
+    assert (
+        _read_manifest(tmp_path, "palmimo.variant.toml", app_environment=AppEnvironment()).assets["bye"].file
+        == "bye.gif"
+    )
 
 
 @pytest.mark.parametrize("included", [False, True])
@@ -576,7 +580,7 @@ def test_manifest_loading_rejects_symlink_asset_files(tmp_path: Path, included: 
         declaration = '[assets]\ninclude="more.toml"'
     (tmp_path / "palmimo.toml").write_text(ASSET_MANIFEST + declaration)
     with pytest.raises(ManifestValidationError):
-        _read_manifest(tmp_path)
+        _read_manifest(tmp_path, app_environment=AppEnvironment())
 
 
 @pytest.mark.parametrize(

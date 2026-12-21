@@ -1,11 +1,73 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
 
 from palmimo_portal.adapters.display_previews import DisplayAssetPreviews
+from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.testing.fakes import FakeClockPort, FakeDisplayAssetConverterPort
+
+
+@pytest.mark.parametrize(("size", "count"), [(1, 9), (16 * 1024 * 1024, 4)])
+def test_preview_limits_evict_the_oldest_and_remove_its_files(tmp_path: Path, size: int, count: int) -> None:
+    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort(content=b"converted"))
+    previews = [store.create("happy", b"x" * size, ".json") for _ in range(count)]
+    oldest, *remaining = previews
+
+    with store.open("happy", oldest.token) as opened:
+        assert opened is None
+    assert not oldest.path.exists()
+    assert not oldest.source_path.exists()
+    for preview in remaining:
+        with store.open("happy", preview.token) as opened:
+            assert opened == preview
+
+
+@pytest.mark.parametrize("operation", ["create", "open"])
+def test_preview_sweeps_expired_files_without_per_token_threads(tmp_path: Path, operation: str) -> None:
+    clock = FakeClockPort()
+    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort(), clock.monotonic)
+    thread_count = threading.active_count()
+    expired = [store.create("happy", b"source", ".json") for _ in range(3)]
+    clock.monotonic_value = 100
+    active = store.create("happy", b"source", ".json")
+
+    clock.monotonic_value = 600
+    if operation == "create":
+        store.create("happy", b"source", ".json")
+    else:
+        with store.open("happy", active.token) as opened:
+            assert opened == active
+
+    assert all(not preview.path.exists() and not preview.source_path.exists() for preview in expired)
+    assert active.path.is_file()
+    assert threading.active_count() <= thread_count + 1
+
+
+def test_preview_rejects_a_single_result_over_the_storage_limit(tmp_path: Path) -> None:
+    store = DisplayAssetPreviews(
+        tmp_path / "previews", FakeDisplayAssetConverterPort(content=b"x" * (64 * 1024 * 1024))
+    )
+
+    with pytest.raises(DisplayAssetConversionError):
+        store.create("happy", b"source", ".json")
+
+    assert list(store.directory.iterdir()) == []
+
+
+def test_preview_eviction_keeps_a_leased_preview_readable(tmp_path: Path) -> None:
+    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort(content=b"converted"))
+    leased, oldest_available, *_ = [store.create("happy", b"source", ".json") for _ in range(8)]
+
+    with store.open("happy", leased.token) as opened:
+        assert opened == leased
+        store.create("happy", b"source", ".json")
+        assert leased.path.read_bytes() == b"converted"
+        assert leased.source_path.read_bytes() == b"source"
+        with store.open("happy", oldest_available.token) as evicted:
+            assert evicted is None
 
 
 def test_preview_expiry_removes_file_but_waits_for_active_save(tmp_path: Path) -> None:

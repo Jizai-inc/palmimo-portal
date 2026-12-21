@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { loginApiV1AuthLoginPost } from "@/api/generated/auth/auth";
 import { DisplayAssetPreview } from "@/components/DisplayAssetPreview";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
@@ -19,7 +20,26 @@ beforeEach(() => {
     static revokeObjectURL = vi.fn();
   });
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => {
+  localStorage.removeItem("palmimo.session");
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+it("shows a protected source after login", async () => {
+  const src = "/api/v1/apps/zip.test/assets/face/source";
+  server.use(
+    http.post("*/api/v1/auth/login", () => HttpResponse.json({ mode: "full", session_token: "preview-session" })),
+    http.get(`*${src}`, ({ request }) => request.headers.get("X-Palmimo-Session") === "preview-session"
+      ? new HttpResponse("image", { headers: { "Content-Type": "image/png" } })
+      : new HttpResponse(null, { status: 401 })),
+  );
+  await loginApiV1AuthLoginPost({ password: "test-password" });
+
+  renderWithProviders(<DisplayAssetPreview src={src} label="Face" />);
+
+  expect(await screen.findByRole("img", { name: "Face" })).toBeInTheDocument();
+});
 
 it.each(["image/png", "image/jpeg", "image/gif"])("renders %s as an image and handles decode failure", async (mediaType) => {
   server.use(http.get("/source", () => new HttpResponse("image", { headers: { "Content-Type": mediaType } })));

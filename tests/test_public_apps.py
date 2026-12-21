@@ -23,9 +23,10 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-HEADERS = {"X-Requested-With": "PalmimoPortal"}
+HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 APP_ID = "alice.dance"
 LEGACY_ID = "palmimo.teleop"
 
@@ -83,7 +84,7 @@ def client(app: FastAPI, adapters: FakeAdapterBundle) -> Iterator[TestClient]:
     with TestClient(app) as client:
         client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=HEADERS)
         adapters.saved_networks.save("home", "", first=False)
-        client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=HEADERS)
+        login_session(client, "hunter2")
         yield client
 
 

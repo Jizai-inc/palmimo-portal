@@ -15,9 +15,10 @@ from palmimo_portal.core.apps_diagnostics import SECTIONS
 from palmimo_portal.ports import PlatformJob, PlatformUpdateState, UpdateJob, UpdateState
 from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ def app(settings: Settings) -> FastAPI:
 def _authenticated_client(client: TestClient, adapters: FakeAdapterBundle) -> TestClient:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     return client
 
 

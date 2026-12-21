@@ -1,14 +1,15 @@
 """Password setup/verification, session issue/verify, and login rate limiting.
 
-Passwords hash with argon2id. Sessions are a signed, timestamped token
-(``itsdangerous.URLSafeTimedSerializer``) in an ``HttpOnly`` /
-``SameSite=Strict`` cookie — no server-side session table, so revocation
-rotates the signing key stored with the password hash (see
-:func:`change_password`), invalidating every issued token at once.
+Passwords hash with argon2id. A session pairs a signed, timestamped cookie
+with a header token keyed to its session ID. Cookie contents are readable
+and cookies span ports, so the browser keeps the header token in
+origin-scoped storage. Rotating the signing key revokes every pair.
 """
 
 from __future__ import annotations
 
+import base64
+import hmac
 import logging
 import secrets
 import threading
@@ -35,6 +36,7 @@ from palmimo_portal.ports import (
 logger = logging.getLogger("palmimo_portal")
 
 SESSION_COOKIE_NAME = "palmimo_session"
+SESSION_HEADER_NAME = "X-Palmimo-Session"
 SESSION_MAX_AGE_SECONDS = 7 * 24 * 3600
 _SESSION_SALT = "palmimo-portal-session"
 
@@ -202,17 +204,18 @@ SESSION_MODE_INITIAL = "initial"
 SESSION_MODE_FULL = "full"
 
 
-def issue_session(signing_key: str, mode: str = SESSION_MODE_FULL) -> str:
-    """Return a signed, timestamped session token.
+def session_header_token(signing_key: str, sid: str) -> str:
+    message = f"palmimo-portal-session-header:{sid}".encode()
+    digest = hmac.digest(signing_key.encode("utf-8"), message, "sha256")
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
-    ``mode`` is carried in the payload so :func:`decode_session` (and
-    ``app.py``'s ``SessionMiddleware``) can tell an initial-credentials
-    session -- issued while ``auth_state == "initial"``, gated to
-    change-password and logout only -- from a normal, full session.
-    """
+
+def issue_session(signing_key: str, mode: str = SESSION_MODE_FULL) -> tuple[str, str]:
+    """Return the signed cookie value and its matching header token."""
+    sid = secrets.token_urlsafe(16)
     serializer = itsdangerous.URLSafeTimedSerializer(signing_key, salt=_SESSION_SALT)
-    token: str = serializer.dumps({"auth": True, "mode": mode})
-    return token
+    cookie: str = serializer.dumps({"auth": True, "mode": mode, "sid": sid})
+    return cookie, session_header_token(signing_key, sid)
 
 
 def decode_session(signing_key: str, token: str, max_age: int = SESSION_MAX_AGE_SECONDS) -> dict[str, object] | None:
@@ -226,7 +229,7 @@ def decode_session(signing_key: str, token: str, max_age: int = SESSION_MAX_AGE_
 
 
 def verify_session(signing_key: str, token: str, max_age: int = SESSION_MAX_AGE_SECONDS) -> bool:
-    """Report whether a session token is validly signed and not expired."""
+    """Report whether the session cookie is validly signed and not expired."""
     return decode_session(signing_key, token, max_age=max_age) is not None
 
 

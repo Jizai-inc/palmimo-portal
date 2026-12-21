@@ -31,6 +31,7 @@ starting a job.
 
 from __future__ import annotations
 
+import errno
 import functools
 import logging
 import os
@@ -38,13 +39,15 @@ import re
 import shutil
 import socket
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, NoReturn, cast
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import (
     BaseModel,
     Field,
@@ -56,6 +59,7 @@ from pydantic import (
 )
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
+from starlette.background import BackgroundTask
 
 from palmimo_portal.api.deps import (
     get_app_unit_port,
@@ -73,8 +77,20 @@ from palmimo_portal.api.deps import (
     require_full_session,
     require_provisioned,
 )
+from palmimo_portal.api.downloads import file_download
 from palmimo_portal.api.errors import PortalError
 from palmimo_portal.core import apps_jobs
+from palmimo_portal.core.app_data import (
+    APP_DATA_IMAGE_SIGNATURE_BYTES,
+    DEFAULT_APP_DATA_PREVIEW_BYTES,
+    MAX_APP_DATA_IMAGE_BYTES,
+    MAX_APP_DATA_PREVIEW_BYTES,
+    AppDataImageType,
+    app_data_supported,
+    decode_app_data_preview,
+    is_app_data_path,
+    sniff_app_data_image,
+)
 from palmimo_portal.core.apps import (
     InvalidGitSourceError,
     app_namespace,
@@ -92,6 +108,7 @@ from palmimo_portal.core.apps_reset import ResetStopError, reset_platform
 from palmimo_portal.core.apps_start import (
     RUNNING_ACTIVE_STATES,
     AppBusyError,
+    AppDataUnavailableError,
     AppJobInProgressStartError,
     AppRunningError,
     AppStartError,
@@ -141,6 +158,8 @@ from palmimo_portal.core.public_catalog import (
 from palmimo_portal.core.secrets import collect_registered_secret_values, mask_known_values
 from palmimo_portal.ports import (
     AdapterUnavailableError,
+    AppDataEntry,
+    AppDataUsage,
     AppExistsError,
     AppJob,
     AppNotFoundError,
@@ -160,6 +179,7 @@ from palmimo_portal.ports import (
     IdentityStore,
     InvalidManifestSourceError,
     JournalPort,
+    NotRegularFileError,
     PolkitDeniedError,
     RunDirPort,
     RunLockTimeoutError,
@@ -238,6 +258,8 @@ def _raise_for_start_error(error: Exception) -> NoReturn:
         raise PortalError(409, "params_invalid", names=error.names) from error
     if isinstance(error, VenvMissingError):
         raise PortalError(409, "venv_missing") from error
+    if isinstance(error, AppDataUnavailableError):
+        raise PortalError(409, "app_data_unavailable") from error
     if isinstance(error, PlatformNotReadyError):
         raise PortalError(409, "platform_not_ready") from error
     raise error
@@ -573,12 +595,13 @@ class LogsResponse(BaseModel):
 _INVOCATION_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 
 
-def _ensure_not_corrupt(state_store: StateStore) -> None:
-    file_state = state_store.apps_state_file_state()
+def _ensure_not_corrupt(state_store: StateStore) -> AppsState:
+    state, file_state = state_store.read_apps_state_with_status()
     if file_state is AppsStateFileState.CORRUPT:
         raise PortalError(409, "platform_state_corrupt")
     if file_state is AppsStateFileState.LEGACY:
         raise PortalError(409, "ledger_legacy")
+    return state
 
 
 def _ensure_no_portal_update_in_progress(state_store: StateStore) -> None:
@@ -1453,7 +1476,14 @@ def start_app_endpoint(
 ) -> AppJobAcceptedResponse:
     """Accept a start job after synchronous prechecks and display release.
 
-    Precheck refusals return 404 or 409. Failures after acceptance are recorded on the job.
+    Failures after acceptance are recorded on the job.
+
+    Raises:
+        PortalError: 404 ``app_not_found``; 409 for precheck refusals
+            (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
+            ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
+            ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
+            ``app_data_unavailable``).
     """
     _ensure_not_corrupt(state_store)
     try:
@@ -1659,6 +1689,185 @@ def put_source(
     return _detail(new_record, new_state, ctx, secrets, app_unit, deps, _request_host(request))
 
 
+class AppDataEntriesResponse(BaseModel):
+    available: bool
+    path: str
+    entries: list[AppDataEntry]
+    truncated: bool
+
+
+class AppDataUsageResponse(BaseModel):
+    available: bool
+    bytes: int
+    truncated: bool
+    unreadable_dirs: int
+    files: int
+
+
+class AppDataContentResponse(BaseModel):
+    path: str
+    size: int
+    text: str | None = None
+    binary: bool
+    limited: bool
+    image_type: AppDataImageType | None = None
+    image_too_large: bool | None = None
+
+
+def _app_data_available(
+    id: str,
+    state_store: StateStore = Depends(get_state_store),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> bool:
+    if id not in _ensure_not_corrupt(state_store).apps:
+        raise PortalError(404, "app_not_found")
+    return app_data_supported(ctx)
+
+
+@contextmanager
+def _app_data_errors(path: str = "") -> Iterator[None]:
+    if not is_app_data_path(path):
+        raise PortalError(422, "validation_error", location="path", reason="invalid_relative_path")
+    try:
+        yield
+    except FileNotFoundError:
+        raise PortalError(404, "app_data_not_found") from None
+    except PermissionError:
+        raise PortalError(403, "app_data_unreadable") from None
+    except NotRegularFileError:
+        raise PortalError(422, "app_data_not_a_file") from None
+    except NotADirectoryError:
+        raise PortalError(422, "app_data_not_a_dir") from None
+    except OSError as error:
+        if error.errno in {errno.ELOOP, errno.ENAMETOOLONG}:
+            raise PortalError(422, "validation_error", location="path", reason="invalid_relative_path") from None
+        raise
+
+
+@router.get("/{id}/data/entries")
+def get_app_data_entries(
+    id: str,
+    path: str = "",
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> AppDataEntriesResponse:
+    with _app_data_errors(path):
+        entries, truncated = ctx.app_data_port.entries(ctx.app_data_dir, id, path) if available else ([], False)
+    return AppDataEntriesResponse(available=available, path=path, entries=entries, truncated=truncated)
+
+
+@router.get("/{id}/data/usage")
+def get_app_data_usage(
+    id: str,
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> AppDataUsageResponse:
+    with _app_data_errors():
+        usage = ctx.app_data_port.usage(ctx.app_data_dir, id) if available else AppDataUsage()
+    return AppDataUsageResponse(
+        available=available,
+        bytes=usage.bytes,
+        truncated=usage.truncated,
+        unreadable_dirs=usage.unreadable_dirs,
+        files=usage.files,
+    )
+
+
+@router.get("/{id}/data/content", response_model_exclude_none=True)
+def get_app_data_content(
+    id: str,
+    path: str = "",
+    max_bytes: int = Query(default=DEFAULT_APP_DATA_PREVIEW_BYTES, ge=1, le=MAX_APP_DATA_PREVIEW_BYTES, alias="bytes"),
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> AppDataContentResponse:
+    with _app_data_errors(path):
+        if not available:
+            raise PortalError(404, "app_data_not_found")
+        handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
+        with handle:
+            data = handle.read(max(max_bytes + 1, APP_DATA_IMAGE_SIGNATURE_BYTES))
+    limited = len(data) > max_bytes
+    text = decode_app_data_preview(data[:max_bytes], limited=limited)
+    image_type = sniff_app_data_image(data)
+    image_too_large = image_type is not None and size > MAX_APP_DATA_IMAGE_BYTES
+    return AppDataContentResponse(
+        path=path,
+        size=size,
+        text=text,
+        binary=text is None,
+        limited=limited,
+        image_type=None if image_too_large else image_type,
+        image_too_large=True if image_too_large else None,
+    )
+
+
+@router.get(
+    "/{id}/data/download",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"application/octet-stream": {}}}},
+)
+def download_app_data(
+    id: str,
+    path: str = "",
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> StreamingResponse:
+    with _app_data_errors(path):
+        if not available:
+            raise PortalError(404, "app_data_not_found")
+        handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
+    return file_download(handle, size, path, "application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.get(
+    "/{id}/data/image",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"image/png": {}, "image/jpeg": {}, "image/gif": {}, "image/webp": {}}}},
+)
+def get_app_data_image(
+    id: str,
+    path: str = "",
+    available: bool = Depends(_app_data_available),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> StreamingResponse:
+    with _app_data_errors(path):
+        if not available:
+            raise PortalError(404, "app_data_not_found")
+        handle, size = ctx.app_data_port.open_file(ctx.app_data_dir, id, path)
+        try:
+            if size > MAX_APP_DATA_IMAGE_BYTES:
+                raise PortalError(422, "app_data_too_large")
+            prefix = handle.read(min(size, APP_DATA_IMAGE_SIGNATURE_BYTES))
+            image_type = sniff_app_data_image(prefix)
+            if image_type is None:
+                raise PortalError(422, "app_data_not_an_image")
+        except BaseException:
+            handle.close()
+            raise
+
+    def chunks() -> Iterator[bytes]:
+        with handle:
+            yield prefix
+            remaining = size - len(prefix)
+            while remaining > 0 and (chunk := handle.read(min(remaining, 64 * 1024))):
+                remaining -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(
+        chunks(),
+        media_type=image_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Cache-Control": "no-store",
+            "Content-Disposition": "inline",
+        },
+        background=BackgroundTask(handle.close),
+    )
+
+
 @router.get("/{name}/logs")
 def get_logs(
     name: str,
@@ -1709,8 +1918,7 @@ def get_logs(
 
 class ResetResponse(BaseModel):
     paths: list[str]
-    #: Paths reset could not remove even after escalating to the sync unit's privileged
-    #: "purge mode" (`core.apps_jobs.purge_path`) -- empty on a fully clean reset.
+    #: Paths left on disk after cleanup.
     leftover_paths: list[str]
 
 

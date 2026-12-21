@@ -809,24 +809,15 @@ class StateStore(Protocol):
         ...
 
     def read_apps_state(self) -> AppsState:
-        """Return the persisted app ledger, defaulting to empty when absent.
+        """Return the app ledger, defaulting to empty when absent or invalid."""
+        ...
 
-        Unlike ``update.json``, a corrupt (present but unparseable) file is
-        never conflated with "no apps installed" here -- see
-        :meth:`apps_state_file_state`. Callers that skip that check first
-        and read a corrupt ledger as empty would make every installed app
-        vanish from the UI and stop autostart from ever firing.
-        """
+    def read_apps_state_with_status(self) -> tuple[AppsState, AppsStateFileState]:
+        """Read and classify one ledger snapshot for decisions that require a valid ledger."""
         ...
 
     def apps_state_file_state(self) -> AppsStateFileState:
-        """Classify ``apps.json`` as :attr:`AppsStateFileState.ABSENT`, :attr:`PRESENT`, or :attr:`CORRUPT`.
-
-        ``api/apps.py`` checks this before every apps-tab request; on
-        :attr:`~AppsStateFileState.CORRUPT` it answers 409
-        ``platform_state_corrupt`` for the whole apps tab rather than
-        guessing. Recovery is ``POST /apps/reset``.
-        """
+        """Classify the ledger without returning its contents."""
         ...
 
     def write_apps_state(self, state: AppsState) -> None:
@@ -1337,6 +1328,10 @@ class SyncFailedError(Exception):
         super().__init__(message)
 
 
+def purge_unit_name(target: Literal["app", "app-data"], token: str) -> str:
+    return f"palmimo-{target}-purge@{token}.service"
+
+
 class SyncUnitPort(Protocol):
     """Controls one app job's ``palmimo-app-sync@<instance>.service`` oneshot unit (design doc 2.2b).
 
@@ -1362,6 +1357,10 @@ class SyncUnitPort(Protocol):
 
     def stop(self, instance: str) -> None:
         """Ask systemd to stop the sync unit for ``instance`` and wait for the stop job to finish."""
+        ...
+
+    def purge_app(self, token: str) -> None:
+        """Run the privileged purge unit for ``.trash/<token>`` and wait for its start job."""
         ...
 
     def list_active_instances(self) -> list[str]:
@@ -1464,6 +1463,56 @@ class AppUnitPort(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class AppDataEntry:
+    name: str
+    kind: Literal["file", "dir", "symlink", "other"]
+    size: int
+    modified_at: float
+    readable: bool
+    openable: bool
+
+
+@dataclass(frozen=True)
+class AppDataUsage:
+    bytes: int = 0
+    truncated: bool = False
+    unreadable_dirs: int = 0
+    files: int = 0
+
+
+class NotRegularFileError(Exception):
+    pass
+
+
+class InvalidAppDataRootError(OSError):
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        super().__init__(f"{root} must be a directory without symlinks at the root")
+
+
+class AppDataPort(Protocol):
+    def prepare(self, path: Path, *, repair: bool) -> None: ...
+
+    def children(self, root: Path) -> list[Path]: ...
+
+    def move(self, source: Path, target: Path) -> bool:
+        """Return false if the source is absent."""
+        ...
+
+    def purge(self, path: Path) -> None:
+        """Raise if the quarantined path remains."""
+        ...
+
+    def entries(self, root: Path, app_id: str, path: str) -> tuple[list[AppDataEntry], bool]: ...
+
+    def usage(self, root: Path, app_id: str) -> AppDataUsage: ...
+
+    def open_file(self, root: Path, app_id: str, path: str) -> tuple[BinaryIO, int]:
+        """Return a caller-owned handle and the size at open."""
+        ...
+
+
 class RunDirPort(Protocol):
     """Writes/removes ``/run/palmimo/apps/<id>/`` for one app's next start (design doc 2.1/3.5 step 6).
 
@@ -1493,8 +1542,8 @@ class RunDirPort(Protocol):
         """
         ...
 
-    def remove(self, name: str) -> None:
-        """Remove ``name``'s run directory. A no-op if it does not exist."""
+    def remove(self, name: str, *, strict: bool = False) -> None:
+        """Remove ``name``'s run directory, reporting failures when strict."""
         ...
 
     def remove_all(self) -> None:
@@ -2216,6 +2265,6 @@ class TelemetryFilesPort(Protocol):
 
     def tail(self, path: str, lines: int) -> TelemetryFileTail: ...
 
-    def open(self, path: str) -> BinaryIO:
-        """Open a regular file without following symlinks; the caller owns the handle."""
+    def open(self, path: str) -> tuple[BinaryIO, int]:
+        """Open a regular file without following symlinks and return its handle and size."""
         ...

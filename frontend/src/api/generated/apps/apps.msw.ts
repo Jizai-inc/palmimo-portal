@@ -19,6 +19,9 @@ import type {
 } from 'msw';
 
 import type {
+  AppDataContentResponse,
+  AppDataEntriesResponse,
+  AppDataUsageResponse,
   AppDetailResponse,
   AppJobAcceptedResponse,
   AppJobInfo,
@@ -57,6 +60,16 @@ export const getPreviewApiV1AppsPreviewPostResponseMock = (overrideResponse: Par
       }, undefined]), ...overrideResponse})
 
 export const getResetAppsApiV1AppsResetPostResponseMock = (overrideResponse: Partial<Extract<PalmimoPortalApiAppsResetResponse, object>> = {}): PalmimoPortalApiAppsResetResponse => ({leftover_paths: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), paths: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), ...overrideResponse})
+
+export const getGetAppDataContentApiV1AppsIdDataContentGetResponseMock = (overrideResponse: Partial<Extract<AppDataContentResponse, object>> = {}): AppDataContentResponse => ({binary: faker.datatype.boolean(), image_too_large: faker.helpers.arrayElement([faker.datatype.boolean(),null,]), image_type: faker.helpers.arrayElement([faker.helpers.arrayElement(['image/png','image/jpeg','image/gif','image/webp'] as const),null,]), limited: faker.datatype.boolean(), path: faker.string.alpha({length: {min: 10, max: 20}}), size: faker.number.int(), text: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), ...overrideResponse})
+
+export const getDownloadAppDataApiV1AppsIdDataDownloadGetResponseMock = (): Blob => (new Blob([new Uint8Array(faker.number.int({ min: 1, max: 64 }))]))
+
+export const getGetAppDataEntriesApiV1AppsIdDataEntriesGetResponseMock = (overrideResponse: Partial<Extract<AppDataEntriesResponse, object>> = {}): AppDataEntriesResponse => ({available: faker.datatype.boolean(), entries: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({kind: faker.helpers.arrayElement(['file','dir','symlink','other'] as const), modified_at: faker.number.float({fractionDigits: 2}), name: faker.string.alpha({length: {min: 10, max: 20}}), openable: faker.datatype.boolean(), readable: faker.datatype.boolean(), size: faker.number.int()})), path: faker.string.alpha({length: {min: 10, max: 20}}), truncated: faker.datatype.boolean(), ...overrideResponse})
+
+export const getGetAppDataImageApiV1AppsIdDataImageGetResponseMock = (): Blob => (faker.helpers.arrayElement([new Blob([new Uint8Array(faker.number.int({ min: 1, max: 64 }))]), new Blob([new Uint8Array(faker.number.int({ min: 1, max: 64 }))]), new Blob([new Uint8Array(faker.number.int({ min: 1, max: 64 }))]), new Blob([new Uint8Array(faker.number.int({ min: 1, max: 64 }))])]))
+
+export const getGetAppDataUsageApiV1AppsIdDataUsageGetResponseMock = (overrideResponse: Partial<Extract<AppDataUsageResponse, object>> = {}): AppDataUsageResponse => ({available: faker.datatype.boolean(), bytes: faker.number.int(), files: faker.number.int(), truncated: faker.datatype.boolean(), unreadable_dirs: faker.number.int(), ...overrideResponse})
 
 export const getDeleteAppApiV1AppsNameDeleteResponseMock = (overrideResponse: Partial<Extract<AppJobAcceptedResponse, object>> = {}): AppJobAcceptedResponse => ({job: {app_id: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), dropped_bindings: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), dropped_params: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), error: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), error_code: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), finished_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), id: faker.string.alpha({length: {min: 10, max: 20}}), kind: faker.string.alpha({length: {min: 10, max: 20}}), lock_generated: faker.datatype.boolean(), started_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), state: faker.string.alpha({length: {min: 10, max: 20}}), step: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), warning: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])}, ...overrideResponse})
 
@@ -203,6 +216,68 @@ export const getResetAppsApiV1AppsResetPostMockHandler = (overrideResponse?: Pal
     ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
     : getResetAppsApiV1AppsResetPostResponseMock(),
       { status: 202
+      })
+  }, options)
+}
+
+export const getGetAppDataContentApiV1AppsIdDataContentGetMockHandler = (overrideResponse?: AppDataContentResponse | ((info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => Promise<AppDataContentResponse> | AppDataContentResponse), options?: RequestHandlerOptions) => {
+  return http.get<{ id: string }>('*/api/v1/apps/:id/data/content', async (info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => {
+
+
+    return HttpResponse.json(overrideResponse !== undefined
+    ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
+    : getGetAppDataContentApiV1AppsIdDataContentGetResponseMock(),
+      { status: 200
+      })
+  }, options)
+}
+
+export const getDownloadAppDataApiV1AppsIdDataDownloadGetMockHandler = (overrideResponse?: Blob | ((info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => Promise<Blob> | Blob), options?: RequestHandlerOptions) => {
+  return http.get<{ id: string }>('*/api/v1/apps/:id/data/download', async (info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => {
+
+  const binaryBody = overrideResponse !== undefined
+    ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
+    : getDownloadAppDataApiV1AppsIdDataDownloadGetResponseMock();
+    return new HttpResponse(binaryBody,
+      { status: 200,
+        headers: { 'Content-Type': 'application/octet-stream' }
+      })
+  }, options)
+}
+
+export const getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler = (overrideResponse?: AppDataEntriesResponse | ((info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => Promise<AppDataEntriesResponse> | AppDataEntriesResponse), options?: RequestHandlerOptions) => {
+  return http.get<{ id: string }>('*/api/v1/apps/:id/data/entries', async (info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => {
+
+
+    return HttpResponse.json(overrideResponse !== undefined
+    ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
+    : getGetAppDataEntriesApiV1AppsIdDataEntriesGetResponseMock(),
+      { status: 200
+      })
+  }, options)
+}
+
+export const getGetAppDataImageApiV1AppsIdDataImageGetMockHandler = (overrideResponse?: Blob | ((info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => Promise<Blob> | Blob), options?: RequestHandlerOptions) => {
+  return http.get<{ id: string }>('*/api/v1/apps/:id/data/image', async (info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => {
+
+  const binaryBody = overrideResponse !== undefined
+    ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
+    : getGetAppDataImageApiV1AppsIdDataImageGetResponseMock();
+    return new HttpResponse(binaryBody,
+      { status: 200,
+        headers: { 'Content-Type': 'image/gif' }
+      })
+  }, options)
+}
+
+export const getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler = (overrideResponse?: AppDataUsageResponse | ((info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => Promise<AppDataUsageResponse> | AppDataUsageResponse), options?: RequestHandlerOptions) => {
+  return http.get<{ id: string }>('*/api/v1/apps/:id/data/usage', async (info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => {
+
+
+    return HttpResponse.json(overrideResponse !== undefined
+    ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
+    : getGetAppDataUsageApiV1AppsIdDataUsageGetResponseMock(),
+      { status: 200
       })
   }, options)
 }
@@ -384,6 +459,11 @@ export const getAppsMock = () => [
   getGetJobApiV1AppsJobsJobIdGetMockHandler(),
   getPreviewApiV1AppsPreviewPostMockHandler(),
   getResetAppsApiV1AppsResetPostMockHandler(),
+  getGetAppDataContentApiV1AppsIdDataContentGetMockHandler(),
+  getDownloadAppDataApiV1AppsIdDataDownloadGetMockHandler(),
+  getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler(),
+  getGetAppDataImageApiV1AppsIdDataImageGetMockHandler(),
+  getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler(),
   getDeleteAppApiV1AppsNameDeleteMockHandler(),
   getGetAppApiV1AppsNameGetMockHandler(),
   getGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetMockHandler(),

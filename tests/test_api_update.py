@@ -23,9 +23,10 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 RELEASE_V2 = Release(
     tag="v2.0.0", name="v2.0.0", published_at="2026-01-01T00:00:00Z", html_url="https://example.test/v2"
@@ -70,7 +71,7 @@ def _log_in(client: TestClient, adapters: FakeAdapterBundle) -> None:
     """Provision, set a password, connect Wi-Fi, and log in -- the update router's full gate."""
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
 
 
 def test_status_requires_auth(client: TestClient, adapters: FakeAdapterBundle) -> None:
@@ -554,7 +555,7 @@ def test_rollback_conflicts_with_an_in_progress_job(client: TestClient, adapters
 def test_status_rejects_an_initial_mode_session(client: TestClient, adapters: FakeAdapterBundle) -> None:
     adapters.identity.identity = Identity(device_id="palmimo-042", initial_password="sticker")
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "sticker"}, headers=CSRF_HEADERS)
+    login_session(client, "sticker")
 
     response = client.get("/api/v1/update/status")
 

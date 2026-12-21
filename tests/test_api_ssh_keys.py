@@ -19,9 +19,10 @@ from palmimo_portal.adapters.ssh_keys import AuthorizedKeysSshKeyPort
 from palmimo_portal.ports import SshKey, SshKeysLockTimeoutError
 from palmimo_portal.testing.fakes import FakeAdapterBundle
 from palmimo_portal.wiring import AdapterBundle
+from tests.conftest import login_session
 
 
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal"}
+CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 
 def _key(material: bytes, comment: str = "user@laptop", key_type: str = "ssh-ed25519") -> str:
@@ -38,7 +39,7 @@ KEY_B = _key(b"api-test-key-b-00000000000", comment="second@device")
 def _authenticated_client(client: TestClient, adapters: FakeAdapterBundle) -> TestClient:
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+    login_session(client, "hunter2")
     return client
 
 

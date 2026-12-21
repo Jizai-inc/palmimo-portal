@@ -86,11 +86,13 @@ class StatusResponse(BaseModel):
 class LoginResponse(BaseModel):
     status: str = "ok"
     mode: str
+    session_token: str
 
 
 class ChangePasswordResponse(BaseModel):
     status: str = "ok"
     mode: str = SESSION_MODE_FULL
+    session_token: str
 
 
 class ResetResponse(BaseModel):
@@ -98,15 +100,16 @@ class ResetResponse(BaseModel):
     auth_state: str = "initial"
 
 
-def _set_session_cookie(response: Response, signing_key: str, mode: str) -> None:
-    token = issue_session(signing_key, mode=mode)
+def _set_session_cookie(response: Response, signing_key: str, mode: str) -> str:
+    cookie, session_token = issue_session(signing_key, mode=mode)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
-        value=token,
+        value=cookie,
         max_age=SESSION_MAX_AGE_SECONDS,
         httponly=True,
         samesite="strict",
     )
+    return session_token
 
 
 @router.post("/setup")
@@ -158,7 +161,7 @@ def login(
     identity_store: IdentityStore = Depends(get_identity_store),
     rate_limiter: LoginRateLimiter = Depends(get_rate_limiter),
 ) -> LoginResponse:
-    """Verify the password and, on success, issue a session cookie.
+    """Verify the password and issue a cookie with its matching header token.
 
     Checks against ``auth.json`` (mode ``"full"``) when a password has been
     set, or the identity file's sticker password (mode ``"initial"``) when one
@@ -232,8 +235,8 @@ def login(
         signing_key = auth.signing_key
     else:
         signing_key = state.read_or_create_initial_signing_key()
-    _set_session_cookie(response, signing_key, mode)
-    return LoginResponse(mode=mode)
+    session_token = _set_session_cookie(response, signing_key, mode)
+    return LoginResponse(mode=mode, session_token=session_token)
 
 
 @router.post(
@@ -273,7 +276,7 @@ def change_password_endpoint(
       brute-force the current password; ``auth.json`` is rotated in place
       (:func:`~palmimo_portal.core.auth.change_password_from_full`).
 
-    Either way a fresh full-mode session is issued, so the caller need not
+    Either way a fresh full-mode cookie and header token are issued, so the caller need not
     log in again -- required for the initial-to-full transition, since
     Wi-Fi endpoints are session-gated even while unprovisioned on an
     identity-carrying device (see
@@ -317,8 +320,8 @@ def change_password_endpoint(
         except AuthAlreadyExistsError as error:
             raise PortalError(409, "auth_change_conflict") from error
 
-        _set_session_cookie(response, new_state.signing_key, SESSION_MODE_FULL)
-        return ChangePasswordResponse()
+        session_token = _set_session_cookie(response, new_state.signing_key, SESSION_MODE_FULL)
+        return ChangePasswordResponse(session_token=session_token)
 
     if body.current_password is None:
         raise PortalError(401, "invalid_current_password")
@@ -345,22 +348,13 @@ def change_password_endpoint(
         if not outcome_recorded:
             rate_limiter.release()
 
-    _set_session_cookie(response, new_state.signing_key, SESSION_MODE_FULL)
-    return ChangePasswordResponse()
+    session_token = _set_session_cookie(response, new_state.signing_key, SESSION_MODE_FULL)
+    return ChangePasswordResponse(session_token=session_token)
 
 
 @router.post("/logout", dependencies=[Depends(require_provisioned_unless_identity), Depends(require_auth)])
 def logout(response: Response) -> StatusResponse:
-    """Clear the session cookie.
-
-    Cookie deletion only, not server-side revocation -- there is no session
-    table; a session is a signed, timestamped token verified purely from the
-    signing key. A token copied off this browser before logout stays valid
-    until it expires (:data:`SESSION_MAX_AGE_SECONDS`) or the signing key
-    rotates (only :func:`change_password` does that). Deliberate trade-off:
-    no server-side session store on a single-account device with no
-    database of its own.
-    """
+    """Clear the session cookie. A copied pair remains valid until expiry or key rotation."""
     response.delete_cookie(SESSION_COOKIE_NAME)
     return StatusResponse()
 

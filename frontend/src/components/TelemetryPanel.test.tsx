@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import type {
   TelemetrySettingsInput,
@@ -10,8 +10,10 @@ import type {
 } from "@/api/generated/models";
 import { getGetTelemetryApiV1TelemetryGetQueryKey } from "@/api/generated/telemetry/telemetry";
 import { TelemetryPanel } from "@/components/TelemetryPanel";
+import { TelemetryRecords } from "@/components/TelemetryRecords";
 import i18n from "@/i18n";
-import { renderWithRouter } from "@/test/render";
+import { deferDownload } from "@/test/deferDownload";
+import { renderWithProviders, renderWithRouter } from "@/test/render";
 import { server } from "@/test/server";
 
 function fixture(): TelemetryView {
@@ -914,9 +916,10 @@ it.each([false, true])(
   },
 );
 
-it("previews the last hundred lines with size warnings and links an encoded download", async () => {
+it("previews the last hundred lines with size warnings and saves an authenticated download", async () => {
   stub();
   const path = "expo/day 1-metrics.jsonl";
+  const token = "telemetry-session";
   server.use(
     http.get("*/api/v1/telemetry/files", () =>
       HttpResponse.json({
@@ -949,16 +952,35 @@ it("previews the last hundred lines with size warnings and links an encoded down
         ],
       });
     }),
+    http.get("*/api/v1/telemetry/files/download", ({ request }) => {
+      if (request.headers.get("X-Palmimo-Session") !== token) return new HttpResponse(null, { status: 401 });
+      expect(new URL(request.url).searchParams.get("path")).toBe(path);
+      return new HttpResponse('{"hello":"world"}\n', { headers: { "Content-Type": "application/x-ndjson" } });
+    }),
   );
   const user = userEvent.setup();
   renderWithRouter(<TelemetryPanel />);
   const row = await screen.findByRole("listitem", { name: path });
-  const link = within(row).getByRole("link", { name: "Download" });
-  expect(
-    new URL(link.getAttribute("href")!, "http://localhost").searchParams.get(
-      "path",
-    ),
-  ).toBe(path);
+  const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:telemetry");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = revokeObjectURL;
+  });
+  localStorage.setItem("palmimo.session", token);
+  try {
+    await user.click(within(row).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.contexts[0]).toHaveAttribute("download", "day 1-metrics.jsonl");
+    const [[savedBlob]] = createObjectURL.mock.calls;
+    expect(savedBlob.type).toBe("application/octet-stream");
+    expect(await savedBlob.text()).toBe('{"hello":"world"}\n');
+  } finally {
+    localStorage.removeItem("palmimo.session");
+    save.mockRestore();
+    vi.unstubAllGlobals();
+  }
   await user.click(within(row).getByRole("button", { name: "View" }));
   const dialog = screen.getByRole("alertdialog");
   expect(await within(dialog).findByText(/"hello": "world"/)).toBeVisible();
@@ -971,6 +993,86 @@ it("previews the last hundred lines with size warnings and links an encoded down
   await waitFor(() =>
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
   );
+});
+
+it.each(["Download", "View"])("continues an active telemetry download when clicking %s on another row", async (action) => {
+  const files = ["first.jsonl", "second.jsonl"].map((path) => ({ path, size: 5, modified_at: 100, active: false }));
+  const firstRequested = vi.fn();
+  let finish = () => {};
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn(() => "blob:telemetry");
+    static revokeObjectURL = vi.fn();
+  });
+  server.use(
+    http.get("*/api/v1/telemetry/files", () => HttpResponse.json({ available: true, files })),
+    http.get("*/api/v1/telemetry/files/content", () => HttpResponse.json({ lines: [], limited: false })),
+    http.get("*/api/v1/telemetry/files/download", async ({ request }) => {
+      if (new URL(request.url).searchParams.get("path") === files[0].path) {
+        firstRequested();
+        await pending;
+      }
+      return new HttpResponse("file", { headers: { "Content-Type": "application/x-ndjson" } });
+    }),
+  );
+  const user = userEvent.setup();
+  renderWithProviders(<TelemetryRecords />);
+  try {
+    const first = await screen.findByRole("listitem", { name: "first.jsonl" });
+    await user.click(within(first).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(firstRequested).toHaveBeenCalledTimes(1));
+
+    const second = screen.getByRole("listitem", { name: "second.jsonl" });
+    await user.click(within(second).getByRole("button", { name: action }));
+    if (action === "Download") {
+      await waitFor(() => expect(save.mock.contexts[0]).toHaveAttribute("download", files[1].path));
+    } else {
+      await screen.findByRole("alertdialog");
+    }
+    await act(async () => finish());
+
+    await waitFor(() => expect(save.mock.contexts.map((link) => (link as HTMLAnchorElement).download)).toEqual(
+      action === "Download" ? [files[1].path, files[0].path] : [files[0].path],
+    ));
+  } finally {
+    finish();
+    save.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("aborts a telemetry download without saving on unmount", async () => {
+  const path = "first.jsonl";
+  const download = deferDownload("/api/v1/telemetry/files/download");
+  const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn(() => "blob:telemetry");
+    static revokeObjectURL = vi.fn();
+  });
+  server.use(http.get("*/api/v1/telemetry/files", () => HttpResponse.json({
+    available: true, files: [{ path, size: 5, modified_at: 100, active: false }],
+  })));
+  const user = userEvent.setup();
+  const { unmount } = renderWithProviders(<TelemetryRecords />);
+  try {
+    const row = await screen.findByRole("listitem", { name: path });
+    await user.click(within(row).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(download.signal).toBeDefined());
+    unmount();
+
+    await act(async () => {
+      download.release();
+      await download.bodyRead;
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(download.signal?.aborted).toBe(true);
+  } finally {
+    download.release();
+    download.restore();
+    save.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("cancels a file edit and clears the retention notice when its prefix is restored", async () => {

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from palmimo_portal.settings import DEFAULT_PORT, get_settings
+from palmimo_portal.settings import DEFAULT_PORT, Settings, get_settings
 
 
 def test_get_settings_defaults_port_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -156,3 +156,51 @@ def test_get_settings_controls_wifi_qr_setup(
     else:
         monkeypatch.setenv("PALMIMO_WIFI_QR_SETUP", value)
     assert get_settings().wifi_setup_enabled is expected
+
+
+@pytest.mark.parametrize("root", ["app_data_dir", "app_data_trash_dir"])
+def test_app_data_roots_reject_relative_paths(root: str, tmp_path: Path) -> None:
+    relative = Path("relative-app-data")
+    settings = Settings(
+        app_data_dir=relative if root == "app_data_dir" else tmp_path / "data",
+        app_data_trash_dir=relative if root == "app_data_trash_dir" else tmp_path / "trash",
+    )
+
+    assert not settings.app_data_roots_valid
+
+
+@pytest.mark.parametrize("root", ["app_data_dir", "app_data_trash_dir"])
+@pytest.mark.parametrize("protected", ["state_dir", "secrets_dir", "apps_dir", "static_dir", "portal_dir"])
+@pytest.mark.parametrize("relationship", ["same", "child", "parent"])
+def test_app_data_roots_reject_overlap_with_protected_directories(
+    tmp_path: Path, root: str, protected: str, relationship: str
+) -> None:
+    protected_path = tmp_path / protected / "protected"
+    conflicting = {
+        "same": protected_path,
+        "child": protected_path / "child",
+        "parent": protected_path.parent,
+    }[relationship]
+
+    settings = Settings(
+        app_data_dir=conflicting if root == "app_data_dir" else tmp_path / "data",
+        app_data_trash_dir=conflicting if root == "app_data_trash_dir" else tmp_path / "trash",
+        state_dir=tmp_path / "state_dir" / "protected",
+        secrets_dir=tmp_path / "secrets_dir" / "protected",
+        apps_dir=tmp_path / "apps_dir" / "protected",
+        static_dir=tmp_path / "static_dir" / "protected",
+        portal_dir=tmp_path / "portal_dir" / "protected",
+    )
+
+    assert not settings.app_data_roots_valid
+
+
+def test_app_data_trash_rejects_a_symlink_to_the_state_directory(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    trash = tmp_path / "trash"
+    trash.symlink_to(state_dir, target_is_directory=True)
+
+    settings = Settings(state_dir=state_dir, app_data_dir=tmp_path / "data", app_data_trash_dir=trash)
+
+    assert not settings.app_data_roots_valid

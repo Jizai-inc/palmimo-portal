@@ -20,8 +20,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { RECORD_PREVIEW_LINES } from "@/lib/telemetryForm";
+import { formatBytes } from "@/lib/formatBytes";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
+import { RECORD_PREVIEW_LINES } from "@/lib/telemetryForm";
+import { useFileDownload } from "@/lib/useFileDownload";
 import { cn } from "@/lib/utils";
 
 const RECORD_GRID = "md:grid-cols-[1.6fr_.7fr_1.2fr_1fr_160px] md:gap-3";
@@ -33,12 +35,6 @@ export function TelemetryRecords() {
   });
   const [selected, setSelected] = useState<string | null>(null);
   const files = query.data?.files ?? [];
-  const size = (bytes: number) => {
-    const unit = bytes >= 1_000_000 ? "MB" : bytes >= 1_000 ? "KB" : "B";
-    const value =
-      bytes / (unit === "MB" ? 1_000_000 : unit === "KB" ? 1_000 : 1);
-    return `${value.toLocaleString(i18n.language, { maximumFractionDigits: value < 10 && unit !== "B" ? 1 : 0 })} ${unit}`;
-  };
   return (
     <section className="flex min-w-0 flex-col gap-3.5">
       <SectionHeader
@@ -100,7 +96,7 @@ export function TelemetryRecords() {
                 </code>
                 <div className="flex flex-wrap items-center gap-1 text-muted-foreground md:contents">
                   <span className="text-muted-foreground">
-                    {size(file.size)}
+                    {formatBytes(file.size, i18n.language)}
                   </span>
                   <span aria-hidden className="md:hidden">
                     ·
@@ -125,25 +121,7 @@ export function TelemetryRecords() {
                     </Badge>
                   ) : null}
                 </div>
-                <div className="flex gap-1 md:justify-end">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelected(file.path)}
-                  >
-                    {t("telemetry.showRecord")}
-                  </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <a
-                      href={getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl(
-                        { path: file.path },
-                      )}
-                      download
-                    >
-                      {t("telemetry.download")}
-                    </a>
-                  </Button>
-                </div>
+                <RecordActions path={file.path} onView={() => setSelected(file.path)} />
               </li>
             ))}
           </ul>
@@ -172,6 +150,32 @@ export function TelemetryRecords() {
         </AlertDialogContent>
       </AlertDialog>
     </section>
+  );
+}
+
+function RecordActions({ path, onView }: { path: string; onView: () => void }) {
+  const { t } = useTranslation();
+  const { start, isPending, error } = useFileDownload();
+  const url = getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl({ path });
+  return (
+    <>
+      <div className="flex flex-wrap gap-1 md:justify-end">
+        <Button type="button" variant="outline" size="sm" onClick={onView}>
+          {t("telemetry.showRecord")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isPending}
+          aria-busy={isPending}
+          onClick={() => start(url, path.slice(path.lastIndexOf("/") + 1))}
+        >
+          {isPending ? t("common.downloading") : t("telemetry.download")}
+        </Button>
+      </div>
+      {error ? <div className="md:col-span-full"><ApiErrorAlert error={error} /></div> : null}
+    </>
   );
 }
 

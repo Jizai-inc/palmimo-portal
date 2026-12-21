@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { DisplayAssetPreviewResponse, StandardAssetInfo } from "@/api/generated/models";
 import { DisplayAssetsPanel } from "@/components/DisplayAssetsPanel";
@@ -21,6 +21,8 @@ const preview: DisplayAssetPreviewResponse = {
 };
 const text = (key: string) => i18n.t(key);
 const file = () => new File(["source"], "face.gif", { type: "image/gif" });
+
+afterEach(() => localStorage.removeItem("palmimo.session"));
 
 function stubList(rows = [asset], orphans: string[] = []) {
   server.use(http.get("*/api/v1/display-assets/standard", () => HttpResponse.json({ standard: rows, orphan_overrides: orphans })));
@@ -225,16 +227,22 @@ it("retains the loaded list with an error when the post-save refetch is busy", a
 });
 
 it("reloads the visual source after a replacement is saved", async () => {
+  localStorage.setItem("palmimo.session", "preview-session");
   const user = userEvent.setup();
   stubList();
   const sources: string[] = [];
   server.use(
     http.get("*/api/v1/display-assets/standard/happy/source", ({ request }) => {
+      if (request.headers.get("X-Palmimo-Session") !== "preview-session") {
+        return new HttpResponse(null, { status: 401 });
+      }
       sources.push(new URL(request.url).searchParams.get("v") ?? "");
       return new HttpResponse(null, { status: 404 });
     }),
-    http.post("*/api/v1/display-assets/standard/happy/preview", () => HttpResponse.json(preview)),
-    http.put("*/api/v1/display-assets/standard/happy", () => HttpResponse.json({ sync: { result: "synced", put: [], deleted: [], reason: null } })),
+    http.post("*/api/v1/display-assets/standard/happy/preview", ({ request }) =>
+      previewWriteError(request) ?? HttpResponse.json(preview)),
+    http.put("*/api/v1/display-assets/standard/happy", ({ request }) =>
+      previewWriteError(request) ?? HttpResponse.json({ sync: { result: "synced", put: [], deleted: [], reason: null } })),
   );
   renderWithProviders(<DisplayAssetsPanel />);
   await waitFor(() => expect(sources).toEqual(["0"]));
@@ -243,11 +251,19 @@ it("reloads the visual source after a replacement is saved", async () => {
   await waitFor(() => expect(sources).toEqual(["0", "1"]));
 });
 
+function previewWriteError(request: Request) {
+  if (request.headers.get("X-Palmimo-Session") !== "preview-session") return new HttpResponse(null, { status: 401 });
+  if (request.headers.get("X-Requested-With") !== "PalmimoPortal/2") return new HttpResponse(null, { status: 403 });
+}
 
 it("requests the variant selected by each standard asset row", async () => {
+  localStorage.setItem("palmimo.session", "preview-session");
   stubList([asset, { ...asset, name: "sad", overridden: true }]);
   const requested: Record<string, string | null> = {};
   server.use(http.get("*/api/v1/display-assets/standard/:name/source", ({ request, params }) => {
+    if (request.headers.get("X-Palmimo-Session") !== "preview-session") {
+      return new HttpResponse(null, { status: 401 });
+    }
     requested[String(params.name)] = new URL(request.url).searchParams.get("variant");
     return new HttpResponse(null, { status: 404 });
   }));

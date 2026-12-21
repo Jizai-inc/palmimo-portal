@@ -7,6 +7,9 @@ subclassing, the same pattern as ``test_comitup_adapter.py``.
 from __future__ import annotations
 
 import asyncio
+import time
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 
 import pytest
@@ -559,6 +562,42 @@ def test_sync_unit_start_calls_start_unit_against_the_sync_template() -> None:
     assert stub.calls == [("start_unit", ("palmimo-app-sync@jabc123.service", "replace"))]
 
 
+@pytest.mark.parametrize("finished", [True, False])
+@pytest.mark.parametrize(
+    ("purge", "unit"),
+    [
+        (SystemdSyncUnitPort.purge_app_data, "palmimo-app-data-purge@jabc123.service"),
+        (SystemdSyncUnitPort.purge_app, "palmimo-app-purge@jabc123.service"),
+    ],
+)
+def test_purge_waits_for_its_unit_without_stopping_it(
+    monkeypatch: pytest.MonkeyPatch, finished: bool, purge: Callable[[SystemdSyncUnitPort, str], None], unit: str
+) -> None:
+    now = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(systemd_module, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
+    monkeypatch.setattr(systemd_module, "_SYNC_POLL_INTERVAL_SECONDS", 330.0)
+    job = "/org/freedesktop/systemd1/job/42"
+    stub = _StubbedAppUnitPort(
+        {"start_unit": job, "get_job": DBusError("org.freedesktop.systemd1.NoSuchJob", "finished") if finished else job}
+    )
+    port = SystemdSyncUnitPort()
+    port._unit_port = stub
+
+    if finished:
+        purge(port, "jabc123")
+    else:
+        with pytest.raises(TimeoutError):
+            purge(port, "jabc123")
+        assert now == 330.0
+
+    assert stub.calls == [("start_unit", (unit, "replace")), ("get_job", (42,))]
+
+
 def test_sync_unit_wait_returns_success_when_finished_job_has_been_garbage_collected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -679,6 +718,99 @@ def test_sync_unit_wait_raises_timeout_error_when_still_running_past_the_budget(
 
     with pytest.raises(TimeoutError):
         port.wait("jabc123", timeout_s=0.01)
+
+
+class _FlakyStatusSyncJobAppUnitPort(_ScriptedSyncJobAppUnitPort):
+    def __init__(self, status_failures: int, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._status_failures = status_failures
+
+    def _status_for_unit(self, unit: str) -> UnitStatus:
+        if self._status_failures:
+            self._status_failures -= 1
+            raise AdapterUnavailableError("system_backend_unavailable", "systemd1 unit properties read failed")
+        return super()._status_for_unit(unit)
+
+
+@pytest.mark.parametrize(
+    ("job_states", "status_failures"),
+    [
+        (
+            [
+                AdapterUnavailableError("system_backend_unavailable", "systemd1 get_job() timed out"),
+                "/org/freedesktop/systemd1/job/42",
+                DBusError("org.freedesktop.systemd1.NoSuchJob", "finished"),
+            ],
+            0,
+        ),
+        ([DBusError("org.freedesktop.systemd1.NoSuchJob", "finished")], 1),
+    ],
+    ids=["get_job", "final_status"],
+)
+def test_sync_unit_wait_keeps_waiting_when_systemd_is_briefly_unresponsive(
+    monkeypatch: pytest.MonkeyPatch, job_states: list[Any], status_failures: int
+) -> None:
+    monkeypatch.setattr(systemd_module, "_SYNC_POLL_INTERVAL_SECONDS", 0.0)
+    done = UnitStatus(active_state="inactive", sub_state="dead", result="success", exec_main_status=0)
+    port = SystemdSyncUnitPort()
+    port._unit_port = _FlakyStatusSyncJobAppUnitPort(status_failures, job_states, done)
+    port.start("jabc123")
+
+    assert port.wait("jabc123", timeout_s=5.0) is done
+
+
+class _SlowFailureSyncJobAppUnitPort(_FlakyStatusSyncJobAppUnitPort):
+    """Each failed call takes ``failure_s`` of real time, the way a timed-out D-Bus call does."""
+
+    def __init__(self, failure_s: float, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._failure_s = failure_s
+
+    async def _call(self, member: str, args: tuple[Any, ...], *, unit: str, verb: str, **kwargs: Any) -> Any:
+        try:
+            return await super()._call(member, args, unit=unit, verb=verb, **kwargs)
+        except AdapterUnavailableError:
+            await asyncio.sleep(self._failure_s)
+            raise
+
+    def _status_for_unit(self, unit: str) -> UnitStatus:
+        try:
+            return super()._status_for_unit(unit)
+        except AdapterUnavailableError:
+            time.sleep(self._failure_s)
+            raise
+
+
+def test_sync_unit_wait_gives_the_final_status_read_its_own_outage_window_when_the_job_is_seen_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(systemd_module, "_SYNC_POLL_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(systemd_module, "_SYNC_OUTAGE_TOLERANCE_SECONDS", 0.15)
+    timed_out = AdapterUnavailableError("system_backend_unavailable", "systemd1 get_job() timed out")
+    done = UnitStatus(active_state="inactive", sub_state="dead", result="success", exec_main_status=0)
+    port = SystemdSyncUnitPort()
+    port._unit_port = _SlowFailureSyncJobAppUnitPort(
+        0.1, 1, [timed_out, timed_out, DBusError("org.freedesktop.systemd1.NoSuchJob", "finished")], done
+    )
+    port.start("jabc123")
+
+    assert port.wait("jabc123", timeout_s=5.0) is done
+
+
+def test_sync_unit_wait_raises_when_systemd_stays_unresponsive_past_the_outage_tolerance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(systemd_module, "_SYNC_POLL_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(systemd_module, "_SYNC_OUTAGE_TOLERANCE_SECONDS", 0.01)
+    running = UnitStatus(active_state="activating", sub_state="start", result="success", exec_main_status=0)
+    port = SystemdSyncUnitPort()
+    port._unit_port = _ScriptedSyncJobAppUnitPort(
+        [AdapterUnavailableError("system_backend_unavailable", "systemd1 get_job() timed out")], running
+    )
+    port.start("jabc123")
+
+    with pytest.raises(AdapterUnavailableError):
+        port.wait("jabc123", timeout_s=5.0)
 
 
 class _ComitupManager:

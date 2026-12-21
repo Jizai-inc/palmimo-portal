@@ -7,5 +7,6 @@
 
 export interface ChangePasswordResponse {
   mode?: string;
+  session_token: string;
   status?: string;
 }

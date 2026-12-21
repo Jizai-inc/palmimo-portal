@@ -172,6 +172,23 @@ describe("generate-third-party-licenses", () => {
       expect(entry.licenseText).toContain(body);
     });
 
+    it("uses the complete MIT license from a license-named README heading", () => {
+      const license = "Copyright (c) 2010–2016 Jane Doe\n\nPermission is hereby granted, free of charge, to any person obtaining a copy...";
+      const frontendDir = build({
+        "pkg-readme-mit": {
+          version: "1.0.0",
+          license: "MIT",
+          author: "Jane Doe",
+          files: { "README.md": `# Package\n\n# MIT license\n\n${license}\n` },
+        },
+      });
+
+      const { entries, missingLicenseText } = collectEntries(frontendDir, loadLockfile(frontendDir));
+
+      expect(missingLicenseText).toEqual([]);
+      expect(entries.find((entry) => entry.name === "pkg-readme-mit")?.licenseText).toBe(license);
+    });
+
     it("rejects a README License section that just restates the SPDX identifier", () => {
       const frontendDir = build({
         "pkg-bare-readme": {

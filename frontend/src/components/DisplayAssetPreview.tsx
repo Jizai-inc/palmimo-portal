@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AnimationItem } from "lottie-web";
 
+import { fetchPortalResponse } from "@/api/client";
+
 const sourcePools = {
   parallel: { active: 0, waiters: [] as Array<() => void> },
   serialized: { active: 0, waiters: [] as Array<() => void> },
@@ -14,7 +16,7 @@ async function fetchSource(src: string, signal: AbortSignal, retryBusy: boolean)
   try {
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
-      const response = await fetch(src, { credentials: "include", cache: "no-store", signal });
+      const response = await fetchPortalResponse(src, { cache: "no-store", signal });
       if (!retryBusy || response.status !== 409 || attempt === 3) return response;
       await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
     }

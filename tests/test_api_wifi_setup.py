@@ -4,6 +4,7 @@ from starlette.testclient import TestClient
 
 from palmimo_portal.ports import ConnectionState, PreemptedApp, WifiStatus
 from palmimo_portal.testing.fakes import FakeAdapterBundle
+from tests.conftest import login_session
 from tests.test_wifi_setup_lifespan import install_app
 from tests.test_wifi_setup_lifespan import settings as settings
 
@@ -43,10 +44,10 @@ def test_web_app_start_arbitrates_with_running_reader(
     stops_reader: bool,
 ) -> None:
     install_app(app, "face", autostart=False, devices=devices)
-    headers = {"X-Requested-With": "PalmimoPortal"}
+    headers = {"X-Requested-With": "PalmimoPortal/2"}
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=headers)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=headers)
+    login_session(client, "hunter2")
     app.state.wifi_setup.tick()
     for _ in range(3):
         adapters.clock.monotonic_value += 2
@@ -83,10 +84,10 @@ def test_web_start_explains_pending_display_recovery(
     adapters: FakeAdapterBundle,
 ) -> None:
     install_app(app, "face", autostart=False)
-    headers = {"X-Requested-With": "PalmimoPortal"}
+    headers = {"X-Requested-With": "PalmimoPortal/2"}
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=headers)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=headers)
+    login_session(client, "hunter2")
     record = PreemptedApp("face", "display-firmware")
     adapters.state.write_preempted_app(record)
     response = client.post("/api/v1/apps/face/start", headers=headers)
@@ -103,10 +104,10 @@ def test_old_firmware_reason_is_reported_by_system(
 ) -> None:
     from palmimo_portal.ports import WifiQrUnitStatus
 
-    headers = {"X-Requested-With": "PalmimoPortal"}
+    headers = {"X-Requested-With": "PalmimoPortal/2"}
     client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=headers)
     adapters.saved_networks.save("home", "", first=False)
-    client.post("/api/v1/auth/login", json={"password": "hunter2"}, headers=headers)
+    login_session(client, "hunter2")
     app.state.wifi_setup.tick()
     for _ in range(3):
         adapters.clock.monotonic_value += 2

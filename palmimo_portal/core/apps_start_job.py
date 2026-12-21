@@ -39,7 +39,15 @@ class StartJobRunner:
         """Precheck and release synchronously, then hand apps.lock and run.lock to the worker."""
         deps = self._deps
         locks = ExitStack()
-        marked_alive = False
+        # Another job can acquire apps.lock before this worker clears its event.
+        alive = threading.Event()
+
+        def release_locks() -> None:
+            try:
+                locks.close()
+            finally:
+                alive.clear()
+
         try:
             try:
                 locks.enter_context(deps.state.lock_apps())
@@ -63,13 +71,11 @@ class StartJobRunner:
                 display_name=plan.record.name,
                 boot_id=platform.read_boot_id() if platform else None,
             )
-            self._alive.set()
-            marked_alive = True
+            alive.set()
+            self._alive = alive
             deps.state.update_apps_state(lambda state: replace(state, current_job=job, current_job_app=name))
         except BaseException:
-            if marked_alive:
-                self._alive.clear()
-            locks.close()
+            release_locks()
             raise
         result = job
 
@@ -135,8 +141,7 @@ class StartJobRunner:
                 except Exception:
                     logger.exception("app start terminal state could not be written app=%s", name)
             finally:
-                self._alive.clear()
-                locks.close()
+                release_locks()
 
         if self._run_in_thread:
             try:
@@ -146,8 +151,7 @@ class StartJobRunner:
                     if isinstance(error, Exception):
                         finish(fail(error))
                 finally:
-                    self._alive.clear()
-                    locks.close()
+                    release_locks()
                 raise
         else:
             run()

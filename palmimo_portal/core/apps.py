@@ -244,8 +244,10 @@ def finalize_apps_state(
     apps = dict(state.apps)
     if state.current_job is not None and state.current_job.state == "running":
         target = state.current_job_app
+        # At launch the unit may already have started and been stopped by the user.
         if (
             state.current_job.kind == "start"
+            and state.current_job.step != "launch"
             and boot_id is not None
             and state.current_job.boot_id == boot_id
             and target in apps

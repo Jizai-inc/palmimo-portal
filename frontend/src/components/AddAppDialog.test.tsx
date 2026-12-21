@@ -19,7 +19,7 @@ const PREVIEW = {
   env: [],
 };
 
-function stubPreviewAndInstall() {
+function stubPreviewAndInstall(error: string | null = null) {
   server.use(
     getListAppsApiV1AppsGetMockHandler({ apps: [] }),
     getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
@@ -31,7 +31,7 @@ function stubPreviewAndInstall() {
       ),
     ),
     http.get("*/api/v1/apps/jobs/job-1", () =>
-      HttpResponse.json({ id: "job-1", app_id: "alice.my-app", kind: "install", state: "done", step: "register", error: null, started_at: 1, finished_at: 2, dropped_bindings: [], dropped_params: [], lock_generated: false }),
+      HttpResponse.json({ id: "job-1", app_id: "alice.my-app", kind: "install", state: "done", step: "register", error, started_at: 1, finished_at: 2, dropped_bindings: [], dropped_params: [], lock_generated: false }),
     ),
   );
 }
@@ -83,4 +83,26 @@ describe("AddAppDialog", () => {
     const dialog = within(await screen.findByRole("alertdialog"));
     expect(dialog.getByRole("button", { name: "Zip" })).toHaveAttribute("aria-current", "page");
   });
+});
+
+
+it("keeps a completed install warning visible before opening the installed app", async () => {
+  const error = "Face assets have not been installed yet";
+  stubPreviewAndInstall(error);
+  const user = userEvent.setup();
+  const onInstalled = vi.fn();
+  const { rerender } = renderWithProviders(
+    <AddAppDialog open onOpenChange={() => undefined} onInstalled={onInstalled} />,
+  );
+
+  await fillGithubForm(user);
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByText("my-app");
+  await user.click(screen.getByRole("button", { name: "Install" }));
+  rerender(<AddAppDialog open={false} onOpenChange={() => undefined} onInstalled={onInstalled} />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(error);
+  expect(onInstalled).not.toHaveBeenCalled();
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Close" }));
+  expect(onInstalled).toHaveBeenCalledWith("alice.my-app");
 });

@@ -34,7 +34,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio.to_thread
 from fastapi import FastAPI, HTTPException, Request
@@ -63,6 +63,7 @@ from palmimo_portal.core.apps_jobs import (
     AppsJobContext,
     cleanup_staging_and_trash,
     disk_state_checks,
+    recover_interrupted_update_swap,
     sweep_orphan_app_dirs,
 )
 from palmimo_portal.core.apps_layout import resolve_layout
@@ -73,7 +74,7 @@ from palmimo_portal.core.apps_start import (
     autostart_apps,
     reconcile_run_dirs,
 )
-from palmimo_portal.core.apps_start_job import StartJobRunner
+from palmimo_portal.core.apps_start_job import DeferredStartup, StartJobRunner
 from palmimo_portal.core.auth import (
     SESSION_COOKIE_NAME,
     SESSION_HEADER_NAME,
@@ -90,6 +91,7 @@ from palmimo_portal.core.display_firmware import (
     retry_preempted_app,
     run_display_firmware,
 )
+from palmimo_portal.core.display_reconcile import DisplayReconciler
 from palmimo_portal.core.display_sync import DisplaySyncService
 from palmimo_portal.core.periodic import build_scheduler
 from palmimo_portal.core.platform import (
@@ -115,6 +117,7 @@ from palmimo_portal.ports import (
     AdapterUnavailableError,
     AppJob,
     AppNotFoundError,
+    AppRecord,
     AppsState,
     AppsStateFileState,
     AuthFileState,
@@ -495,6 +498,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     adapters: AdapterBundle = app.state.adapters
     app.state.startup_recovery_complete.clear()
+    app.state.deferred_startup = DeferredStartup()
+    startup_generation = app.state.deferred_startup.generation()
     await anyio.to_thread.run_sync(app.state.wifi_setup.startup)
     telemetry_thread = threading.Thread(
         target=app.state.telemetry_service.reconcile, daemon=True, name="palmimo-telemetry-reconcile"
@@ -510,26 +515,31 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.exception("update: finalize_after_restart failed at startup")
 
     ctx: AppsJobContext = app.state.apps_job_context
-    resume: str | None = None
+    resume: AppRecord | None = None
     orphans_stopped = _stop_orphan_sync_units(adapters, ctx)
     try:
+        apps_state, apps_file_state = adapters.state.read_apps_state_with_status()
+        trusted_ledger = apps_file_state in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}
+        if trusted_ledger:
+            recover_interrupted_update_swap(ctx, apps_state)
         if orphans_stopped:
             cleanup_staging_and_trash(ctx)
-        apps_state, apps_file_state = adapters.state.read_apps_state_with_status()
-        if apps_file_state in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}:
+        if trusted_ledger:
             sweep_orphan_app_dirs(ctx, apps_state)
         elif apps_file_state is AppsStateFileState.LEGACY:
             logger.error("apps: legacy ledger; skipping the orphan app directory sweep")
         else:
             logger.error("apps: ledger corrupt; skipping the orphan app directory sweep")
         manifest_exists, venv_exists = disk_state_checks(ctx, apps_state)
-        finalized_apps, resume = finalize_apps_state(
+        finalized_apps, resume_id = finalize_apps_state(
             apps_state,
             manifest_exists=manifest_exists,
             venv_exists=venv_exists,
             now=time.time(),
             boot_id=adapters.platform.read_boot_id(),
         )
+        if resume_id is not None:
+            resume = finalized_apps.apps[resume_id]
         if finalized_apps != apps_state:
             adapters.state.update_apps_state(lambda _: finalized_apps)
         logger.info("apps: startup finalize -> current_job=%s", finalized_apps.current_job)
@@ -597,19 +607,22 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.startup_thread = None
     if settings.startup_run_in_thread:
         app.state.startup_thread = threading.Thread(
-            target=lambda: _startup_sequence(app, resume, setup_enabled, start_watcher, startup_stop),
+            target=lambda: _startup_sequence(
+                app, resume, setup_enabled, start_watcher, startup_stop, startup_generation
+            ),
             daemon=True,
             name="palmimo-portal-startup",
         )
         app.state.startup_thread.start()
     else:
-        _startup_sequence(app, resume, setup_enabled, start_watcher, startup_stop)
+        _startup_sequence(app, resume, setup_enabled, start_watcher, startup_stop, startup_generation)
     try:
         yield
     finally:
         with watcher_lock:
             startup_stop.set()
             app.state.startup_recovery_complete.clear()
+        app.state.deferred_startup.cancel(stopping=True)
         try:
             try:
                 await anyio.to_thread.run_sync(app.state.wifi_setup.shutdown)
@@ -681,7 +694,12 @@ def _backfill_display_requirements(app: FastAPI) -> None:
 
 
 def _startup_sequence(
-    app: FastAPI, resume: str | None, setup_enabled: bool, start_watcher: Callable[[], None], stopped: threading.Event
+    app: FastAPI,
+    resume: AppRecord | None,
+    setup_enabled: bool,
+    start_watcher: Callable[[], None],
+    stopped: threading.Event,
+    generation: int,
 ) -> None:
     adapters: AdapterBundle = app.state.adapters
     deps: StartDeps = app.state.start_deps
@@ -714,18 +732,19 @@ def _startup_sequence(
     except Exception:
         logger.exception("preempt: startup recovery failed")
     if not stopped.is_set():
+        app.state.display_reconcile.request()
         if resume is not None and not skip_autostart:
             skip_autostart = True
             try:
-                job = app.state.start_job_runner.start(resume, host=socket.gethostname(), origin="resume")
-                scheduled_display = job.state == "running" and job.step == "firmware"
+                job = _start_at_boot(app, resume, origin="resume", generation=generation)
+                scheduled_display = job is not None and job.state == "running" and job.step == "firmware"
             except Exception:
                 logger.exception("startup: app resume failed")
         elif resume is not None:
-            logger.info("startup: resume suppressed by preempt recovery app=%s", resume)
+            logger.info("startup: resume suppressed by preempt recovery app=%s", resume.id)
         if app.state.settings.autostart_enabled and not skip_autostart:
             try:
-                job = _run_autostart(app)
+                job = _run_autostart(app, generation)
                 scheduled_display = job is not None and job.state == "running" and job.step == "firmware"
             except Exception:
                 logger.exception("autostart: startup autostart failed")
@@ -756,20 +775,26 @@ def _startup_sequence(
         start_watcher()
     except Exception:
         logger.exception("wifi-setup: monitor could not start")
-    ctx: AppsJobContext = app.state.apps_job_context
-    runner: StartJobRunner = app.state.start_job_runner
-
-    def sweep_after_start() -> None:
-        while runner.is_alive():
-            if stopped.wait(0.05):
-                return
-        if not stopped.is_set():
-            sweep_app_data(ctx)
-
-    threading.Thread(target=sweep_after_start, daemon=True, name="palmimo-app-data-sweep").start()
+    ctx = app.state.apps_job_context
+    threading.Thread(target=sweep_app_data, args=(ctx, stopped), daemon=True, name="palmimo-app-data-sweep").start()
+    if not stopped.is_set():
+        app.state.periodic_scheduler.trigger("display_reconcile")
+        pending = app.state.display_sync.pending()
+        if pending is not None and pending.pending:
+            app.state.periodic_scheduler.trigger("display_sync")
 
 
-def _run_autostart(app: FastAPI) -> AppJob | None:
+def _start_at_boot(
+    app: FastAPI, record: AppRecord, *, origin: Literal["autostart", "resume"], generation: int
+) -> AppJob | None:
+    deferred: DeferredStartup = app.state.deferred_startup
+    app.state.display_reconcile.reconcile(app.state.apps_job_context, {record.id}, wait_for_locks=True)
+    return deferred.start(
+        app.state.start_job_runner, record, host=socket.gethostname(), origin=origin, generation=generation
+    )
+
+
+def _run_autostart(app: FastAPI, generation: int) -> AppJob | None:
     """Start the first eligible autostart app unless its unit survived the restart."""
     adapters: AdapterBundle = app.state.adapters
     apps_state = adapters.state.read_apps_state()
@@ -791,7 +816,7 @@ def _run_autostart(app: FastAPI) -> AppJob | None:
 
     logger.info("autostart: selected name=%s", selected)
     try:
-        return app.state.start_job_runner.start(selected, host=socket.gethostname(), origin="autostart")
+        return _start_at_boot(app, apps_state.apps[selected], origin="autostart", generation=generation)
     except AppNotFoundError as error:
         logger.warning("autostart: failed reason=%s", error)
     except (AppStartError, PolkitDeniedError) as error:
@@ -917,8 +942,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return bool(status["ready"])
 
     app.state.startup_recovery_complete = threading.Event()
+    reconciler = DisplayReconciler(
+        platform_ready=_platform_ready, monotonic=adapters.clock.monotonic, sleep=adapters.clock.sleep
+    )
+    app.state.display_reconcile = reconciler
+    app.state.deferred_startup = DeferredStartup()
+
+    def reconcile_display() -> None:
+        if app.state.startup_recovery_complete.is_set():
+            reconciler.tick(app.state.apps_job_context)
+            app.state.deferred_startup.retry(app.state.start_job_runner, reconciler, host=socket.gethostname())
+
+    app.state.apps_job_context.display_reconcile = reconciler
     app.state.display_sync = DisplaySyncService(
-        adapters.state, adapters.platform, platform_ready=_platform_ready, monotonic=adapters.clock.monotonic
+        adapters.state,
+        adapters.platform,
+        platform_ready=_platform_ready,
+        monotonic=adapters.clock.monotonic,
     )
     app.state.periodic_scheduler = build_scheduler(
         clock=adapters.clock,
@@ -927,6 +967,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         public_catalog_cache=app.state.public_catalog_cache,
         platform_latest_cache=app.state.platform_latest_cache,
         display_sync=app.state.display_sync.retry_pending,
+        display_reconcile=reconcile_display,
         display_recovery=lambda: (
             retry_preempted_app(app.state.start_deps) if app.state.startup_recovery_complete.is_set() else None
         ),

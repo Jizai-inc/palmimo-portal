@@ -120,6 +120,8 @@ def reset_platform(
     deleted.append("secrets")
 
     state.update_apps_state(lambda _: AppsState())
+    if ctx.display_reconcile is not None:
+        ctx.display_reconcile.request()
     deleted.append("apps.json")
 
     state.write_platform_update_state(IDLE_PLATFORM_STATE)

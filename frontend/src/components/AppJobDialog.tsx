@@ -40,7 +40,7 @@ export function AppJobDialog({
   title: string;
   completedMessage?: string;
   visible?: boolean;
-  onClose: () => void;
+  onClose: (completed?: AppJobInfo) => void;
   /** Called once, the first render the job is observed `done`. */
   onDone: (job: AppJobInfo) => void;
   /** Called once, the first render the job is observed `failed`. */
@@ -70,8 +70,9 @@ export function AppJobDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.id, job?.state]);
 
+  const close = () => onClose(job?.state === "done" ? job : undefined);
   return (
-    <AlertDialog open={jobId !== null && open && visible} onOpenChange={(open) => !open && onClose()}>
+    <AlertDialog open={jobId !== null && open && visible} onOpenChange={(open) => !open && close()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
@@ -112,7 +113,7 @@ export function AppJobDialog({
           <p className="text-xs text-muted-foreground">{t("apps.jobDialogCloseNote")}</p>
         ) : null}
         <AlertDialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={close}>
             {t("apps.jobClose")}
           </Button>
         </AlertDialogFooter>

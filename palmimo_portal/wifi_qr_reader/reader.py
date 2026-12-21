@@ -812,9 +812,9 @@ class StreamClient:
     def initialize(self) -> None:
         try:
             self._power_on()
-            self.send_frame(state_screen("waiting", {}), 168, 168, "RGB565")
         except DisplayProtocolError as error:
             raise DeviceUnavailableError("Face display did not initialize", error=error) from None
+        self.send_frame(state_screen("waiting", {}), 168, 168, "RGB565")
 
     def send_frame(
         self,

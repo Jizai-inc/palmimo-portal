@@ -3,24 +3,38 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from contextlib import ExitStack
-from dataclasses import replace
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from palmimo_portal.core.apps import new_job_id
 from palmimo_portal.core.apps_start import (
     RUN_LOCK_WAIT_SECONDS,
+    RUNNING_ACTIVE_STATES,
     AppBusyError,
     AppJobInProgressStartError,
     AppStartError,
+    DisplayAssetsPendingError,
+    PlatformNotReadyError,
     StartDeps,
     _continue_start_locked,
+    _other_active_app,
     _plan_start,
     _release_start,
     app_unit_name,
+    autostart_apps,
 )
+from palmimo_portal.core.display_reconcile import DisplayReconciler
 from palmimo_portal.core.secrets import collect_registered_secret_values, mask_known_values
-from palmimo_portal.ports import AppJob, AppsLockTimeoutError, AppsState, PolkitDeniedError, RunLockTimeoutError
+from palmimo_portal.ports import (
+    AppJob,
+    AppRecord,
+    AppsLockTimeoutError,
+    AppsState,
+    PolkitDeniedError,
+    RunLockTimeoutError,
+)
 
 
 logger = logging.getLogger("palmimo_portal")
@@ -35,7 +49,16 @@ class StartJobRunner:
     def is_alive(self) -> bool:
         return self._alive.is_set()
 
-    def start(self, name: str, *, host: str, origin: Literal["api", "autostart", "resume"]) -> AppJob:
+    def start(
+        self,
+        name: str,
+        *,
+        host: str,
+        origin: Literal["api", "autostart", "resume"],
+        admission: Callable[[], AbstractContextManager[None]] | None = None,
+        on_accepted: Callable[[], None] | None = None,
+        run_lock_timeout_s: float = RUN_LOCK_WAIT_SECONDS,
+    ) -> AppJob:
         """Precheck and release synchronously, then hand apps.lock and run.lock to the worker."""
         deps = self._deps
         locks = ExitStack()
@@ -54,26 +77,31 @@ class StartJobRunner:
             except AppsLockTimeoutError:
                 raise AppJobInProgressStartError() from None
             try:
-                locks.enter_context(deps.state.lock_run(timeout_s=RUN_LOCK_WAIT_SECONDS))
+                locks.enter_context(deps.state.lock_run(timeout_s=run_lock_timeout_s))
             except RunLockTimeoutError:
                 raise AppBusyError() from None
-            plan = _plan_start(deps, name, host=host)
-            _release_start(deps, plan, origin)
-            platform = deps.apps_job_ctx.platform
-            job = AppJob(
-                new_job_id(),
-                "start",
-                "running",
-                "firmware" if plan.display_stage else "launch",
-                None,
-                deps.now(),
-                None,
-                display_name=plan.record.name,
-                boot_id=platform.read_boot_id() if platform else None,
-            )
-            alive.set()
-            self._alive = alive
-            deps.state.update_apps_state(lambda state: replace(state, current_job=job, current_job_app=name))
+            with ExitStack() as acceptance:
+                if admission is not None:
+                    acceptance.enter_context(admission())
+                plan = _plan_start(deps, name, host=host, origin=origin)
+                _release_start(deps, plan, origin)
+                platform = deps.apps_job_ctx.platform
+                job = AppJob(
+                    new_job_id(),
+                    "start",
+                    "running",
+                    "firmware" if plan.display_stage else "launch",
+                    None,
+                    deps.now(),
+                    None,
+                    display_name=plan.record.name,
+                    boot_id=platform.read_boot_id() if platform else None,
+                )
+                alive.set()
+                self._alive = alive
+                deps.state.update_apps_state(lambda state: replace(state, current_job=job, current_job_app=name))
+                if on_accepted is not None:
+                    on_accepted()
         except BaseException:
             release_locks()
             raise
@@ -156,3 +184,142 @@ class StartJobRunner:
         else:
             run()
         return result
+
+
+@dataclass(frozen=True)
+class _StartupTarget:
+    name: str
+    origin: Literal["autostart", "resume"]
+    generation: int
+    installed_at: float | None
+    commit: str | None
+    interrupted_job: AppJob | None
+
+    def matches(self, state: AppsState) -> bool:
+        record = state.apps.get(self.name)
+        if record is None or (record.installed_at, record.source.commit) != (self.installed_at, self.commit):
+            return False
+        if self.origin == "autostart":
+            return autostart_apps(state)[:1] == [self.name]
+        return self.interrupted_job is not None and record.last_job == self.interrupted_job
+
+
+def _startup_blocked(deps: StartDeps, state: AppsState, name: str) -> bool:
+    return (
+        deps.wifi_setup_active()
+        or deps.state.read_preempted_app() is not None
+        or _other_active_app(deps, name, state) is not None
+    )
+
+
+class _StartupCancelledError(Exception):
+    pass
+
+
+class DeferredStartup:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._stopped = False
+        self._pending: _StartupTarget | None = None
+
+    def generation(self) -> int:
+        with self._lock:
+            return self._generation
+
+    def cancel(self, *, stopping: bool = False) -> None:
+        with self._lock:
+            self._generation += 1
+            self._stopped |= stopping
+            self._pending = None
+
+    def start(
+        self,
+        runner: StartJobRunner,
+        record: AppRecord,
+        *,
+        host: str,
+        origin: Literal["autostart", "resume"],
+        generation: int,
+    ) -> AppJob | None:
+        target = _StartupTarget(
+            record.id,
+            origin,
+            generation,
+            record.installed_at,
+            record.source.commit,
+            record.last_job if origin == "resume" else None,
+        )
+        try:
+            return self._attempt(runner, target, host=host, retry=False)
+        except _StartupCancelledError:
+            return None
+        except DisplayAssetsPendingError:
+            with self._lock:
+                if generation == self._generation:
+                    self._pending = target
+                    logger.info("startup: deferred %s app=%s code=display_assets_pending", origin, target.name)
+            return None
+
+    def retry(self, runner: StartJobRunner, reconciler: DisplayReconciler, *, host: str) -> None:
+        with self._lock:
+            target = self._pending
+            if target is None:
+                return
+        deps = runner._deps
+        try:
+            state = deps.state.read_apps_state()
+            if not target.matches(state):
+                self._forget(target)
+                return
+            if reconciler.state_of(target.name).state == "pending" or _startup_blocked(deps, state, target.name):
+                return
+            self._attempt(runner, target, host=host, retry=True)
+        except (
+            AppJobInProgressStartError,
+            AppBusyError,
+            DisplayAssetsPendingError,
+            PlatformNotReadyError,
+            AppsLockTimeoutError,
+            RunLockTimeoutError,
+        ):
+            return
+        except _StartupCancelledError:
+            self._forget(target)
+        except Exception as error:
+            self._forget(target)
+            code = error.code if isinstance(error, AppStartError) else "start_failed"
+            logger.warning("startup: discarded deferred %s app=%s code=%s", target.origin, target.name, code)
+
+    def _attempt(self, runner: StartJobRunner, target: _StartupTarget, *, host: str, retry: bool) -> AppJob:
+        deps = runner._deps
+
+        @contextmanager
+        def admission() -> Iterator[None]:
+            with self._lock:
+                if self._stopped or target.generation != self._generation or (retry and self._pending is not target):
+                    raise _StartupCancelledError()
+                state = deps.state.read_apps_state()
+                if not target.matches(state):
+                    raise _StartupCancelledError()
+                if retry:
+                    if _startup_blocked(deps, state, target.name):
+                        raise AppBusyError()
+                    if deps.app_unit.status(target.name).active_state in RUNNING_ACTIVE_STATES:
+                        raise _StartupCancelledError()
+                yield
+                if self._pending is target:
+                    self._pending = None
+
+        return runner.start(
+            target.name,
+            host=host,
+            origin=target.origin,
+            admission=admission,
+            run_lock_timeout_s=0 if retry else RUN_LOCK_WAIT_SECONDS,
+        )
+
+    def _forget(self, target: _StartupTarget) -> None:
+        with self._lock:
+            if self._pending is target:
+                self._pending = None

@@ -10,6 +10,7 @@ from palmimo_portal.api.app import create_app
 from palmimo_portal.core.apps_start import AppStartError, StartDeps, start_app
 from palmimo_portal.core.manifest import manifest_snapshot, parse_manifest
 from palmimo_portal.ports import (
+    AppAssetsStatus,
     AppRecord,
     AppSource,
     AppsState,
@@ -47,8 +48,22 @@ def env(tmp_path: Path) -> tuple[StartDeps, FakeAdapterBundle]:
             }
         )
     )
-    record = AppRecord("face", AppSource("zip"), 0, {}, False, None, id=APP_ID, manifest=manifest_snapshot(manifest))
+    digest = "installed-face-set"
+    record = AppRecord(
+        "face",
+        AppSource("zip"),
+        0,
+        {},
+        False,
+        None,
+        id=APP_ID,
+        manifest=manifest_snapshot(manifest),
+        display_assets_digest=digest,
+    )
     adapters.state.write_apps_state(AppsState(apps={APP_ID: record}))
+    adapters.platform.display_assets.apps[APP_ID] = AppAssetsStatus(4096, 4096, ("welcome",), digest)
+    app.state.platform_verify_diffs = []
+    app.state.display_reconcile.reconcile(app.state.apps_job_context, {APP_ID})
     adapters.platform.boot_id = "boot-a"
     adapters.app_environment.display_firmware_need = "2"
     return replace(app.state.start_deps, platform_ready=lambda: True), adapters

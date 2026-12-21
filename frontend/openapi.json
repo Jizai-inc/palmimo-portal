@@ -236,11 +236,14 @@
             "type": "array"
           },
           "display_assets": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Display Assets",
-            "type": "array"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisplayAssetsInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "display_firmware": {
             "anyOf": [
@@ -257,6 +260,11 @@
               }
             ],
             "title": "Display Firmware"
+          },
+          "display_firmware_managed": {
+            "default": false,
+            "title": "Display Firmware Managed",
+            "type": "boolean"
           },
           "env": {
             "items": {
@@ -782,11 +790,14 @@
             "type": "boolean"
           },
           "display_assets": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Display Assets",
-            "type": "array"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisplayAssetsInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "display_firmware": {
             "anyOf": [
@@ -803,6 +814,11 @@
               }
             ],
             "title": "Display Firmware"
+          },
+          "display_firmware_managed": {
+            "default": false,
+            "title": "Display Firmware Managed",
+            "type": "boolean"
           },
           "exit_code": {
             "anyOf": [
@@ -1037,20 +1053,6 @@
           "bindings"
         ],
         "title": "BindingsRequest",
-        "type": "object"
-      },
-      "Body_preview_standard_asset_api_v1_display_assets_standard__name__preview_post": {
-        "properties": {
-          "file": {
-            "contentMediaType": "application/octet-stream",
-            "title": "File",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "title": "Body_preview_standard_asset_api_v1_display_assets_standard__name__preview_post",
         "type": "object"
       },
       "ChangePasswordRequest": {
@@ -1315,6 +1317,53 @@
         "title": "DisplayAssetSavedResponse",
         "type": "object"
       },
+      "DisplayAssetsInfo": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "conversion",
+                  "missing",
+                  "capacity"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "verified",
+              "pending",
+              "unfixable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "kind",
+          "reason"
+        ],
+        "title": "DisplayAssetsInfo",
+        "type": "object"
+      },
       "DisplayFirmwareResult": {
         "properties": {
           "after": {
@@ -1416,6 +1465,54 @@
           "last_result"
         ],
         "title": "DisplayFirmwareState",
+        "type": "object"
+      },
+      "DisplayReconcileAppInfo": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DisplayReconcileAppInfo",
+        "type": "object"
+      },
+      "DisplayReconcileInfo": {
+        "properties": {
+          "failed_apps": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DisplayReconcileAppInfo"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Apps"
+          },
+          "failure_count": {
+            "default": 0,
+            "title": "Failure Count",
+            "type": "integer"
+          },
+          "running": {
+            "default": false,
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "title": "DisplayReconcileInfo",
         "type": "object"
       },
       "DisplaySyncInfo": {
@@ -3147,6 +3244,9 @@
           "disk_free_bytes": {
             "title": "Disk Free Bytes",
             "type": "integer"
+          },
+          "display_reconcile": {
+            "$ref": "#/components/schemas/DisplayReconcileInfo"
           },
           "display_sync": {
             "$ref": "#/components/schemas/DisplaySyncInfo"
@@ -5080,7 +5180,7 @@
     },
     "/api/v1/apps/{name}/start": {
       "post": {
-        "description": "Accept a start job after synchronous prechecks and display release.\n\nFailures after acceptance are recorded on the job.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 for precheck refusals\n        (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,\n        ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,\n        ``params_invalid``, ``venv_missing``, ``platform_not_ready``,\n        ``app_data_unavailable``).",
+        "description": "Accept a start job after synchronous prechecks and display release.\n\nFailures after acceptance are recorded on the job.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 for precheck refusals\n        (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,\n        ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,\n        ``params_invalid``, ``venv_missing``, ``platform_not_ready``,\n        ``app_data_unavailable``, ``display_assets_pending``,\n        ``display_assets_unavailable``).",
         "operationId": "start_app_endpoint_api_v1_apps__name__start_post",
         "parameters": [
           {
@@ -5594,7 +5694,16 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_preview_standard_asset_api_v1_display_assets_standard__name__preview_post"
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
               }
             }
           },

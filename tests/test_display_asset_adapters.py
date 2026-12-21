@@ -20,9 +20,9 @@ def invoke(port: SudoPlatformPort, operation: str) -> Any:
         case "sync" | "sync-standard":
             return port.sync_display_assets("app.example" if operation == "sync" else None)
         case "replace":
-            return port.replace_display_assets("app.example", Path("/stage"))
+            return port.replace_display_assets("-app.example", Path("/stage"))
         case "uninstall":
-            return port.uninstall_display_assets("app.example")
+            return port.uninstall_display_assets("-app.example")
         case "override" | "reset":
             return port.override_display_asset("happy", Path("/new.bin") if operation == "override" else None)
         case "status":
@@ -41,8 +41,13 @@ def invoke(port: SudoPlatformPort, operation: str) -> Any:
             {"result": "synced", "put": ["palmimo/happy"]},
         ),
         ("sync-standard", ["assets", "sync", "--json"], 300, {"result": "skipped"}),
-        ("replace", ["assets", "replace", "app.example", "/stage", "--json"], 150, {"ok": True}),
-        ("uninstall", ["assets", "uninstall", "app.example", "--json"], 150, {"ok": True}),
+        (
+            "replace",
+            ["assets", "replace", "--json", "--", "-app.example", "/stage"],
+            150,
+            {"ok": True, "digest": "tool-digest"},
+        ),
+        ("uninstall", ["assets", "uninstall", "--json", "--", "-app.example"], 150, {"ok": True}),
         ("override", ["assets", "override", "happy", "/new.bin", "--json"], 150, {"ok": True}),
         ("reset", ["assets", "override", "--reset", "happy", "--json"], 150, {"ok": True}),
         (
@@ -70,6 +75,8 @@ def test_platform_display_commands_preserve_arguments_and_results(
         assert result.put == tuple(payload.get("put", []))
     elif operation == "status":
         assert result.capacity == 6275072
+    elif operation == "replace":
+        assert result == "tool-digest"
     else:
         assert result is None
 
@@ -318,3 +325,12 @@ def test_platform_desire_preserves_tool_failure_payload(tmp_path: Path) -> None:
         SudoPlatformPort(tmp_path / "installed", runner=run).desire_display_firmware(2, "initial")
     assert caught.value.reason == "unavailable"
     assert caught.value.short_by is None
+
+
+@pytest.mark.parametrize("digest", [None, "", 123])
+def test_platform_replace_rejects_invalid_digest(tmp_path: Path, digest: object) -> None:
+    def run(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"ok": True, "digest": digest}), "")
+
+    with pytest.raises(PlatformCommandError, match="invalid replacement digest"):
+        SudoPlatformPort(tmp_path / "installed", runner=run).replace_display_assets("zip.face", tmp_path)

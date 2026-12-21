@@ -48,7 +48,12 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from palmimo_portal.adapters.atomic_write import atomic_write_text, create_exclusive_text, ensure_private_dir, fsync_dir
+from palmimo_portal.adapters.atomic_write import (
+    atomic_write_text,
+    create_exclusive_text,
+    ensure_private_dir,
+    fsync_dir,
+)
 from palmimo_portal.adapters.public_catalog import parse_public_catalog_payload
 from palmimo_portal.core.apps import APP_ID_RE
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
@@ -918,6 +923,8 @@ class JsonFileStateStore(StateStore):
             display_firmware = entry.get("display_firmware")
             if display_firmware is not None and display_firmware not in ("1", "2", "none"):
                 raise ValueError(f"apps.json apps.{name}.display_firmware is invalid")
+            digest = entry.get("display_assets_digest")
+            _require_optional_type(digest, str, f"apps.json apps.{name}.display_assets_digest")
             label = entry.get("label")
             _require_optional_type(label, str, f"apps.json apps.{name}.label")
             try:
@@ -940,6 +947,7 @@ class JsonFileStateStore(StateStore):
                 id=name,
                 label=label,
                 display_firmware=display_firmware,
+                display_assets_digest=digest,
             )
         current_job_data = data.get("current_job")
         current_job = (
@@ -1048,6 +1056,11 @@ class JsonFileStateStore(StateStore):
                     "requires_python": record.requires_python,
                     "label": record.label,
                     "display_firmware": record.display_firmware,
+                    **(
+                        {"display_assets_digest": record.display_assets_digest}
+                        if record.display_assets_digest is not None
+                        else {}
+                    ),
                 }
                 for name, record in state.apps.items()
             },

@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 
 from palmimo_portal.ports import (
+    AppsLockTimeoutError,
     DisplaySyncPending,
     DisplaySyncResult,
     DisplayToolError,
@@ -60,6 +61,16 @@ class DisplaySyncService:
     def running(self) -> bool:
         return self._running.is_set()
 
+    def _available(self) -> bool:
+        try:
+            return self._platform_ready() and self._platform.has_display_firmware_tool()
+        except Exception as error:
+            logger.debug("display readiness check failed: %s", error)
+            return False
+
+    def pending(self) -> DisplaySyncPending | None:
+        return self._state.read_display_sync()
+
     def sync_locked(self, app_id: str | None = None) -> DisplaySyncResult:
         """The caller must hold run.lock."""
         self._running.set()
@@ -82,27 +93,27 @@ class DisplaySyncService:
 
     def retry_pending(self) -> None:
         try:
-            if not self._platform_ready():
+            if not self._available():
                 self._reset_retry()
                 return
-            with self._state.lock_run():
+            pending = self._state.read_display_sync()
+            if pending is None or not pending.pending:
+                self._reset_retry()
+                return
+            if self._monotonic() < self._retry_at:
+                return
+            with self._state.lock_apps(), self._state.lock_run():
                 pending = self._state.read_display_sync()
-                if pending is None or not pending.pending:
-                    self._reset_retry()
-                    return
-                if self._monotonic() < self._retry_at:
-                    return
-                try:
+                if pending is not None and pending.pending:
                     result = self.sync_locked()
-                except (PlatformCommandError, DisplayToolError) as error:
-                    self._retry_failed(str(error))
-                else:
                     if result.result == "failed":
                         self._retry_failed(result.reason or "failed")
                     else:
                         self._reset_retry()
-        except RunLockTimeoutError:
+        except (AppsLockTimeoutError, RunLockTimeoutError):
             return
+        except (OSError, ValueError, PlatformCommandError, DisplayToolError) as error:
+            self._retry_failed(str(error))
 
     def _reset_retry(self) -> None:
         self._retry_reason = None

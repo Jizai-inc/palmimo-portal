@@ -2,6 +2,7 @@ import logging
 import threading
 from dataclasses import replace
 from pathlib import Path
+from typing import Never
 
 import pytest
 from fastapi import FastAPI
@@ -152,7 +153,11 @@ def test_scheduler_trigger_during_run_is_coalesced_without_overlap() -> None:
 
 
 def test_retry_pending_does_not_sync_without_pending_work() -> None:
-    state = FakeStateStore()
+    class IdleStore(FakeStateStore):
+        def lock_apps(self) -> Never:
+            pytest.fail("An idle retry must leave apps.lock available")
+
+    state = IdleStore()
     platform = FakePlatformPort()
     DisplaySyncService(state, platform).retry_pending()
     assert platform.sync_display_assets_calls == []

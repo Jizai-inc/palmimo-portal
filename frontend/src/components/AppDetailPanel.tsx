@@ -25,6 +25,7 @@ import { useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platfor
 import { useListSecretsApiV1SecretsGet } from "@/api/generated/secrets/secrets";
 import { getGetStatusApiV1SystemStatusGetQueryKey } from "@/api/generated/system/system";
 import type { PublicUpdateSourceInfo, AppDetailResponse, ParamSpecInfo, SourceUpdateRequestRefKind } from "@/api/generated/models";
+import { displayAssetsUnavailableMessage } from "@/lib/apiErrorMessage";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { appIdNamePart } from "@/components/AppIdLabel";
 import { AppStartDialogs } from "@/components/AppStartDialogs";
@@ -102,7 +103,10 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
       refetchInterval: (query) => {
         // The job can outlive its dialog and finish while the cached detail is still fresh.
         if (deleteRequested && !waitingForDelete && deleteOutcome === null) return 3_000;
-        return query.state.data && shouldPollAppStatus(query.state.data.status) ? 3_000 : false;
+        const app = query.state.data;
+        if (app && shouldPollAppStatus(app.status)) return 3_000;
+        if (app?.display_assets?.state === "pending") return app.display_assets.reason ? 15_000 : 3_000;
+        return app?.display_assets?.state === "unfixable" ? 10_000 : false;
       },
     },
   });
@@ -142,6 +146,11 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
     return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
   }
 
+  const startErrorCode = startApp.error instanceof PortalApiError ? startApp.error.code : null;
+  const pendingAssets = app.display_assets?.state === "pending" ? app.display_assets : null;
+  const pendingMessage = pendingAssets?.reason === "display_unavailable" ? t("display.assets.platformPending")
+    : pendingAssets?.reason === "verification_failed" ? t("display.assets.verificationFailed")
+    : t("display.assets.preparing");
   const tone = appStatusTone(app.status);
   const busy = isAppStatusBusy(app.status);
   // This app's own status comes from the detail query, not the list: nothing on this page refetches
@@ -185,8 +194,8 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
         <p className="text-sm text-destructive">{t("appDetail.communityNotice")}</p>
       ) : null}
       <AppStartDialogs start={startApp} visible={!dataDialogOpen} />
-      <DisplayFirmwareAlert firmware={app.display_firmware} />
-      <ApiErrorAlert error={startApp.error} />
+      <DisplayFirmwareAlert firmware={app.display_firmware_managed ? app.display_firmware : null} />
+      <ApiErrorAlert error={pendingAssets?.reason && startErrorCode === "display_assets_pending" ? null : startApp.error} />
       <ApiErrorAlert error={stopApp.error} />
 
       {app.broken_reason ? (
@@ -194,6 +203,19 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
           <AlertTitle>{t("appDetail.brokenReasonTitle")}</AlertTitle>
           <AlertDescription>{app.broken_reason}</AlertDescription>
         </Alert>
+      ) : null}
+
+      {app.display_assets?.state === "unfixable" && !app.broken_reason && startErrorCode !== "display_assets_unavailable" ? (
+        <Alert className="border-warning-border bg-warning-soft text-warning-foreground">
+          <AlertDescription className="[overflow-wrap:anywhere]">
+            <p>{displayAssetsUnavailableMessage(t, app.display_assets.kind, app.source.type)}</p>
+            {app.display_assets.reason ? <p className="text-xs">{app.display_assets.reason}</p> : null}
+          </AlertDescription>
+        </Alert>
+      ) : pendingAssets && (pendingAssets.reason || startErrorCode !== "display_assets_pending") ? (
+        <p role="status" aria-label={pendingMessage} className="text-sm text-muted-foreground">
+          {pendingMessage}
+        </p>
       ) : null}
 
       <ApiErrorAlert error={updateApp.error} />
@@ -266,12 +288,12 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
           if (deleteOutcome === "done") onDeleted();
           if (job?.kind === "delete" && deleteOutcome === "failed") invalidate();
         }}
-        onDone={() => {
+        onDone={(result) => {
           const wasDelete = job?.kind === "delete";
           if (wasDelete) {
             setDeleteOutcome("done");
           } else {
-            setJob(null);
+            if (!result.error) setJob(null);
             void refreshAppQueries(queryClient, id);
             setUpdateCompleted((value) => value + 1);
           }

@@ -1002,6 +1002,7 @@ class AppRecord:
     label: str | None = None
     #: None marks a record whose installed environment has not been inspected yet.
     display_firmware: DisplayFirmwareNeed | None = None
+    display_assets_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1375,11 +1376,15 @@ class SyncUnitPort(Protocol):
 
 
 class DiskPort(Protocol):
-    """Reports free disk space. See :class:`~palmimo_portal.adapters.disk.OsDiskPort`."""
+    """Filesystem capacity and temporary directories."""
 
     def free_bytes(self, path: Path) -> int:
         """Return the free space, in bytes, on the filesystem containing ``path``."""
         ...
+
+    def temporary_directory(self, parent: Path) -> AbstractContextManager[Path]: ...
+
+    def sync_directory(self, path: Path) -> None: ...
 
 
 class RunLockTimeoutError(Exception):
@@ -1749,6 +1754,9 @@ class AppAssetsStatus:
     bytes: int
     largest: int
     names: tuple[str, ...]
+    digest: str | None = None
+    invalid: bool = False
+    invalid_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1790,8 +1798,23 @@ class DisplayAssetsStatus:
             for app_id, entry in payload["apps"].items():
                 if not isinstance(app_id, str) or not isinstance(entry, dict):
                     raise ValueError("invalid app asset status")
+                invalid = entry.get("invalid", False)
+                if type(invalid) is not bool:
+                    raise ValueError("invalid app asset validity flag")
+                if invalid:
+                    reason = entry.get("reason")
+                    if not isinstance(reason, str):
+                        raise ValueError("invalid app asset failure reason")
+                    apps[app_id] = AppAssetsStatus(0, 0, (), invalid=True, invalid_reason=reason)
+                    continue
+                digest = entry.get("digest")
+                if not isinstance(digest, str) or not digest:
+                    raise ValueError("invalid app asset digest")
                 apps[app_id] = AppAssetsStatus(
-                    _display_bytes(entry["bytes"]), _display_bytes(entry["largest"]), _display_strings(entry["names"])
+                    _display_bytes(entry["bytes"]),
+                    _display_bytes(entry["largest"]),
+                    _display_strings(entry["names"]),
+                    digest,
                 )
             return cls(capacity, tuple(standard), apps, _display_strings(payload["orphan_overrides"]))
         except KeyError as error:
@@ -1822,6 +1845,9 @@ class DisplayAssetConverterPort(Protocol):
     def inspect(self, path: Path) -> DisplayAssetConversion: ...
 
 
+PREVIEW_TTL_SECONDS = 600
+
+
 @dataclass(frozen=True)
 class DisplayAssetPreview:
     token: str
@@ -1844,14 +1870,18 @@ class DisplaySyncPort(Protocol):
     @property
     def running(self) -> bool: ...
 
+    def pending(self) -> DisplaySyncPending | None: ...
+
+    def sync(self, app_id: str | None = None) -> DisplaySyncResult: ...
+
     def sync_locked(self, app_id: str | None = None) -> DisplaySyncResult:
         """The caller holds run.lock; update pending state and clear running in finally."""
         ...
 
 
 class AppEnvironmentPort(Protocol):
-    def read_display_firmware_need(self, venv: Path) -> DisplayFirmwareNeed:
-        """Fall back to protocol 1 when the installed environment cannot be read."""
+    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
+        """Strict mode propagates transient I/O errors. Invalid declarations fall back to protocol 1."""
         ...
 
 
@@ -1945,7 +1975,7 @@ class PlatformPort(Protocol):
         """Return busy and failed outcomes as values, rather than exceptions."""
         ...
 
-    def replace_display_assets(self, app_id: str, directory: Path) -> None: ...
+    def replace_display_assets(self, app_id: str, directory: Path) -> str: ...
 
     def uninstall_display_assets(self, app_id: str) -> None: ...
 

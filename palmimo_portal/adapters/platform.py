@@ -192,11 +192,15 @@ class SudoPlatformPort(PlatformPort):
         except ValueError as error:
             raise PlatformCommandError("display_assets", str(error)) from error
 
-    def replace_display_assets(self, app_id: str, directory: Path) -> None:
-        self._display_save(["assets", "replace", app_id, str(directory)])
+    def replace_display_assets(self, app_id: str, directory: Path) -> str:
+        payload = self._display_save(["assets", "replace"], app_id, str(directory))
+        digest = payload.get("digest")
+        if not isinstance(digest, str) or not digest:
+            raise PlatformCommandError("display_assets", "invalid replacement digest")
+        return digest
 
     def uninstall_display_assets(self, app_id: str) -> None:
-        self._display_save(["assets", "uninstall", app_id])
+        self._display_save(["assets", "uninstall"], app_id)
 
     def override_display_asset(self, name: str, bin_path: Path | None) -> None:
         arguments = [name, str(bin_path)] if bin_path is not None else ["--reset", name]
@@ -209,15 +213,21 @@ class SudoPlatformPort(PlatformPort):
         except ValueError as error:
             raise PlatformCommandError("display_assets", str(error)) from error
 
-    def _display_save(self, arguments: list[str]) -> None:
-        payload = self._display_command(arguments, timeout=150)
+    def _display_save(self, arguments: list[str], *operands: str) -> dict[str, Any]:
+        payload = self._display_command(arguments, timeout=150, operands=operands)
         if payload.get("ok") is not True:
             raise PlatformCommandError("display_assets", "invalid save result")
+        return payload
 
-    def _display_command(self, arguments: list[str], *, timeout: int, sync: bool = False) -> dict[str, Any]:
+    def _display_command(
+        self, arguments: list[str], *, timeout: int, sync: bool = False, operands: tuple[str, ...] = ()
+    ) -> dict[str, Any]:
+        command = [str(self.display_firmware_tool), *arguments, "--json"]
+        if operands:
+            command.extend(("--", *operands))
         process = self._run(
             "display_assets",
-            [str(self.display_firmware_tool), *arguments, "--json"],
+            command,
             command_timeout=timeout,
             subprocess_timeout=timeout + 60,
             success_codes=(0, 1, 75),

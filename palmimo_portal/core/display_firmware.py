@@ -18,10 +18,12 @@ from palmimo_portal.core.apps_start import (
     autostart_apps,
 )
 from palmimo_portal.core.display_sync import record_display_sync
+from palmimo_portal.core.manifest import ManifestValidationError
 from palmimo_portal.ports import (
     AppsLockTimeoutError,
     DisplayFirmwareResult,
     DisplayProtocol,
+    InvalidManifestSourceError,
     PlatformPort,
     PreemptedApp,
     RunLockTimeoutError,
@@ -35,16 +37,17 @@ def initial_display_protocol(deps: StartDeps) -> DisplayProtocol:
     state = deps.state.read_apps_state()
     preempt = deps.state.read_preempted_app()
     preempted = [preempt.preempted_app] if preempt is not None and preempt.preempted_app is not None else []
-    running = (
-        name
-        for name, record in state.apps.items()
-        if deps.app_unit.status(name).active_state in RUNNING_ACTIVE_STATES
-        and "motor_display" in read_manifest_for_app(deps.apps_job_ctx, record).devices
-    )
+    running = (name for name in state.apps if deps.app_unit.status(name).active_state in RUNNING_ACTIVE_STATES)
     candidates = chain(preempted, running, autostart_apps(state)[:1])
     for name in candidates:
         record = state.apps.get(name)
-        if record is not None and record.display_firmware in {"1", "2"}:
+        if record is None or record.display_firmware not in {"1", "2"}:
+            continue
+        try:
+            manifest = read_manifest_for_app(deps.apps_job_ctx, record)
+        except (ManifestValidationError, InvalidManifestSourceError, OSError):
+            continue
+        if "motor_display" in manifest.devices:
             return 1 if record.display_firmware == "1" else 2
     return 2
 

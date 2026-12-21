@@ -54,9 +54,21 @@ def _read_regular(path: Path, limit: int | None = None, *, root: Path | None = N
 
 @dataclass
 class AppEnvironment:
-    def read_display_firmware_need(self, venv: Path) -> DisplayFirmwareNeed:
+    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
         try:
-            distributions = list(venv.glob("lib/python3.*/site-packages/palmimo_sdk-*.dist-info"))
+            if strict:
+                venv.stat()
+                distributions: list[Path] = []
+                lib = venv / "lib"
+                for python in _children(lib):
+                    if python.name.startswith("python3."):
+                        distributions.extend(
+                            entry
+                            for entry in _children(python / "site-packages")
+                            if entry.match("palmimo_sdk-*.dist-info")
+                        )
+            else:
+                distributions = list(venv.glob("lib/python3.*/site-packages/palmimo_sdk-*.dist-info"))
             if not distributions:
                 return "none"
             if len(distributions) != 1:
@@ -82,7 +94,16 @@ class AppEnvironment:
             raise ValueError("invalid firmware declaration schema or protocol")
         except (OSError, ValueError, csv.Error) as error:
             logger.warning("display firmware declaration unreadable venv=%s reason=%s", venv, error)
+            if strict and isinstance(error, OSError) and not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                raise
             return "1"
+
+
+def _children(directory: Path) -> list[Path]:
+    try:
+        return list(directory.iterdir())
+    except FileNotFoundError:
+        return []
 
 
 @dataclass

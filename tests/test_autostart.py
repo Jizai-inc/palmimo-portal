@@ -283,6 +283,7 @@ def test_startup_readiness_refresh_failure_does_not_prevent_the_app_from_serving
         response = client.get("/api/v1/system/status")
 
     assert response.status_code == 200
+    assert not response.json()["display_sync"]["pending"]
     assert _messages(caplog, "app-platform: startup verify failed")
 
 

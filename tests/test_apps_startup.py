@@ -1,5 +1,6 @@
 import shutil
 import threading
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
@@ -88,37 +89,21 @@ def test_startup_backfills_only_unknown_requirements_with_existing_venvs(startup
         assert apps["missing"].display_firmware is None
 
 
-def test_startup_sweeps_orphan_app_data_after_autostart(startup_app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    from palmimo_portal.core.apps_start_job import StartJobRunner
-
-    install(startup_app, "auto", auto=True, display=False)
+def test_startup_retries_orphan_app_data_after_apps_lock_is_released(startup_app: FastAPI) -> None:
     adapters: FakeAdapterBundle = startup_app.state.adapters
-    adapters.platform.desire_display_firmware(2, "initial")
     ctx = startup_app.state.apps_job_context
     orphan = ctx.app_data_dir / "orphan"
     app_data = FakeAppDataPort(paths={orphan: None})
     ctx.app_data = app_data
-    startup_app.state.start_job_runner = StartJobRunner(startup_app.state.start_deps)
-    entered, release = threading.Event(), threading.Event()
-    original_start = adapters.app_unit.start
-
-    def start(name: str) -> None:
-        entered.set()
-        assert release.wait(5)
-        original_start(name)
-
-    monkeypatch.setattr(adapters.app_unit, "start", start)
-    with TestClient(startup_app):
-        try:
-            assert entered.wait(3)
+    with ExitStack() as lifespan:
+        with adapters.state.lock_apps():
+            lifespan.enter_context(TestClient(startup_app))
             sweep = next((thread for thread in threading.enumerate() if thread.name == "palmimo-app-data-sweep"), None)
             if sweep is not None:
                 sweep.join(timeout=0.2)
             assert orphan in app_data.paths
-        finally:
-            release.set()
         if sweep is not None:
-            sweep.join(timeout=3)
+            sweep.join(timeout=5)
         assert orphan not in app_data.paths
 
 
@@ -350,7 +335,7 @@ def test_periodic_recovery_skips_contended_locks_and_resumes_after_release(
             startup_app.state.periodic_scheduler.tick()
             assert adapters.app_unit.start_calls == []
             assert adapters.state.read_preempted_app() is not None
-            assert budgets == ([] if held_lock == "apps" else [0])
+            assert budgets == ([] if held_lock == "apps" else [0, 0])
         adapters.clock.monotonic_value += 5
         startup_app.state.periodic_scheduler.tick()
         assert adapters.app_unit.start_calls == ["face"]
@@ -521,3 +506,47 @@ def test_recovery_firmware_writes_block_power_and_release_on_every_exit(
                 release.set()
                 work.result(timeout=5)
         assert client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS).status_code == 200
+
+
+@pytest.mark.parametrize("candidate", ["autostart", "preempted"])
+def test_camera_only_app_does_not_choose_initial_display_protocol(startup_app: FastAPI, candidate: str) -> None:
+    adapters: FakeAdapterBundle = startup_app.state.adapters
+    adapters.app_environment.display_firmware_need = "1"
+    install(startup_app, "camera", auto=candidate == "autostart", display=False)
+    project = startup_app.state.apps_job_context.app_dir("camera")
+    manifest = project / "palmimo.toml"
+    manifest.write_text(manifest.read_text().replace("devices=[]", 'devices=["camera"]'))
+    if candidate == "preempted":
+        adapters.state.write_preempted_app(PreemptedApp("camera", "wifi-setup"))
+    with TestClient(startup_app):
+        assert adapters.platform.desire_display_firmware_calls[0] == (2, "initial")
+
+
+def test_manual_stop_during_initial_selection_cancels_startup(
+    startup_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapters: FakeAdapterBundle = startup_app.state.adapters
+    install(startup_app, "auto", auto=True)
+    startup_app.state.settings = replace(startup_app.state.settings, startup_run_in_thread=True)
+    entered, release = threading.Event(), threading.Event()
+
+    def preempted() -> None:
+        if threading.current_thread().name == "palmimo-portal-startup" and not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+        return None
+
+    monkeypatch.setattr(adapters.state, "read_preempted_app", preempted)
+    with TestClient(startup_app) as client:
+        try:
+            assert entered.wait(3)
+            client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+            adapters.saved_networks.save("home", "", first=False)
+            login_session(client, "hunter2")
+            result = client.post("/api/v1/apps/auto/stop", headers=CSRF_HEADERS)
+            assert result.status_code == 202
+        finally:
+            release.set()
+        startup_app.state.startup_thread.join(3)
+        assert not startup_app.state.startup_thread.is_alive()
+        assert not adapters.app_unit.start_calls

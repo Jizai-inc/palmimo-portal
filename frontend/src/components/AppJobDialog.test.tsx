@@ -122,3 +122,16 @@ it("shows a warning on a successful start", async () => {
   expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   expect(done).toHaveBeenCalledOnce();
 });
+
+it.each([
+  ["install", "Face assets have not been installed yet"],
+  ["update", "Face assets have not been installed yet. could not remove old app files"],
+  ["delete", "could not remove display assets for zip.face"],
+] as const)("shows the face asset warning for a completed %s job in the cleanup alert", async (kind, error) => {
+  server.use(http.get("*/api/v1/apps/jobs/job-1", () => HttpResponse.json({
+    ...startJob, id: "job-1", kind, state: "done", error,
+  })));
+  renderWithProviders(<AppJobDialog jobId="job-1" title="Face" onClose={vi.fn()} onDone={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(error);
+  expect(screen.getByRole("status")).toHaveTextContent("Completed");
+});

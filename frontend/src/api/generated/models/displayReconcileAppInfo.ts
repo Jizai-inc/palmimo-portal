@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export interface BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost {
-  file: Blob | File;
+export interface DisplayReconcileAppInfo {
+  id: string;
+  name: string;
 }

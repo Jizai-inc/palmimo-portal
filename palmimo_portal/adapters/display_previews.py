@@ -11,10 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from palmimo_portal.ports import DisplayAssetConverterPort, DisplayAssetPreview
-
-
-PREVIEW_TTL_SECONDS = 600
+from palmimo_portal.ports import PREVIEW_TTL_SECONDS, DisplayAssetConverterPort, DisplayAssetPreview
 
 
 @dataclass

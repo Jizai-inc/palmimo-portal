@@ -24,13 +24,13 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
-  BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost,
   DisplayAssetPreviewResponse,
   DisplayAssetPutRequest,
   DisplayAssetSavedResponse,
   DisplaySyncResult,
   GetStandardAssetSourceApiV1DisplayAssetsStandardNameSourceGetParams,
   HTTPValidationError,
+  PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody,
   StandardAssetsResponse
 } from '../models';
 
@@ -347,9 +347,9 @@ export const usePutStandardAssetApiV1DisplayAssetsStandardNamePut = <TError = HT
  * @summary Preview Standard Asset
  */
 export const previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost = async (name: string,
-    bodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost, options?: Parameters<typeof customFetch>[1]): Promise<DisplayAssetPreviewResponse> => {
+    previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody: PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody, options?: Parameters<typeof customFetch>[1]): Promise<DisplayAssetPreviewResponse> => {
     const formData = new FormData();
-formData.append(`file`, bodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost.file);
+formData.append(`file`, previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody.file);
 
   return customFetch<DisplayAssetPreviewResponse>(getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostUrl(name),
   {
@@ -394,9 +394,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationResult = NonNullable<Awaited<ReturnType<typeof previewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>>
-    export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationBody = BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost
+    export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationBody = PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody
     export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationError = HTTPValidationError
-    export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationVariables = {name: string;data: BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost}
+    export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMutationVariables = {name: string;data: PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody}
 
     /**
  * Accept up to 16 MiB; preview tokens are bound to the asset name and expire after ten minutes.

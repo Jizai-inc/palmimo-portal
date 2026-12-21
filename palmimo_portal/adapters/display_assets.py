@@ -14,6 +14,8 @@ from typing import Any, Literal
 from palmimo_portal.core.apps_assets import asset_source_path
 from palmimo_portal.core.manifest import ManifestValidationError
 from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MAX_BYTES,
+    DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     DisplayAssetConversion,
     DisplayAssetMessage,
     DisplayFirmwareNeed,
@@ -22,15 +24,6 @@ from palmimo_portal.ports import (
 
 
 logger = logging.getLogger("palmimo_portal")
-
-SOURCE_MAX_BYTES = 16 * 1024 * 1024
-SOURCE_MEDIA_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".json": "application/json",
-}
 
 
 def valid_asset_name(name: str) -> bool:
@@ -72,16 +65,28 @@ class AppEnvironment:
     def read_asset_source(self, project_dir: Path, path: str) -> tuple[bytes, str] | None:
         try:
             source = asset_source_path(project_dir, path)
-            media_type = SOURCE_MEDIA_TYPES.get(source.suffix.lower())
+            media_type = DISPLAY_ASSET_SOURCE_MEDIA_TYPES.get(source.suffix.lower())
             if media_type is None:
                 return None
-            return _read_regular(source, SOURCE_MAX_BYTES, root=project_dir.resolve()), media_type
+            return _read_regular(source, DISPLAY_ASSET_SOURCE_MAX_BYTES, root=project_dir.resolve()), media_type
         except (OSError, ValueError, ManifestValidationError):
             return None
 
-    def read_display_firmware_need(self, venv: Path) -> DisplayFirmwareNeed:
+    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
         try:
-            distributions = list(venv.glob("lib/python3.*/site-packages/palmimo_sdk-*.dist-info"))
+            if strict:
+                venv.stat()
+                distributions: list[Path] = []
+                lib = venv / "lib"
+                for python in _children(lib):
+                    if python.name.startswith("python3."):
+                        distributions.extend(
+                            entry
+                            for entry in _children(python / "site-packages")
+                            if entry.match("palmimo_sdk-*.dist-info")
+                        )
+            else:
+                distributions = list(venv.glob("lib/python3.*/site-packages/palmimo_sdk-*.dist-info"))
             if not distributions:
                 return "none"
             if len(distributions) != 1:
@@ -107,7 +112,16 @@ class AppEnvironment:
             raise ValueError("invalid firmware declaration schema or protocol")
         except (OSError, ValueError, csv.Error) as error:
             logger.warning("display firmware declaration unreadable venv=%s reason=%s", venv, error)
+            if strict and isinstance(error, OSError) and not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                raise
             return "1"
+
+
+def _children(directory: Path) -> list[Path]:
+    try:
+        return list(directory.iterdir())
+    except FileNotFoundError:
+        return []
 
 
 @dataclass
@@ -118,7 +132,9 @@ class StandardAssets:
         if not valid_asset_name(name):
             return None
         try:
-            return _read_regular(self.directory / "source" / f"{name}.json", SOURCE_MAX_BYTES, root=self.directory)
+            return _read_regular(
+                self.directory / "source" / f"{name}.json", DISPLAY_ASSET_SOURCE_MAX_BYTES, root=self.directory
+            )
         except (OSError, ValueError):
             return None
 

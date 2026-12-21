@@ -17,7 +17,7 @@ const app = { id: "face", name: "Face", display_firmware: "2" as AppSummary["dis
 
 
 function Control({ firmware = app.display_firmware }: { firmware?: AppSummary["display_firmware"] }) {
-  const target = { ...app, display_firmware: firmware };
+  const target = { ...app, display_firmware: firmware, display_firmware_managed: firmware === "1" || firmware === "2" };
   const start = useAppStart([target]);
   return <><button onClick={() => start.request(target)} disabled={start.isPending}>Start</button><AppStartDialogs start={start} /></>;
 }

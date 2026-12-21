@@ -112,6 +112,8 @@ from palmimo_portal.core.apps_start import (
     AppJobInProgressStartError,
     AppRunningError,
     AppStartError,
+    DisplayAssetsPendingError,
+    DisplayAssetsUnavailableError,
     DisplayRecoveryPendingError,
     EnvUnboundError,
     ManifestInvalidError,
@@ -124,6 +126,7 @@ from palmimo_portal.core.apps_start import (
     autostart_apps,
     default_app,
     derive_run_status,
+    manages_display_firmware,
     missing_env,
     precheck_report,
     resolve_running_url,
@@ -131,6 +134,7 @@ from palmimo_portal.core.apps_start import (
     with_default_app,
 )
 from palmimo_portal.core.apps_zip import UPLOAD_MAX_BYTES
+from palmimo_portal.core.display_reconcile import FailureKind
 from palmimo_portal.core.legacy_official import is_retired_official, legacy_official
 from palmimo_portal.core.manifest import (
     InvalidManifestFilenameError,
@@ -240,6 +244,10 @@ def _raise_for_start_error(error: Exception) -> NoReturn:
     `tests/test_i18n_parity.py`'s static scan of `PortalError(...)` call
     sites can find it -- see that test's module docstring.
     """
+    if isinstance(error, DisplayAssetsPendingError):
+        raise PortalError(409, "display_assets_pending") from error
+    if isinstance(error, DisplayAssetsUnavailableError):
+        raise PortalError(409, "display_assets_unavailable", **error.params) from error
     if isinstance(error, DisplayRecoveryPendingError):
         raise PortalError(409, "display_recovery_pending") from error
     if isinstance(error, AppBusyError):
@@ -372,6 +380,12 @@ class PublicAvailabilityResponse(BaseModel):
         return handler(cast(CoreSchema, schema))
 
 
+class DisplayAssetsInfo(BaseModel):
+    state: Literal["verified", "pending", "unfixable"]
+    kind: FailureKind | None
+    reason: str | None
+
+
 class AppSummary(PublicAvailabilityResponse):
     """One app's ledger entry plus a coarse status.
 
@@ -400,7 +414,9 @@ class AppSummary(PublicAvailabilityResponse):
     url: str | None = None
     missing_env: list[str] = Field(default_factory=list)
     display_firmware: DisplayFirmwareNeed | None = None
-    display_assets: list[str] = Field(default_factory=list)
+    display_firmware_managed: bool = False
+    display_assets: DisplayAssetsInfo | None = None
+    display_asset_names: list[str] = Field(default_factory=list)
 
 
 class AppsListResponse(BaseModel):
@@ -479,7 +495,9 @@ class AppDetailResponse(PublicAvailabilityResponse):
     url: str | None = None
     missing_env: list[str] = Field(default_factory=list)
     display_firmware: DisplayFirmwareNeed | None = None
-    display_assets: list[str] = Field(default_factory=list)
+    display_firmware_managed: bool = False
+    display_assets: DisplayAssetsInfo | None = None
+    display_asset_names: list[str] = Field(default_factory=list)
 
 
 class ManifestPreviewResponse(BaseModel):
@@ -745,6 +763,13 @@ def _snapshot_manifest(record: AppRecord) -> Manifest | None:
         return None
 
 
+def _installed_manifest(ctx: AppsJobContext, record: AppRecord) -> Manifest | None:
+    try:
+        return apps_jobs.read_manifest_for_app(ctx, record)
+    except (InvalidManifestSourceError, ManifestValidationError):
+        return None
+
+
 def _update_status(record: AppRecord, ctx: AppsJobContext) -> dict[str, Any]:
     if is_public_source(record):
         source = effective_public_source(ctx.public_catalog_cache, record)
@@ -772,12 +797,28 @@ def _update_status(record: AppRecord, ctx: AppsJobContext) -> dict[str, Any]:
     return {"update_available": record.update_available, "latest_commit": record.latest_commit}
 
 
+def _display_assets_for(ctx: AppsJobContext, record: AppRecord, manifest: Manifest | None) -> DisplayAssetsInfo | None:
+    if manifest is None or not manifest.assets:
+        return None
+    reconciler = ctx.display_reconcile
+    if reconciler is None:
+        return DisplayAssetsInfo(state="pending", kind=None, reason=None)
+    status = reconciler.state_of(record.id)
+    reason = status.reason
+    if status.state == "pending" and not reconciler.available(ctx):
+        reason = "display_unavailable"
+    return DisplayAssetsInfo(state=status.state, kind=status.kind, reason=reason)
+
+
 def _summary(
     record: AppRecord, state: AppsState, app_unit: AppUnitPort, deps: StartDeps, host: str, registered: set[str]
 ) -> AppSummary:
     status, exit_code, reason = _run_status(record, state, app_unit, deps.run_dir, deps.state)
     url = resolve_running_url(deps, record, host=host) if status == "running" else None
     manifest = _snapshot_manifest(record)
+    firmware_manifest = manifest
+    if record.manifest is None and record.display_firmware in {"1", "2"}:
+        firmware_manifest = _installed_manifest(deps.apps_job_ctx, record)
     return AppSummary(
         name=record.name,
         id=record.id,
@@ -799,7 +840,9 @@ def _summary(
         url=url,
         missing_env=_missing_env(record, manifest, deps.apps_job_ctx.secrets, registered),
         display_firmware=record.display_firmware,
-        display_assets=sorted(manifest.assets) if manifest is not None else [],
+        display_firmware_managed=manages_display_firmware(record.display_firmware, firmware_manifest),
+        display_assets=_display_assets_for(deps.apps_job_ctx, record, manifest),
+        display_asset_names=sorted(manifest.assets) if manifest is not None else [],
     )
 
 
@@ -869,10 +912,7 @@ def _detail(
     deps: StartDeps,
     host: str,
 ) -> AppDetailResponse:
-    try:
-        manifest = apps_jobs.read_manifest_for_app(ctx, record)
-    except (InvalidManifestSourceError, ManifestValidationError):
-        manifest = None
+    manifest = _installed_manifest(ctx, record)
     status, exit_code, reason = _run_status(record, state, app_unit, deps.run_dir, deps.state)
     url = resolve_running_url(deps, record, host=host) if status == "running" else None
     return AppDetailResponse(
@@ -898,7 +938,9 @@ def _detail(
         url=url,
         missing_env=_missing_env(record, manifest, secrets, _registered_secret_names(secrets)),
         display_firmware=record.display_firmware,
-        display_assets=sorted(manifest.assets) if manifest is not None else [],
+        display_firmware_managed=manages_display_firmware(record.display_firmware, manifest),
+        display_assets=_display_assets_for(ctx, record, manifest),
+        display_asset_names=sorted(manifest.assets) if manifest is not None else [],
     )
 
 
@@ -1483,11 +1525,14 @@ def start_app_endpoint(
             (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
             ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
             ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
-            ``app_data_unavailable``).
+            ``app_data_unavailable``, ``display_assets_pending``,
+            ``display_assets_unavailable``).
     """
     _ensure_not_corrupt(state_store)
     try:
-        job = request.app.state.start_job_runner.start(name, host=_request_host(request), origin="api")
+        job = request.app.state.start_job_runner.start(
+            name, host=_request_host(request), origin="api", on_accepted=request.app.state.deferred_startup.cancel
+        )
     except AppNotFoundError as error:
         raise PortalError(404, "app_not_found") from error
     except AppStartError as error:
@@ -1502,7 +1547,10 @@ def start_app_endpoint(
 
 @router.post("/{name}/stop", status_code=202)
 def stop_app_endpoint(
-    name: str, state_store: StateStore = Depends(get_state_store), deps: StartDeps = Depends(get_start_deps)
+    name: str,
+    request: Request,
+    state_store: StateStore = Depends(get_state_store),
+    deps: StartDeps = Depends(get_start_deps),
 ) -> StopResponse:
     """Stop ``name`` and remove its run directory once ``StopUnit`` completes.
 
@@ -1513,6 +1561,7 @@ def stop_app_endpoint(
     """
     _ensure_not_corrupt(state_store)
     try:
+        request.app.state.deferred_startup.cancel()
         stop_app(deps, name)
     except AppNotFoundError as error:
         raise PortalError(404, "app_not_found") from error

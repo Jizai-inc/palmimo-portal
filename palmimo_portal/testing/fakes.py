@@ -20,6 +20,7 @@ import uuid as uuid_module
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
@@ -37,7 +38,10 @@ from palmimo_portal.core.telemetry_files import (
 from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     IDENTITY_UNAVAILABLE,
+    PREVIEW_TTL_SECONDS,
+    AppAssetsStatus,
     AppDataEntry,
     AppDataPort,
     AppDataUsage,
@@ -57,6 +61,7 @@ from palmimo_portal.ports import (
     DiskPort,
     DisplayAssetConversion,
     DisplayAssetConverterPort,
+    DisplayAssetPreview,
     DisplayAssetPreviewsPort,
     DisplayAssetsStatus,
     DisplayDesireResult,
@@ -671,6 +676,7 @@ class FakePlatformPort(PlatformPort):
     uninstall_display_assets_calls: list[str] = field(default_factory=list)
     override_display_asset_calls: list[tuple[str, Path | None]] = field(default_factory=list)
     display_assets_status_calls: int = 0
+    _asset_replacements: int = 0
     display_error: Exception | None = None
 
     def read_display_firmware_selection(self) -> DisplayFirmwareSelection | None:
@@ -693,15 +699,27 @@ class FakePlatformPort(PlatformPort):
             raise self.display_error
         return self.display_sync_result
 
-    def replace_display_assets(self, app_id: str, directory: Path) -> None:
+    def replace_display_assets(self, app_id: str, directory: Path) -> str:
         self.replace_display_assets_calls.append((app_id, directory))
         if self.display_error is not None:
             raise self.display_error
+        files = sorted(directory.glob("*.bin"))
+        if not files:
+            self.display_assets.apps.pop(app_id, None)
+            return "fake-empty-set"
+        self._asset_replacements += 1
+        digest = f"fake-asset-set-{self._asset_replacements}"
+        sizes = [(path.stat().st_size + 4095) // 4096 * 4096 for path in files]
+        self.display_assets.apps[app_id] = AppAssetsStatus(
+            sum(sizes), max(sizes), tuple(path.stem for path in files), digest
+        )
+        return digest
 
     def uninstall_display_assets(self, app_id: str) -> None:
         self.uninstall_display_assets_calls.append(app_id)
         if self.display_error is not None:
             raise self.display_error
+        self.display_assets.apps.pop(app_id, None)
 
     def override_display_asset(self, name: str, bin_path: Path | None) -> None:
         self.override_display_asset_calls.append((name, bin_path))
@@ -762,7 +780,7 @@ class FakeAppEnvironmentPort(AppEnvironmentPort):
     def read_asset_source(self, project_dir: Path, path: str) -> tuple[bytes, str] | None:
         return self.asset_sources.get((project_dir, path))
 
-    def read_display_firmware_need(self, venv: Path) -> DisplayFirmwareNeed:
+    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
         self.calls.append(venv)
         return self.needs.get(venv, self.display_firmware_need)
 
@@ -778,11 +796,15 @@ class FakeDisplayAssetConverterPort(DisplayAssetConverterPort):
     error: Exception | None = None
 
     def convert(self, src: Path, dst: Path) -> DisplayAssetConversion:
+        result = self.convert_in_memory(src, dst)
+        if result.ok:
+            dst.write_bytes(self.content)
+        return result
+
+    def convert_in_memory(self, src: Path, dst: Path) -> DisplayAssetConversion:
         self.convert_calls.append((src, dst))
         if self.error is not None:
             raise self.error
-        if self.result.ok:
-            dst.write_bytes(self.content)
         return self.result
 
     def inspect(self, path: Path) -> DisplayAssetConversion:
@@ -790,6 +812,76 @@ class FakeDisplayAssetConverterPort(DisplayAssetConverterPort):
         if self.error is not None:
             raise self.error
         return self.result
+
+
+@dataclass
+class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
+    converter: FakeDisplayAssetConverterPort
+    monotonic: Callable[[], float]
+    _entries: dict[str, tuple[DisplayAssetPreview, float, bytes, bytes]] = field(default_factory=dict, init=False)
+    _originals: dict[str, tuple[bytes, str]] = field(default_factory=dict, init=False)
+    _leased: dict[str, int] = field(default_factory=dict, init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+
+    def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
+        token = secrets.token_hex(16)
+        path = Path("display-previews") / f"{token}.bin"
+        source = path.with_suffix(suffix.lower())
+        conversion = self.converter.convert_in_memory(source, path)
+        preview = DisplayAssetPreview(token, name, path, conversion, source)
+        with self._lock:
+            now = self.monotonic()
+            for key, (_, deadline, _, _) in list(self._entries.items()):
+                if deadline <= now and key not in self._leased:
+                    del self._entries[key]
+            if conversion.ok:
+                self._entries[token] = (preview, now + PREVIEW_TTL_SECONDS, self.converter.content, content)
+        return preview
+
+    @contextlib.contextmanager
+    def open(self, name: str, token: str) -> Iterator[DisplayAssetPreview | None]:
+        preview = None
+        with self._lock:
+            entry = self._entries.get(token)
+            if entry is not None and entry[1] > self.monotonic() and entry[0].name == name:
+                preview = entry[0]
+                self._leased[token] = self._leased.get(token, 0) + 1
+        try:
+            yield preview
+        finally:
+            if preview is not None:
+                with self._lock:
+                    self._leased[token] -= 1
+                    if not self._leased[token]:
+                        del self._leased[token]
+                        if self._entries[token][1] <= self.monotonic():
+                            del self._entries[token]
+
+    def delete(self, token: str) -> None:
+        with self._lock:
+            if token not in self._leased:
+                self._entries.pop(token, None)
+
+    def read_bytes(self, path: Path) -> bytes:
+        with self._lock:
+            return self._entries[path.stem][2]
+
+    @contextlib.contextmanager
+    def save_original(self, name: str, preview: DisplayAssetPreview) -> Iterator[None]:
+        with self._lock:
+            content = self._entries[preview.token][3]
+        media_type = DISPLAY_ASSET_SOURCE_MEDIA_TYPES[preview.source_path.suffix]
+        yield
+        with self._lock:
+            self._originals[name] = content, media_type
+
+    def delete_original(self, name: str) -> None:
+        with self._lock:
+            self._originals.pop(name, None)
+
+    def read_original(self, name: str) -> tuple[bytes, str] | None:
+        with self._lock:
+            return self._originals.get(name)
 
 
 @dataclass
@@ -830,6 +922,13 @@ class FakeDisplaySyncService(DisplaySyncPort):
     @property
     def running(self) -> bool:
         return self._running
+
+    def pending(self) -> DisplaySyncPending | None:
+        return self.state.read_display_sync()
+
+    def sync(self, app_id: str | None = None) -> DisplaySyncResult:
+        with self.state.lock_apps(), self.state.lock_run():
+            return self.sync_locked(app_id)
 
     def sync_locked(self, app_id: str | None = None) -> DisplaySyncResult:
         self._running = True
@@ -1182,6 +1281,15 @@ class FakeDiskPort(DiskPort):
         if self.raise_on_free_bytes is not None:
             raise self.raise_on_free_bytes
         return self.free_bytes_value
+
+    @contextlib.contextmanager
+    def temporary_directory(self, parent: Path) -> Iterator[Path]:
+        parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=parent) as work:
+            yield Path(work)
+
+    def sync_directory(self, path: Path) -> None:
+        pass
 
 
 @dataclass

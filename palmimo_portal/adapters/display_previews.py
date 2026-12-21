@@ -10,12 +10,16 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from palmimo_portal.adapters.display_assets import SOURCE_MAX_BYTES, SOURCE_MEDIA_TYPES, _read_regular, valid_asset_name
-from palmimo_portal.ports import DisplayAssetConverterPort, DisplayAssetPreview
-
-
-PREVIEW_TTL_SECONDS = 600
+from palmimo_portal.adapters.display_assets import _read_regular, valid_asset_name
+from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MAX_BYTES,
+    DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
+    PREVIEW_TTL_SECONDS,
+    DisplayAssetConverterPort,
+    DisplayAssetPreview,
+)
 
 
 @dataclass
@@ -55,7 +59,7 @@ class DisplayAssetPreviews:
 
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
         suffix = suffix.lower()
-        if suffix not in SOURCE_MEDIA_TYPES:
+        if suffix not in DISPLAY_ASSET_SOURCE_MEDIA_TYPES:
             raise ValueError("unsupported source extension")
         with self._lock:
             self._prepare()
@@ -63,8 +67,12 @@ class DisplayAssetPreviews:
         destination = self.directory / f"{token}.bin"
         original = self.directory / f"{token}{suffix}"
         try:
-            original.write_bytes(content)
-            conversion = self.converter.convert(original, destination)
+            with TemporaryDirectory(dir=self.directory) as work:
+                source = Path(work) / f"source{suffix}"
+                source.write_bytes(content)
+                conversion = self.converter.convert(source, destination)
+                if conversion.ok:
+                    source.replace(original)
             preview = DisplayAssetPreview(token, name, destination, conversion, original)
             if conversion.ok:
                 timer = threading.Timer(PREVIEW_TTL_SECONDS, self.delete, args=(token,))
@@ -88,9 +96,9 @@ class DisplayAssetPreviews:
     def read_original(self, name: str) -> tuple[bytes, str] | None:
         if not valid_asset_name(name):
             return None
-        for suffix, media_type in SOURCE_MEDIA_TYPES.items():
+        for suffix, media_type in DISPLAY_ASSET_SOURCE_MEDIA_TYPES.items():
             try:
-                return _read_regular(self.originals / f"{name}{suffix}", SOURCE_MAX_BYTES), media_type
+                return _read_regular(self.originals / f"{name}{suffix}", DISPLAY_ASSET_SOURCE_MAX_BYTES), media_type
             except (OSError, ValueError):
                 continue
         return None
@@ -98,7 +106,7 @@ class DisplayAssetPreviews:
     def delete_original(self, name: str) -> None:
         if not valid_asset_name(name):
             raise ValueError("invalid asset name")
-        for suffix in SOURCE_MEDIA_TYPES:
+        for suffix in DISPLAY_ASSET_SOURCE_MEDIA_TYPES:
             (self.originals / f"{name}{suffix}").unlink(missing_ok=True)
 
     @contextmanager
@@ -114,9 +122,9 @@ class DisplayAssetPreviews:
         backups: list[tuple[Path, Path]] = []
         overridden = False
         try:
-            temporary.write_bytes(_read_regular(preview.source_path, SOURCE_MAX_BYTES))
+            temporary.write_bytes(_read_regular(preview.source_path, DISPLAY_ASSET_SOURCE_MAX_BYTES))
             # A process death during the override must not expose a stale original.
-            for extension in SOURCE_MEDIA_TYPES:
+            for extension in DISPLAY_ASSET_SOURCE_MEDIA_TYPES:
                 current = self.originals / f"{name}{extension}"
                 if current.exists() or current.is_symlink():
                     backup = self.originals / f".{preview.token}-{name}{extension}"

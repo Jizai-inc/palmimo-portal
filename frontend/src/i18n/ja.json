@@ -496,6 +496,8 @@
     "display_firmware_failed": "顔ファームを準備できませんでした。もう一度試してください。",
     "display_sync_failed": "顔アセットを同期できませんでした。もう一度試してください。",
     "display_asset_invalid": "この顔アセットは変換できませんでした。表示されたエラーを確認してください。",
+    "display_assets_pending": "顔アセットを整えています。少し待ってからもう一度お試しください。",
+    "display_assets_unavailable": "顔アセットを用意できませんでした。",
     "display_assets_require_v2": "顔アセットには顔ファーム 2 と顔ディスプレイへのアクセスが必要です。",
     "display_capacity_exceeded": "顔アセットがディスプレイの保存容量を超えています。小さいアセットを使用してください。",
     "display_asset_preview_expired": "プレビューの有効期限が切れました。もう一度ファイルをアップロードしてください。",
@@ -569,7 +571,7 @@
     "jobStepRegister": "登録中",
     "jobClose": "閉じる",
     "jobCompleted": "完了しました",
-    "jobCleanupWarning": "削除できなかったファイルがあります",
+    "jobCleanupWarning": "確認が必要です",
     "defaultBadge": "デフォルト",
     "missingKeysBadge": "API キーが必要",
     "emptyStateBody": "公式アプリから始めるか、GitHub リポジトリや zip ファイルから自分のアプリを追加しましょう。",
@@ -580,7 +582,7 @@
       "confirm": "起動する",
       "jobTitle": "{{name}}を起動中",
       "stepFirmware": "顔ディスプレイの FW を確認しています。切り替えには約 3 分かかります。",
-      "stepAssets": "顔のアセットを転送中",
+      "stepAssets": "顔アセットを転送中",
       "stepLaunch": "起動中"
     }
   },
@@ -821,13 +823,26 @@
     "pageDescription": "SSH アクセスと、非公開アプリ用の Git 認証情報"
   },
   "display": {
+    "assets": {
+      "preparing": "顔アセットを整えています",
+      "failed": "顔アセットを用意できないアプリがあります。",
+      "recoverGit": "更新するか削除してください。",
+      "recoverZip": "削除して入れ直してください。",
+      "capacity": "顔アセットがディスプレイの保存容量を超えています。",
+      "conversion": "顔アセットを変換できませんでした。",
+      "missing": "顔アセットのファイルが見つかりませんでした。",
+      "recoverCapacityGit": "標準アセットの差し替えを戻すか、アプリの顔アセットを小さくして更新してください。",
+      "recoverCapacityZip": "標準アセットの差し替えを戻すか、アプリの顔アセットを小さくして入れ直してください。",
+      "platformPending": "基盤の準備が整うと確認します。",
+      "verificationFailed": "顔アセットを確認できません。少し後でもう一度お試しください。"
+    },
     "firmware": {
       "legacy": "旧 SDK",
       "unavailable": "顔ディスプレイが見つからないため FW は確認できませんでした。",
-      "syncPending": "ディスプレイが空き次第、顔のアセットを同期します。",
-      "syncRunning": "顔のアセットを同期中",
+      "syncPending": "ディスプレイが空き次第、顔アセットを同期します。",
+      "syncRunning": "顔アセットを同期中",
       "syncNow": "今すぐ同期",
-      "syncBusy": "ディスプレイが引き続き使用中のため、顔のアセットの同期を保留しています。",
+      "syncBusy": "ディスプレイが引き続き使用中のため、顔アセットの同期を保留しています。",
       "switchRequired": "起動すると顔の FW を書き換えます。約 3 分かかります。",
       "switchUnknown": "起動すると顔の FW を書き換えることがあります。書き換えには約 3 分かかります。"
     }

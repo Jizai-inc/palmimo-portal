@@ -340,12 +340,13 @@ it("opens the start job after a list action receives 202", async () => {
 });
 
 it.each([
-  ["1", 2, true, true],
-  ["2", 2, false, false],
-  [null, 2, false, false],
-  ["1", 1, false, true],
-] as const)("shows firmware guidance for requirement %s and desired %s in the list", async (firmware, desired, warning, badge) => {
-  server.use(getListAppsApiV1AppsGetMockHandler({ apps: [app({ display_firmware: firmware })] }), getGetPlatformApiV1PlatformGetMockHandler({ ...READY_PLATFORM, display_firmware_desired: desired }));
+  ["1", 2, true, true, true],
+  ["2", 2, true, false, false],
+  [null, 2, false, false, false],
+  ["1", 1, true, false, true],
+  ["1", 2, false, false, false],
+] as const)("shows firmware guidance for requirement %s, desired %s and managed %s in the list", async (firmware, desired, managed, warning, badge) => {
+  server.use(getListAppsApiV1AppsGetMockHandler({ apps: [app({ display_firmware: firmware, display_firmware_managed: managed })] }), getGetPlatformApiV1PlatformGetMockHandler({ ...READY_PLATFORM, display_firmware_desired: desired }));
   const { queryClient } = renderWithRouter(<AppsListPanel />);
   await screen.findByRole("button", { name: "Start" });
   await waitFor(() => expect(queryClient.getQueryData(getGetPlatformApiV1PlatformGetQueryKey())).toBeDefined());

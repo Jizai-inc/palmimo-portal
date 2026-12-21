@@ -10,14 +10,15 @@ from palmimo_portal.testing.fakes import FakeClockPort, FakeDisplayAssetConverte
 
 def test_preview_expiry_removes_file_but_waits_for_active_save(tmp_path: Path) -> None:
     clock = FakeClockPort()
-    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort(), clock.monotonic)
+    converter = FakeDisplayAssetConverterPort(content=b"converted")
+    store = DisplayAssetPreviews(tmp_path / "previews", converter, clock.monotonic)
     preview = store.create("happy", b"source", ".json")
 
     with store.open("happy", preview.token) as opened:
         assert opened is not None
         clock.monotonic_value = 600
         store.delete(preview.token)
-        assert preview.path.is_file()
+        assert preview.path.read_bytes() == b"converted"
     assert not preview.path.exists()
     with store.open("happy", preview.token) as opened:
         assert opened is None

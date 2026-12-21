@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -58,6 +59,8 @@ class DisplayAssetsService:
     platform: PlatformPort
     standards: StandardAssetsPort
     previews: DisplayAssetPreviewsPort
+    schedule_reconcile: Callable[[], None] = lambda: None
+    capacity_changed: Callable[[], None] = lambda: None
 
     def require_standard(self, name: str) -> None:
         if name not in self.standards.list_standard_names():
@@ -127,7 +130,10 @@ class DisplayAssetsService:
             finally:
                 if saved:
                     try:
-                        result = self._sync_saved(sync)
+                        try:
+                            self.capacity_changed()
+                        finally:
+                            result = self._sync_saved(sync)
                     finally:
                         self.previews.delete(token)
             return result
@@ -141,7 +147,10 @@ class DisplayAssetsService:
             try:
                 self.previews.delete_original(name)
             finally:
-                result = self._sync_saved(sync)
+                try:
+                    self.capacity_changed()
+                finally:
+                    result = self._sync_saved(sync)
             return result
 
     def _sync_saved(self, sync: DisplaySyncPort) -> DisplaySyncResult:
@@ -157,5 +166,7 @@ class DisplayAssetsService:
             return DisplaySyncResult("failed", (), (), reason)
 
     def sync(self, sync: DisplaySyncPort) -> DisplaySyncResult:
-        with self.state.lock_apps(), self.state.lock_run():
-            return sync.sync_locked()
+        try:
+            return sync.sync()
+        finally:
+            self.schedule_reconcile()

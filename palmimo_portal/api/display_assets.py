@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import PurePath
 from typing import Literal
 
 import anyio.to_thread
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
+from python_multipart.exceptions import MultipartParseError
+from python_multipart.multipart import parse_options_header
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from palmimo_portal.api.deps import require_auth, require_full_session, require_provisioned
 from palmimo_portal.api.errors import PortalError
-from palmimo_portal.core.apps_assets import DisplayAssetConversionError, DisplayCapacityError
+from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.core.display_assets import (
     DisplayAssetCapacity,
     DisplayAssetsService,
@@ -22,6 +26,8 @@ from palmimo_portal.core.display_assets import (
     UnknownDisplayAssetError,
 )
 from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MAX_BYTES,
+    DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     AppsLockTimeoutError,
     DisplayAssetMessage,
     DisplayBusyError,
@@ -50,7 +56,7 @@ router = APIRouter(
         Depends(require_platform_ready),
     ],
 )
-MAX_UPLOAD_BYTES = 16 * 1024 * 1024
+MAX_MULTIPART_BYTES = DISPLAY_ASSET_SOURCE_MAX_BYTES + 64 * 1024
 
 
 class StandardAssetInfo(BaseModel):
@@ -90,8 +96,25 @@ class DisplayAssetSavedResponse(BaseModel):
 
 
 def get_display_assets(request: Request) -> DisplayAssetsService:
-    adapters = request.app.state.adapters
-    return DisplayAssetsService(adapters.state, adapters.platform, adapters.standard_assets, adapters.display_previews)
+    state = request.app.state
+    adapters = state.adapters
+
+    def schedule_reconcile() -> None:
+        state.display_reconcile.request()
+        state.periodic_scheduler.trigger("display_reconcile")
+
+    def capacity_changed() -> None:
+        state.display_reconcile.retry_capacity_failures()
+        state.periodic_scheduler.trigger("display_reconcile")
+
+    return DisplayAssetsService(
+        adapters.state,
+        adapters.platform,
+        adapters.standard_assets,
+        adapters.display_previews,
+        schedule_reconcile=schedule_reconcile,
+        capacity_changed=capacity_changed,
+    )
 
 
 def get_display_sync(request: Request) -> DisplaySyncPort:
@@ -111,8 +134,6 @@ def _translate_errors() -> Iterator[None]:
         raise PortalError(404, "display_asset_unknown") from error
     except DisplayPreviewExpiredError as error:
         raise PortalError(409, "display_asset_preview_expired") from error
-    except DisplayCapacityError as error:
-        raise PortalError(409, "display_capacity_exceeded", short_by=error.short_by) from error
     except DisplayAssetConversionError as error:
         raise PortalError(422, "display_asset_invalid", errors=[asdict(entry) for entry in error.errors]) from error
     except (AppsLockTimeoutError, RunLockTimeoutError) as error:
@@ -120,6 +141,8 @@ def _translate_errors() -> Iterator[None]:
     except DisplayBusyError as error:
         raise PortalError(409, "display_busy") from error
     except DisplayToolError as error:
+        if error.short_by is not None:
+            raise PortalError(409, "display_capacity_exceeded", short_by=error.short_by) from error
         logger.error("display asset tool failed: %s", error.reason)
         raise PortalError(500, "internal_error") from error
     except OSError as error:
@@ -145,30 +168,79 @@ def list_standard_assets(service: DisplayAssetsService = Depends(get_display_ass
     )
 
 
-@router.post("/standard/{name}/preview")
+class _PreviewMultipartParser(MultiPartParser):
+    file_bytes = 0
+    complete = False
+
+    def on_part_data(self, data: bytes, start: int, end: int) -> None:
+        self.file_bytes += end - start
+        if self.file_bytes > DISPLAY_ASSET_SOURCE_MAX_BYTES:
+            raise MultiPartException("Preview file is too large.")
+        super().on_part_data(data, start, end)
+
+    def on_end(self) -> None:
+        self.complete = True
+
+
+async def _bounded_preview_stream(request: Request) -> AsyncGenerator[bytes, None]:
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > MAX_MULTIPART_BYTES:
+            raise MultiPartException("Preview multipart body is too large.")
+        yield chunk
+
+
+async def _read_preview_upload(request: Request) -> tuple[bytes, str]:
+    content_type, _ = parse_options_header(request.headers.get("content-type"))
+    if content_type != b"multipart/form-data":
+        raise PortalError(422, "display_asset_invalid")
+    parser = _PreviewMultipartParser(request.headers, _bounded_preview_stream(request), max_files=1, max_fields=0)
+    try:
+        form = await parser.parse()
+    except (MultiPartException, MultipartParseError, LookupError) as error:
+        raise PortalError(422, "display_asset_invalid") from error
+    try:
+        file = form.get("file")
+        if not parser.complete or not isinstance(file, UploadFile):
+            raise PortalError(422, "display_asset_invalid")
+        suffix = PurePath(file.filename or "").suffix.lower()
+        if suffix not in DISPLAY_ASSET_SOURCE_MEDIA_TYPES:
+            raise PortalError(422, "display_asset_invalid")
+        return await file.read(), suffix
+    finally:
+        await form.close()
+
+
+@router.post(
+    "/standard/{name}/preview",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["file"],
+                        "properties": {
+                            "file": {"type": "string", "contentMediaType": "application/octet-stream"},
+                        },
+                    }
+                }
+            },
+        }
+    },
+)
 async def preview_standard_asset(
     name: str,
     request: Request,
-    file: UploadFile = File(...),
     service: DisplayAssetsService = Depends(get_display_assets),
 ) -> DisplayAssetPreviewResponse:
     """Accept up to 16 MiB; preview tokens are bound to the asset name and expire after ten minutes."""
     with _translate_errors():
         service.require_standard(name)
-        form = await request.form()
-        if sum(hasattr(value, "read") for _, value in form.multi_items()) != 1:
-            raise PortalError(422, "display_asset_invalid")
-        if file.size is not None and file.size > MAX_UPLOAD_BYTES:
-            raise PortalError(422, "display_asset_invalid")
-        content = bytearray()
-        while chunk := await file.read(1024 * 1024):
-            content.extend(chunk)
-            if len(content) > MAX_UPLOAD_BYTES:
-                raise PortalError(422, "display_asset_invalid")
-        suffix = PurePath(file.filename or "").suffix.lower()
-        if suffix not in {".json", ".png", ".jpg", ".jpeg", ".gif"}:
-            raise PortalError(422, "display_asset_invalid")
-        preview, lost, capacity = await anyio.to_thread.run_sync(service.preview, name, bytes(content), suffix)
+        content, suffix = await _read_preview_upload(request)
+        preview, lost, capacity = await anyio.to_thread.run_sync(service.preview, name, content, suffix)
     conversion = preview.conversion
     assert conversion.kind is not None and conversion.bytes is not None and conversion.crc32 is not None
     return DisplayAssetPreviewResponse(

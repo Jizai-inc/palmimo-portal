@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-import shutil
-from collections.abc import Callable
+import stat
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from palmimo_portal.core.manifest import Manifest, ManifestValidationError, validate_asset_path
 from palmimo_portal.ports import (
     DisplayAssetMessage,
+    DisplayAssetsStatus,
     DisplayBusyError,
     DisplayFirmwareNeed,
     DisplayToolError,
@@ -47,34 +49,49 @@ class DisplayCapacityError(DisplayToolError):
         super().__init__(f"display assets exceed capacity by {short_by} bytes", short_by)
 
 
+class MissingDisplayAssetError(ManifestValidationError):
+    pass
+
+
 def asset_source_path(project_dir: Path, path: str) -> Path:
     try:
         validate_asset_path(path)
         candidate = project_dir.resolve()
+        mode = 0
         for part in Path(path).parts:
             candidate = candidate / part
-            if candidate.is_symlink():
+            mode = candidate.lstat().st_mode
+            if stat.S_ISLNK(mode):
                 raise ValueError("asset paths cannot follow symlinks")
-        if not candidate.is_file():
-            raise ValueError("asset source must be an existing regular file")
+        if not stat.S_ISREG(mode):
+            raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"])
         return candidate
-    except (OSError, ValueError) as error:
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"]) from error
+    except ValueError as error:
         raise ManifestValidationError([f"invalid asset source {path!r}: {error}"]) from error
 
 
-def stage_display_assets(
+@contextmanager
+def prepare_display_assets(
     ctx: AppsJobContext,
     manifest: Manifest,
-    app_id: str,
     project_dir: Path,
-    staging_dir: Path,
     *,
     had_assets: bool,
     on_step: Callable[[str], None],
-) -> DisplayFirmwareNeed | None:
-    need = ctx.app_environment.read_display_firmware_need(project_dir / ".venv") if ctx.app_environment else None
+    status: DisplayAssetsStatus | None = None,
+    strict_environment: bool = False,
+) -> Iterator[tuple[DisplayFirmwareNeed | None, Path | None]]:
+    """A supplied status lets callers preflight capacity from a snapshot."""
+    need = (
+        ctx.app_environment.read_display_firmware_need(project_dir / ".venv", strict=strict_environment)
+        if ctx.app_environment
+        else None
+    )
     if not manifest.assets and not had_assets:
-        return need
+        yield need, None
+        return
     on_step("assets")
     if manifest.assets:
         missing = tuple(
@@ -89,36 +106,30 @@ def stage_display_assets(
             raise DisplayAssetsRequireV2Error(missing)
     if ctx.asset_converter is None or ctx.platform is None or ctx.state is None:
         raise RuntimeError("display asset dependencies are unavailable")
-    directory = staging_dir / ".display-assets"
-    directory.mkdir(mode=0o750)
-    sizes = []
-    for name, asset in manifest.assets.items():
-        conversion = ctx.asset_converter.convert(asset_source_path(project_dir, asset.file), directory / f"{name}.bin")
-        if not conversion.ok:
-            raise DisplayAssetConversionError(name, conversion.errors)
-        invalid_slots = set(asset.params) - conversion.params.keys()
-        if invalid_slots or (asset.params and conversion.kind != "vector"):
-            raise ManifestValidationError(
-                [f"asset {name} has invalid slots: {sorted(invalid_slots or asset.params.keys())}"]
-            )
-        if conversion.bytes is None:
-            raise ValueError(f"asset {name} has no converted byte count")
-        sizes.append(((conversion.bytes + 4095) // 4096) * 4096)
-    try:
-        with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
-            status = ctx.platform.display_assets_status()
+    with ctx.disk.temporary_directory(ctx.staging_dir) as directory:
+        sizes = []
+        for name, asset in manifest.assets.items():
+            source = asset_source_path(project_dir, asset.file)
+            conversion = ctx.asset_converter.convert(source, directory / f"{name}.bin")
+            if not conversion.ok:
+                raise DisplayAssetConversionError(name, conversion.errors)
+            invalid_slots = set(asset.params) - conversion.params.keys()
+            if invalid_slots or (asset.params and conversion.kind != "vector"):
+                raise ManifestValidationError(
+                    [f"asset {name} has invalid slots: {sorted(invalid_slots or asset.params.keys())}"]
+                )
+            if conversion.bytes is None:
+                raise DisplayAssetConversionError(name, ())
+            sizes.append(((conversion.bytes + 4095) // 4096) * 4096)
+        if sizes:
+            if status is None:
+                try:
+                    with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
+                        status = ctx.platform.display_assets_status()
+                except RunLockTimeoutError as error:
+                    raise DisplayBusyError("display asset synchronization is busy") from error
             occupied = [*sizes, *(((asset.bytes + 4095) // 4096) * 4096 for asset in status.standard)]
             short_by = sum(occupied) + max(occupied, default=0) - status.capacity
             if short_by > 0:
                 raise DisplayCapacityError(short_by)
-            try:
-                ctx.platform.replace_display_assets(app_id, directory)
-            except DisplayToolError as error:
-                if error.short_by is not None:
-                    raise DisplayCapacityError(error.short_by) from error
-                raise
-    except RunLockTimeoutError as error:
-        raise DisplayBusyError("display asset synchronization is busy") from error
-    # The staging container itself can become the installed tree.
-    shutil.rmtree(directory)
-    return need
+        yield need, directory

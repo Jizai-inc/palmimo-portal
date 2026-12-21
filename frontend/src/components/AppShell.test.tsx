@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,9 @@ import { getGetStatusApiV1SystemStatusGetMockHandler, getGetStatusApiV1SystemSta
 import { getGetStatusApiV1UpdateStatusGetMockHandler } from "@/api/generated/update/update.msw";
 import { getGetStatusApiV1WifiStatusGetMockHandler } from "@/api/generated/wifi/wifi.msw";
 import { AppShell } from "@/components/AppShell";
+import { DisplayReconcileBanner } from "@/components/DisplayReconcileBanner";
 import { NAV_ITEMS, SETTINGS_ITEMS } from "@/lib/navigation";
+import { renderWithProviders } from "@/test/render";
 import { stubMatchMedia } from "@/test/matchMedia";
 import { server } from "@/test/server";
 
@@ -328,4 +330,38 @@ describe("AppShell update badge", () => {
 
     expect(checkSpy).not.toHaveBeenCalled();
   });
+});
+
+it("links failed face asset sets to their app while reconciliation runs", async () => {
+  stubStatuses();
+  server.use(http.get("*/api/v1/system/status", () => HttpResponse.json({
+    ...getGetStatusApiV1SystemStatusGetResponseMock({ running_app: null }),
+    display_reconcile: {
+      running: true,
+      failure_count: 1,
+      failed_apps: [{ id: "zip.face", name: "Face app" }],
+    },
+  })));
+  renderAppShell();
+
+  expect(await screen.findByRole("link", { name: "Face app" })).toHaveAttribute("href", "/apps/zip.face");
+  expect(await screen.findByRole("status", { name: "Preparing face assets" }, { timeout: 2000 })).toBeInTheDocument();
+});
+
+
+it("keeps the running indicator hidden for a short reconciliation", () => {
+  vi.useFakeTimers();
+  try {
+    const { rerender } = renderWithProviders(<DisplayReconcileBanner status={{ running: true }} />);
+    act(() => vi.advanceTimersByTime(100));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    rerender(<DisplayReconcileBanner status={{ running: false }} />);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    rerender(<DisplayReconcileBanner status={{ running: true }} />);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByRole("status", { name: "Preparing face assets" })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });

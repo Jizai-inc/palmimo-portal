@@ -496,6 +496,8 @@
     "display_firmware_failed": "The face firmware could not be prepared. Try again.",
     "display_sync_failed": "The face assets could not be synchronized. Try again.",
     "display_asset_invalid": "That face asset could not be converted. Check the reported errors.",
+    "display_assets_pending": "Preparing face assets. Wait a moment and try again.",
+    "display_assets_unavailable": "The face assets could not be prepared.",
     "display_assets_require_v2": "Face assets require display firmware 2 and access to the face display.",
     "display_capacity_exceeded": "These face assets exceed the display's storage capacity. Use smaller assets.",
     "display_asset_preview_expired": "That preview has expired. Upload the file again.",
@@ -569,7 +571,7 @@
     "jobStepRegister": "Registering",
     "jobClose": "Close",
     "jobCompleted": "Completed",
-    "jobCleanupWarning": "Some files could not be removed",
+    "jobCleanupWarning": "Follow-up needed",
     "defaultBadge": "Default",
     "missingKeysBadge": "Needs API key",
     "emptyStateBody": "Start with an official app, or add your own from a GitHub repository or zip file.",
@@ -821,6 +823,19 @@
     "pageDescription": "SSH access and Git credentials for private apps"
   },
   "display": {
+    "assets": {
+      "preparing": "Preparing face assets",
+      "failed": "Some apps have face assets that need attention.",
+      "recoverGit": "Update or delete the app.",
+      "recoverZip": "Delete and reinstall the app.",
+      "capacity": "The face assets exceed the display storage capacity.",
+      "conversion": "The face assets could not be converted.",
+      "missing": "The face asset files could not be found.",
+      "recoverCapacityGit": "Reset the standard asset overrides or update the app with smaller face assets.",
+      "recoverCapacityZip": "Reset the standard asset overrides or reinstall the app with smaller face assets.",
+      "platformPending": "Face assets will be checked when the platform is ready.",
+      "verificationFailed": "Face assets could not be verified. Try again in a moment."
+    },
     "firmware": {
       "legacy": "Legacy SDK",
       "unavailable": "The face display was not found, so its firmware could not be checked.",

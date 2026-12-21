@@ -16,7 +16,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from itertools import islice
 from pathlib import Path
@@ -177,19 +177,22 @@ def _install_zip(client: TestClient, name: str = "palmimo-teleop") -> httpx.Resp
 
 
 @pytest.mark.parametrize("need", [None, "none", "1", "2"])
+@pytest.mark.parametrize("motor_display", [False, True])
 def test_app_list_and_detail_report_display_requirements(
-    client: TestClient, adapters: FakeAdapterBundle, need: DisplayFirmwareNeed | None
+    client: TestClient, adapters: FakeAdapterBundle, need: DisplayFirmwareNeed | None, motor_display: bool
 ) -> None:
     client = _authenticated_client(client, adapters)
     assert _install_zip(client).status_code == 202
     state = adapters.state.read_apps_state()
-    manifest = parse_manifest(
-        'schema = 2\nname = "palmimo-teleop"\ndescription = "d"\ncommand = ["run"]\n'
-        '[assets.wave]\nfile = "wave.json"\ndescription = "Wave"\n'
-        '[assets.blink]\nfile = "blink.gif"\ndescription = "Blink"\n'
-        if need == "2"
-        else 'schema = 1\nname = "palmimo-teleop"\ndescription = "d"\ncommand = ["run"]\n'
-    )
+    source = 'schema = 2\nname = "palmimo-teleop"\ndescription = "d"\ncommand = ["run"]\n'
+    if motor_display:
+        source += 'devices = ["motor_display"]\n'
+    if need == "2":
+        source += (
+            '[assets.wave]\nfile = "wave.json"\ndescription = "Wave"\n'
+            '[assets.blink]\nfile = "blink.gif"\ndescription = "Blink"\n'
+        )
+    manifest = parse_manifest(source)
     record = replace(state.apps[ZIP_TELEOP_ID], display_firmware=need, manifest=manifest_snapshot(manifest))
     adapters.state.write_apps_state(replace(state, apps={ZIP_TELEOP_ID: record}))
 
@@ -199,7 +202,11 @@ def test_app_list_and_detail_report_display_requirements(
     assert listed.status_code == detail.status_code == 200
     for payload in (listed.json()["apps"][0], detail.json()):
         assert payload["display_firmware"] == need
-        assert payload["display_assets"] == (["blink", "wave"] if need == "2" else [])
+        assert payload["display_firmware_managed"] is (motor_display and need in {"1", "2"})
+        assert payload["display_assets"] == (
+            {"state": "verified", "kind": None, "reason": None} if need == "2" else None
+        )
+        assert payload["display_asset_names"] == (["blink", "wave"] if need == "2" else [])
 
 
 def _zip_bytes_with_two_manifests() -> bytes:
@@ -326,7 +333,9 @@ def test_list_apps_shows_a_deleting_row_after_the_ledger_entry_is_removed(
             "url": None,
             "missing_env": [],
             "display_firmware": None,
-            "display_assets": [],
+            "display_firmware_managed": False,
+            "display_assets": None,
+            "display_asset_names": [],
         }
     ]
 
@@ -1953,6 +1962,24 @@ def test_startup_sweeps_preserve_installed_apps_when_the_first_ledger_read_fails
         assert (settings.apps_dir / ZIP_TELEOP_ID).is_dir()
 
     assert ZIP_TELEOP_ID in store.read_apps_state().apps
+
+
+@pytest.mark.usefixtures("directory_app_data")
+def test_asset_data_sweep_skips_registered_apps_without_locking(
+    app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _join_app_data_sweep()
+    _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    data.mkdir(parents=True)
+
+    def unexpected_lock() -> AbstractContextManager[None]:
+        pytest.fail("Registered app data must not acquire apps.lock")
+
+    monkeypatch.setattr(adapters.state, "lock_apps", unexpected_lock)
+    sweep_app_data(app.state.apps_job_context)
+    assert data.is_dir()
 
 
 def test_fake_reset_preserves_files_at_configured_app_data_paths(

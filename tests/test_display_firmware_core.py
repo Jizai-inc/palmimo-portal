@@ -324,11 +324,14 @@ def test_initial_protocol_prioritizes_preempt_then_running_then_autostart(
     from dataclasses import replace
     from typing import cast
 
+    from palmimo_portal.core.apps_jobs import read_manifest_for_app
     from palmimo_portal.core.display_firmware import initial_display_protocol
+    from palmimo_portal.core.manifest import manifest_snapshot
     from palmimo_portal.ports import DisplayFirmwareNeed
 
     deps, adapters = prepared
     base = adapters.state.read_apps_state().apps["face"]
+    base = replace(base, manifest=manifest_snapshot(read_manifest_for_app(deps.apps_job_ctx, base)))
     apps = {"face": replace(base, display_firmware=cast(DisplayFirmwareNeed | None, running))}
     apps["auto"] = replace(base, id="auto", autostart=True, display_firmware=cast(DisplayFirmwareNeed, auto))
     if preempt is not None:

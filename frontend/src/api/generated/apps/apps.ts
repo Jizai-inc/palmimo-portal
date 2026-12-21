@@ -2510,7 +2510,8 @@ export const usePutSourceApiV1AppsNameSourcePut = <TError = HTTPValidationError,
  *         (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
  *         ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
  *         ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
- *         ``app_data_unavailable``).
+ *         ``app_data_unavailable``, ``display_assets_pending``,
+ *         ``display_assets_unavailable``).
  * @summary Start App Endpoint
  */
 export const startAppEndpointApiV1AppsNameStartPost = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
@@ -2572,7 +2573,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  *         (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
  *         ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
  *         ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
- *         ``app_data_unavailable``).
+ *         ``app_data_unavailable``, ``display_assets_pending``,
+ *         ``display_assets_unavailable``).
  * @summary Start App Endpoint
  */
 export const useStartAppEndpointApiV1AppsNameStartPost = <TError = HTTPValidationError,

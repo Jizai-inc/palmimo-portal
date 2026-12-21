@@ -18,8 +18,12 @@ from palmimo_portal.adapters.state import (
     UPDATE_STATE_FILENAME,
     JsonFileStateStore,
 )
+from palmimo_portal.core.manifest import manifest_snapshot, parse_manifest
 from palmimo_portal.core.update import IDLE_UPDATE_JOB, IDLE_UPDATE_STATE
 from palmimo_portal.ports import (
+    AppRecord,
+    AppSource,
+    AppsState,
     AuthAlreadyExistsError,
     AuthFileState,
     AuthState,
@@ -1276,3 +1280,13 @@ def test_checklist_dismissed_treats_a_corrupt_file_as_not_dismissed(tmp_path: Pa
     (tmp_path / HOME_FILENAME).write_text("{not json", encoding="utf-8")
 
     assert JsonFileStateStore(tmp_path).read_checklist_dismissed() is False
+
+
+@pytest.mark.parametrize("digest", [None, "opaque-digest-from-tool"])
+def test_app_asset_digest_survives_ledger_reload(tmp_path: Path, digest: str | None) -> None:
+    manifest = manifest_snapshot(parse_manifest('schema=1\nname="face"\ndescription="Face"\ncommand=["run"]\n'))
+    record = AppRecord(
+        "face", AppSource("zip"), 0, {}, False, None, id="zip.face", manifest=manifest, display_assets_digest=digest
+    )
+    JsonFileStateStore(tmp_path).write_apps_state(AppsState(apps={record.id: record}))
+    assert JsonFileStateStore(tmp_path).read_apps_state().apps[record.id].display_assets_digest == digest

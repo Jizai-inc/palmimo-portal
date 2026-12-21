@@ -290,7 +290,7 @@ function AppRow({
         {app.label ? <AppIdLabel id={app.id} className="truncate font-mono text-xs" /> : null}
         {app.name !== appIdNamePart(app.id) ? <p className="truncate text-xs text-muted-foreground">{app.name}</p> : null}
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{formatSourceSummary(app.source)}</p>
-        <DisplayFirmwareAlert firmware={app.display_firmware} />
+        <DisplayFirmwareAlert firmware={app.display_firmware_managed ? app.display_firmware : null} />
         <ApiErrorAlert error={rowError} />
       </div>
       <div className="flex shrink-0 flex-wrap gap-2" title={startDisabledTitle}>

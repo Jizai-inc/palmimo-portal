@@ -40,6 +40,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 from palmimo_portal.core import apps as apps_core
@@ -51,7 +52,7 @@ from palmimo_portal.core.apps import (
     resolve_subdir,
     suggest_app_name,
 )
-from palmimo_portal.core.apps_assets import ASSETS_LOCK_TIMEOUT_SECONDS, asset_source_path, stage_display_assets
+from palmimo_portal.core.apps_assets import ASSETS_LOCK_TIMEOUT_SECONDS, asset_source_path, prepare_display_assets
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
 from palmimo_portal.core.apps_zip import UPLOAD_MAX_BYTES, extract_zip_to_staging
 from palmimo_portal.core.legacy_official import is_retired_official
@@ -87,7 +88,6 @@ from palmimo_portal.ports import (
     DiskFullError,
     DiskPort,
     DisplayAssetConverterPort,
-    DisplaySyncPending,
     GitPort,
     InvalidAppDataRootError,
     InvalidManifestSourceError,
@@ -110,6 +110,10 @@ from palmimo_portal.settings import (
     DEFAULT_RUN_DIR,
     DEFAULT_SECRETS_DIR,
 )
+
+
+if TYPE_CHECKING:
+    from palmimo_portal.core.display_reconcile import DisplayReconciler
 
 
 logger = logging.getLogger("palmimo_portal")
@@ -168,6 +172,7 @@ class AppsJobContext:
     bindings_path: Path = DEFAULT_SECRETS_DIR / BINDINGS_FILENAME
     run_dir_root: Path = DEFAULT_RUN_DIR
     app_data_roots_valid: bool = True
+    display_reconcile: DisplayReconciler | None = None
 
     @property
     def app_data_port(self) -> AppDataPort:
@@ -441,7 +446,10 @@ def _read_manifest(project_dir: Path, manifest_filename: str = DEFAULT_MANIFEST_
 
     manifest = parse_manifest(manifest_path.read_text(encoding="utf-8"), read_include=read_include)
     for asset in manifest.assets.values():
-        asset_source_path(project_dir, asset.file)
+        try:
+            asset_source_path(project_dir, asset.file)
+        except OSError as error:
+            raise ManifestValidationError([f"invalid asset source {asset.file!r}: {error}"]) from error
     return replace(manifest, translations=_read_translations(project_dir, manifest_filename))
 
 
@@ -918,6 +926,8 @@ def commit_install(
     prepared: PreparedInstall,
     started: float,
     on_step: Callable[[str], None] = _no_step,
+    *,
+    on_registered: Callable[[AppRecord], None] = _no_record,
 ) -> tuple[AppsState, AppRecord]:
     """Sync, swap, and register a :class:`PreparedInstall` -- the slow half, safe to run in the background.
 
@@ -950,20 +960,13 @@ def commit_install(
         prepared.install_root,
         prepared.requires_python,
     )
-    need = stage_display_assets(
-        ctx,
-        prepared.manifest,
-        app_id,
-        prepared.project_dir,
-        prepared.staging_container,
-        had_assets=False,
-        on_step=on_step,
-    )
-    try:
+    with prepare_display_assets(ctx, prepared.manifest, prepared.project_dir, had_assets=False, on_step=on_step) as (
+        need,
+        directory,
+    ):
         on_step("swap")
         dest = ctx.app_dir(app_id)
         prepared.install_root.rename(dest)
-        on_step("register")
         job = AppJob(
             id=prepared.job_id,
             kind="install",
@@ -987,22 +990,20 @@ def commit_install(
             id=app_id,
             display_firmware=need,
         )
-        new_state = AppsState(apps={**state.apps, app_id: record})
-        return new_state, record
-    except BaseException:
-        if prepared.manifest.assets:
-            discard_install_assets(ctx, app_id)
-        raise
-
-
-def discard_install_assets(ctx: AppsJobContext, app_id: str) -> None:
-    if ctx.state is None or ctx.platform is None:
-        return
-    try:
-        with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
-            ctx.platform.uninstall_display_assets(app_id)
-    except Exception as error:
-        logger.warning("apps: failed install left display assets app=%s reason=%s", app_id, error)
+        try:
+            ctx.disk.sync_directory(dest.parent)
+            ctx.disk.sync_directory(prepared.install_root.parent)
+            on_step("register")
+            on_registered(record)
+        except Exception:
+            _reserve_display_reconcile(ctx, app_id)
+            if not _job_record_was_written(ctx, app_id, prepared.job_id):
+                dest.rename(prepared.install_root)
+                ctx.disk.sync_directory(dest.parent)
+                ctx.disk.sync_directory(prepared.install_root.parent)
+            raise
+        record = _finish_job_display_assets(ctx, record, directory, on_registered)
+        return AppsState(apps={**state.apps, app_id: record}), record
 
 
 def install_zip(
@@ -1092,6 +1093,7 @@ def update_git(
     else:
         target_source = record.source
     uncontained = False
+    swapped = False
     try:
         on_step("fetch")
         if prepared is not None:
@@ -1114,21 +1116,13 @@ def update_git(
             ctx, job_id, record.id, staging_container, layout, staging_container, requires_python
         )
 
-        need = stage_display_assets(
+        with prepare_display_assets(
             ctx,
             manifest,
-            name,
             project_dir,
-            staging_container,
             had_assets=bool(record.manifest and record.manifest.get("assets")),
             on_step=on_step,
-        )
-
-        try:
-            # Computed before the swap (the dropped set depends on the new manifest, fetched
-            # above) but only ever written at "register", after a successful swap -- a failed
-            # swap must leave the existing bindings completely intact, not partially dropped
-            # for an app whose old tree (and old manifest) is still the one running.
+        ) as (need, directory):
             dropped_bindings, dropped_params, kept_bindings = _reconcile_dropped(ctx, name, manifest, record.params)
 
             on_step("swap")
@@ -1136,101 +1130,150 @@ def update_git(
             try:
                 dest = ctx.app_dir(name)
                 trash = ctx.trash_dir / job_id
-                if dest.exists():
-                    ctx.trash_dir.mkdir(parents=True, exist_ok=True)
+                ctx.trash_dir.mkdir(parents=True, exist_ok=True)
+                had_tree = dest.exists()
+                if had_tree:
                     dest.rename(trash)
+                else:
+                    # An empty backup keeps a restarted job from mistaking the new tree for the old one.
+                    trash.mkdir()
                 try:
+                    ctx.disk.sync_directory(ctx.trash_dir)
+                    ctx.disk.sync_directory(ctx.apps_dir)
                     staging_container.rename(dest)
+                    swapped = True
                 except Exception:
-                    if trash.exists() and not dest.exists():
+                    if not dest.exists():
                         try:
-                            trash.rename(dest)
+                            _restore_app_tree(ctx, trash, dest, had_tree=had_tree)
                         except OSError:
                             logger.warning("apps: old tree could not be restored app=%s", name)
                     raise
             finally:
                 swap_lock.__exit__(None, None, None)
-        except Exception:
-            if manifest.assets or (record.manifest and record.manifest.get("assets")):
-                old_tree = ctx.app_dir(name)
-                if not old_tree.exists():
-                    old_tree = ctx.trash_dir / job_id
-                _restore_update_assets(ctx, record, old_tree, staging_container)
-            raise
-        on_step("register")
-        if dropped_bindings:
-            ctx.secrets.write_bindings(name, kept_bindings)
-            for request_name in dropped_bindings:
-                logger.info("apps: binding dropped app=%s req=%s", name, request_name)
-        for param_name in dropped_params:
-            logger.info("apps: param dropped app=%s name=%s", name, param_name)
-        if manifest.name != record.name:
-            # The id stays put (design doc 3.9): only the ledger's display name follows a
-            # rename, so an app the operator is already running/binding secrets against
-            # never has to be reinstalled just because its author renamed it upstream.
-            logger.info("apps: app renamed id=%s old=%s new=%s", record.id, record.name, manifest.name)
-        job = AppJob(
-            id=job_id,
-            kind="update",
-            state="done",
-            step="register",
-            error=None,
-            started_at=started,
-            finished_at=ctx.now(),
-            lock_generated=lock_generated,
-            dropped_bindings=dropped_bindings,
-            dropped_params=dropped_params,
-        )
-        new_record = AppRecord(
-            name=manifest.name,
-            source=replace(target_source, commit=commit),
-            installed_at=ctx.now(),
-            params={key: value for key, value in record.params.items() if key not in dropped_params},
-            autostart=record.autostart,
-            last_job=job,
-            manifest=manifest_snapshot(manifest),
-            requires_python=requires_python,
-            id=record.id,
-            display_firmware=need,
-        )
-        on_registered(new_record)
-        leftover = purge_path(ctx, trash)
-        if leftover is not None:
-            new_record = replace(
-                new_record,
-                last_job=replace(job, error=f"could not remove old app files at {leftover}"),
+            job = AppJob(
+                id=job_id,
+                kind="update",
+                state="done",
+                step="register",
+                error=None,
+                started_at=started,
+                finished_at=ctx.now(),
+                lock_generated=lock_generated,
+                dropped_bindings=dropped_bindings,
+                dropped_params=dropped_params,
             )
-            on_registered(new_record)
-        new_state = AppsState(apps={**state.apps, name: new_record})
-        return new_state, new_record
+            new_record = AppRecord(
+                name=manifest.name,
+                source=replace(target_source, commit=commit),
+                installed_at=ctx.now(),
+                params={key: value for key, value in record.params.items() if key not in dropped_params},
+                autostart=record.autostart,
+                last_job=job,
+                manifest=manifest_snapshot(manifest),
+                requires_python=requires_python,
+                id=record.id,
+                display_firmware=need,
+            )
+            try:
+                ctx.disk.sync_directory(ctx.apps_dir)
+                ctx.disk.sync_directory(staging_container.parent)
+                on_step("register")
+                on_registered(new_record)
+            except Exception:
+                if not _job_record_was_written(ctx, name, job_id):
+                    dest.rename(staging_container)
+                    _restore_app_tree(ctx, trash, dest, had_tree=had_tree)
+                    ctx.disk.sync_directory(staging_container.parent)
+                raise
+
+            if dropped_bindings:
+                ctx.secrets.write_bindings(name, kept_bindings)
+                for request_name in dropped_bindings:
+                    logger.info("apps: binding dropped app=%s req=%s", name, request_name)
+            for param_name in dropped_params:
+                logger.info("apps: param dropped app=%s name=%s", name, param_name)
+            if manifest.name != record.name:
+                logger.info("apps: app renamed id=%s old=%s new=%s", name, record.name, manifest.name)
+            new_record = _finish_job_display_assets(ctx, new_record, directory, on_registered)
+            leftover = purge_path(ctx, trash)
+            if leftover is not None:
+                new_record = _record_cleanup_warning(new_record, f"could not remove old app files at {leftover}")
+                on_registered(new_record)
+            return AppsState(apps={**state.apps, name: new_record}), new_record
     except SyncUnitContainmentError:
         # The unit may still be using the staging tree; the startup sweep removes it after
         # stopping the unit.
         uncontained = True
+        raise
+    except Exception:
+        if swapped:
+            _reserve_display_reconcile(ctx, name)
         raise
     finally:
         if not uncontained:
             purge_path(ctx, staging_container)
 
 
-def _restore_update_assets(ctx: AppsJobContext, record: AppRecord, old_tree: Path, staging: Path) -> None:
-    directory = staging / ".asset-rollback"
+def _restore_app_tree(ctx: AppsJobContext, backup: Path, dest: Path, *, had_tree: bool) -> None:
+    if had_tree:
+        backup.rename(dest)
+    else:
+        backup.rmdir()
+    ctx.disk.sync_directory(ctx.apps_dir)
+    ctx.disk.sync_directory(ctx.trash_dir)
+
+
+def _job_record_was_written(ctx: AppsJobContext, app_id: str, job_id: str) -> bool:
+    if ctx.state is None:
+        return False
+    record = ctx.state.read_apps_state().apps.get(app_id)
+    return record is not None and record.last_job is not None and record.last_job.id == job_id
+
+
+def _reserve_display_reconcile(ctx: AppsJobContext, app_id: str) -> None:
+    if ctx.display_reconcile is not None:
+        ctx.display_reconcile.request({app_id})
+
+
+def _record_cleanup_warning(record: AppRecord, warning: str) -> AppRecord:
+    assert record.last_job is not None
+    prior = record.last_job.error
+    return replace(record, last_job=replace(record.last_job, error=f"{prior}. {warning}" if prior else warning))
+
+
+def _finish_job_display_assets(
+    ctx: AppsJobContext, record: AppRecord, directory: Path | None, on_registered: Callable[[AppRecord], None]
+) -> AppRecord:
+    app_id = record.id
+    reconciler = ctx.display_reconcile
+    ticket = reconciler.begin_change(app_id) if reconciler is not None else None
+    assert directory is None or (ctx.platform is not None and ctx.state is not None)
+    if ctx.platform is None or ctx.state is None:
+        return record
     try:
-        project = resolve_subdir(old_tree, record.source.subdir)
-        manifest = (
-            manifest_from_snapshot(record.manifest)
-            if record.manifest is not None
-            else _read_manifest(project, _manifest_filename_for(record.source))
-        )
-        directory.mkdir(parents=True, exist_ok=True)
-        stage_display_assets(ctx, manifest, record.id, project, directory, had_assets=True, on_step=_no_step)
+        if directory is not None:
+            with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
+                digest = ctx.platform.replace_display_assets(app_id, directory)
+            if record.manifest and record.manifest.get("assets"):
+                if not isinstance(digest, str) or not digest:
+                    raise ValueError("invalid replacement digest")
+                updated = replace(record, display_assets_digest=digest)
+                on_registered(updated)
+                record = updated
+        elif reconciler is not None:
+            if not ctx.platform.has_display_firmware_tool():
+                return record
+            with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
+                if app_id in ctx.platform.display_assets_status().apps:
+                    ctx.platform.uninstall_display_assets(app_id)
     except Exception as error:
-        logger.warning("apps: display assets could not be restored app=%s reason=%s", record.id, error)
-        if ctx.state is not None and ctx.platform is not None:
-            try:
-                ctx.state.write_display_sync(DisplaySyncPending(True, str(error), ctx.platform.read_boot_id()))
-            except OSError:
-                logger.warning("display sync record could not be written")
+        logger.warning("apps: could not save display assets app=%s: %s", app_id, mask_authorization_lines(str(error)))
+        record = _record_cleanup_warning(record, "Face assets have not been installed yet")
+    else:
+        if reconciler is not None and ticket is not None:
+            reconciler.verified(app_id, ticket)
+    return record
 
 
 def _reconcile_dropped(
@@ -1257,7 +1300,34 @@ def delete_from_ledger(state: AppsState, name: str) -> tuple[AppsState, AppRecor
     return AppsState(apps=remaining), record
 
 
-def purge_app_files(ctx: AppsJobContext, name: str, on_step: Callable[[str], None] = _no_step) -> list[str]:
+def _remove_app_display_assets(ctx: AppsJobContext, name: str, record: AppRecord | None) -> str | None:
+    if ctx.platform is None or ctx.state is None:
+        return None
+    reconciler = ctx.display_reconcile
+    ticket = reconciler.begin_change(name) if reconciler is not None else None
+    has_assets = bool(record is not None and record.manifest and record.manifest.get("assets"))
+    try:
+        if not ctx.platform.has_display_firmware_tool():
+            return None
+        if not has_assets:
+            with ctx.state.lock_run():
+                has_assets = name in ctx.platform.display_assets_status().apps
+        if has_assets:
+            with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
+                ctx.platform.uninstall_display_assets(name)
+    except Exception as error:
+        logger.warning("apps: could not remove display assets app=%s: %s", name, mask_authorization_lines(str(error)))
+        if has_assets:
+            return f"display assets for {name}"
+    else:
+        if reconciler is not None and ticket is not None:
+            reconciler.forget(name, ticket)
+    return None
+
+
+def purge_app_files(
+    ctx: AppsJobContext, name: str, on_step: Callable[[str], None] = _no_step, *, record: AppRecord | None = None
+) -> list[str]:
     """Only failures before the app directory is detached can undo ledger removal."""
     dest = ctx.app_dir(name)
     trash: Path | None = None
@@ -1278,14 +1348,10 @@ def purge_app_files(ctx: AppsJobContext, name: str, on_step: Callable[[str], Non
                     raise
                 logger.exception("apps: could not release run lock after moving %s", dest)
 
-    if ctx.platform is not None and ctx.state is not None:
-        try:
-            with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
-                ctx.platform.uninstall_display_assets(name)
-        except Exception as error:
-            logger.warning("apps: could not uninstall display assets app=%s: %s", name, error)
-
     leftovers: list[str] = []
+    display_leftover = _remove_app_display_assets(ctx, name, record)
+    if display_leftover is not None:
+        leftovers.append(display_leftover)
 
     def cleanup(path: Path, action: Callable[[], str | None]) -> None:
         try:
@@ -1395,6 +1461,27 @@ def disk_state_checks(ctx: AppsJobContext, state: AppsState) -> tuple[Callable[[
         return layout.venv_python.exists()
 
     return manifest_exists, venv_exists
+
+
+def recover_interrupted_update_swap(ctx: AppsJobContext, state: AppsState) -> None:
+    """The old tree is authoritative until the update's job ID is committed to its record."""
+    job = state.current_job
+    app_id = state.current_job_app
+    if job is None or job.kind != "update" or app_id is None or job.step not in {"swap", "register"}:
+        return
+    record = state.apps.get(app_id)
+    if record is None or (record.last_job is not None and record.last_job.id == job.id):
+        return
+    if not job.id or Path(job.id).name != job.id or job.id in {".", ".."}:
+        return
+    old_tree = ctx.trash_dir / job.id
+    if not old_tree.is_dir() or old_tree.is_symlink():
+        return
+    had_tree = any(old_tree.iterdir())
+    live = ctx.app_dir(app_id)
+    if live.exists() or live.is_symlink():
+        live.rename(ctx.trash_dir / ctx.new_id())
+    _restore_app_tree(ctx, old_tree, live, had_tree=had_tree)
 
 
 def cleanup_staging_and_trash(ctx: AppsJobContext) -> list[str]:

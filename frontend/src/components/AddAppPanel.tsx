@@ -78,10 +78,14 @@ export function AddAppPanel({
   const { data: appsData, error: appsError } = useListAppsApiV1AppsGet();
   const appRunning = (appsError ? [] : appsData?.apps ?? []).some((app) => ["running", "starting", "stopping"].includes(app.status));
 
+  function finishInstall(job?: AppJobInfo) {
+    setInstallJob(null);
+    if (job) onInstalled(job.app_id);
+  }
+
   function handleJobDone(job: AppJobInfo) {
     void refreshAppQueries(queryClient);
-    setInstallJob(null);
-    onInstalled(job.app_id);
+    if (!job.error) finishInstall(job);
   }
 
   const startInstallJob = onInstallStarted ?? ((jobId: string, displayName: string) => setInstallJob({ jobId, name: displayName }));
@@ -105,7 +109,7 @@ export function AddAppPanel({
       <AppJobDialog
         jobId={installJob?.jobId ?? null}
         title={t("appAdd.installingTitle", { name: installJob?.name ?? "" })}
-        onClose={() => setInstallJob(null)}
+        onClose={finishInstall}
         onDone={handleJobDone}
       />
     </div>

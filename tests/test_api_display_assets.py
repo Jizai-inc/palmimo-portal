@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import FastAPI
+from starlette.datastructures import UploadFile
 from starlette.testclient import TestClient
 
 from palmimo_portal.adapters.display_previews import DisplayAssetPreviews
@@ -23,7 +25,12 @@ from palmimo_portal.ports import (
     StandardAssetStatus,
 )
 from palmimo_portal.settings import Settings
-from palmimo_portal.testing.fakes import FakeAdapterBundle, FakeDisplaySyncService, FakePlatformPort
+from palmimo_portal.testing.fakes import (
+    FakeAdapterBundle,
+    FakeDisplayAssetPreviews,
+    FakeDisplaySyncService,
+    FakePlatformPort,
+)
 from tests.conftest import CSRF_HEADERS as HEADERS
 from tests.conftest import login_session
 
@@ -77,6 +84,22 @@ def _preview(client: TestClient, name: str = "happy") -> dict:
     response = client.post(f"{BASE}/standard/{name}/preview", files={"file": ("face.gif", b"source")}, headers=HEADERS)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_fake_preview_leaves_existing_preview_directory_untouched(client: TestClient, settings: Settings) -> None:
+    directory = settings.state_dir / "display-assets"
+    directory.mkdir(parents=True)
+    existing = directory / "existing.bin"
+    existing.write_bytes(b"existing preview")
+
+    token = _preview(client)["token"]
+    assert client.put(f"{BASE}/standard/happy", json={"token": token}, headers=HEADERS).status_code == 200
+    source = client.get(f"{BASE}/standard/happy/source", params={"variant": "override"})
+
+    assert source.status_code == 200
+    assert source.content == b"source"
+    assert list(directory.iterdir()) == [existing]
+    assert existing.read_bytes() == b"existing preview"
 
 
 @pytest.mark.parametrize("operation", ["put", "delete"])
@@ -138,10 +161,12 @@ def test_preview_put_roundtrip_uses_converted_asset_and_consumes_token(
     assert preview["crc32"] == "12345678"
     assert preview["capacity"]["ok"] is True
     captured = []
+    previews = adapters.display_previews
+    assert isinstance(previews, FakeDisplayAssetPreviews)
 
     def save(name: str, path: Path | None) -> None:
         assert name == "happy" and path is not None
-        captured.append(path.read_bytes())
+        captured.append(previews.read_bytes(path))
 
     monkeypatch.setattr(adapters.platform, "override_display_asset", save)
     response = client.put(f"{BASE}/standard/happy", json={"token": preview["token"]}, headers=HEADERS)
@@ -276,6 +301,43 @@ def test_oversized_upload_is_rejected_before_conversion(client: TestClient, adap
     assert adapters.asset_converter.convert_calls == []
 
 
+@pytest.mark.parametrize("multiple", [False, True])
+async def test_preview_bounds_temporary_uploads_without_content_length(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch, multiple: bool
+) -> None:
+    limit = 16 * 1024 * 1024
+    first_size = 2 * 1024 * 1024 if multiple else limit + 1
+    files = [("file", ("one.gif", b"x" * first_size))]
+    if multiple:
+        files.append(("file", ("two.gif", b"x" * first_size)))
+    encoded = client.build_request("POST", f"{BASE}/standard/happy/preview", files=files, headers=HEADERS)
+    headers = encoded.headers.copy()
+    del headers["content-length"]
+    written = 0
+    write = UploadFile.write
+
+    async def track_write(file: UploadFile, data: bytes) -> None:
+        nonlocal written
+        before = file.file.tell()
+        await write(file, data)
+        written += file.file.tell() - before
+
+    async def chunks() -> AsyncIterator[bytes]:
+        assert isinstance(encoded.stream, httpx.SyncByteStream)
+        for part in encoded.stream:
+            for offset in range(0, len(part), 64 * 1024):
+                yield part[offset : offset + 64 * 1024]
+
+    monkeypatch.setattr(UploadFile, "write", track_write)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as streaming:
+        response = await streaming.post(encoded.url, headers=headers, content=chunks())
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "display_asset_invalid"
+    assert written <= (first_size if multiple else limit)
+    assert adapters.asset_converter.convert_calls == []
+
+
 @pytest.mark.parametrize("stage", ["status", "override"])
 def test_tool_failure_after_name_validation_returns_500(
     client: TestClient, adapters: FakeAdapterBundle, stage: str, monkeypatch: pytest.MonkeyPatch
@@ -407,13 +469,8 @@ def test_status_reports_running_only_while_sync_is_active(
 def test_asset_mutations_use_shared_sync_without_reacquiring_locks(
     client: TestClient, adapters: FakeAdapterBundle, app: FastAPI, operation: str
 ) -> None:
-    class LockingSyncService(FakeDisplaySyncService):
-        def sync(self) -> DisplaySyncResult:
-            with self.state.lock_apps(), self.state.lock_run():
-                return self.sync_locked()
-
     platform = FakePlatformPort(display_sync_result=DisplaySyncResult("busy", (), (), "occupied"))
-    app.state.display_sync = LockingSyncService(platform, adapters.state)
+    app.state.display_sync = FakeDisplaySyncService(platform, adapters.state)
     if operation == "put":
         token = _preview(client)["token"]
         response = client.put(f"{BASE}/standard/happy", json={"token": token}, headers=HEADERS)
@@ -533,14 +590,36 @@ def test_standard_source_requires_an_explicit_supported_variant(client: TestClie
     assert client.get(f"{BASE}/standard/happy/source", params=params).status_code == 422
 
 
+@pytest.mark.parametrize(
+    "path",
+    [f"{BASE}/standard/happy/source?variant=default", "/api/v1/apps/zip.small/assets/wave/source"],
+)
+def test_asset_sources_require_session_header_even_with_cookie(client: TestClient, path: str) -> None:
+    assert client.cookies
+    del client.headers["X-Palmimo-Session"]
+
+    response = client.get(path)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "not_authenticated"
+
+
+@pytest.fixture
+def disk_previews(
+    app: FastAPI, adapters: FakeAdapterBundle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> DisplayAssetPreviews:
+    store = DisplayAssetPreviews(tmp_path / "previews", adapters.asset_converter, adapters.clock.monotonic)
+    monkeypatch.setattr(app.state, "adapters", replace(app.state.adapters, display_previews=store))
+    return store
+
+
 @pytest.mark.parametrize("name", ["happy", "retired"])
 def test_reset_and_orphan_deletion_remove_saved_original(
-    client: TestClient, adapters: FakeAdapterBundle, name: str
+    client: TestClient, disk_previews: DisplayAssetPreviews, name: str
 ) -> None:
     token = _preview(client)["token"]
     assert client.put(f"{BASE}/standard/happy", json={"token": token}, headers=HEADERS).status_code == 200
-    assert isinstance(adapters.display_previews, DisplayAssetPreviews)
-    originals = adapters.display_previews.originals
+    originals = disk_previews.originals
     if name == "retired":
         (originals / "happy.gif").rename(originals / "retired.gif")
     assert (originals / f"{name}.gif").read_bytes() == b"source"
@@ -551,7 +630,7 @@ def test_reset_and_orphan_deletion_remove_saved_original(
 
 
 def test_replacement_updates_original_and_removes_previous_extension(
-    client: TestClient, adapters: FakeAdapterBundle
+    client: TestClient, disk_previews: DisplayAssetPreviews
 ) -> None:
     for filename, content in [("a.gif", b"first"), ("a.png", b"second")]:
         response = client.post(f"{BASE}/standard/happy/preview", files={"file": (filename, content)}, headers=HEADERS)
@@ -560,14 +639,16 @@ def test_replacement_updates_original_and_removes_previous_extension(
             client.put(f"{BASE}/standard/happy", json={"token": response.json()["token"]}, headers=HEADERS).status_code
             == 200
         )
-    assert isinstance(adapters.display_previews, DisplayAssetPreviews)
-    originals = adapters.display_previews.originals
+    originals = disk_previews.originals
     assert sorted(path.name for path in originals.iterdir()) == ["happy.png"]
     assert (originals / "happy.png").read_bytes() == b"second"
 
 
 def test_failed_override_preserves_previous_original(
-    client: TestClient, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    disk_previews: DisplayAssetPreviews,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     first = _preview(client)["token"]
     assert client.put(f"{BASE}/standard/happy", json={"token": first}, headers=HEADERS).status_code == 200
@@ -580,12 +661,16 @@ def test_failed_override_preserves_previous_original(
 
     monkeypatch.setattr(adapters.platform, "override_display_asset", fail)
     assert client.put(f"{BASE}/standard/happy", json={"token": replacement}, headers=HEADERS).status_code == 500
-    assert adapters.display_previews.read_original("happy") == (b"source", "image/gif")
+    assert disk_previews.read_original("happy") == (b"source", "image/gif")
 
 
 @pytest.mark.parametrize("stage", ["prepare", "commit"])
 def test_original_storage_failure_preserves_saved_state_or_schedules_sync(
-    client: TestClient, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch, stage: str
+    client: TestClient,
+    adapters: FakeAdapterBundle,
+    disk_previews: DisplayAssetPreviews,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
 ) -> None:
     from contextlib import contextmanager
 
@@ -604,11 +689,75 @@ def test_original_storage_failure_preserves_saved_state_or_schedules_sync(
         yield
         raise OSError("rename failed")
 
-    monkeypatch.setattr(adapters.display_previews, "save_original", fail)
+    monkeypatch.setattr(disk_previews, "save_original", fail)
     response = client.put(f"{BASE}/standard/happy", json={"token": replacement}, headers=HEADERS)
     assert response.status_code == 500
     assert len(adapters.platform.override_display_asset_calls) == (0 if stage == "prepare" else 1)
     assert adapters.platform.sync_display_assets_calls == ([] if stage == "prepare" else [None])
-    assert adapters.display_previews.read_original("happy") == (
-        (b"source", "image/gif") if stage == "prepare" else None
-    )
+    assert disk_previews.read_original("happy") == ((b"source", "image/gif") if stage == "prepare" else None)
+
+
+@pytest.mark.parametrize("uninstall_fails", [False, True])
+def test_manual_sync_queues_orphan_cleanup_and_runs_only_flash_sync_in_request(
+    client: TestClient,
+    app: FastAPI,
+    adapters: FakeAdapterBundle,
+    monkeypatch: pytest.MonkeyPatch,
+    uninstall_fails: bool,
+) -> None:
+    actions: list[str] = []
+    original_uninstall = adapters.platform.uninstall_display_assets
+
+    def uninstall(app_id: str) -> None:
+        actions.append(app_id)
+        if uninstall_fails:
+            raise DisplayToolError("busy orphan")
+        original_uninstall(app_id)
+
+    def sync(app_id: str | None) -> DisplaySyncResult:
+        assert app_id is None
+        actions.append("sync")
+        return DisplaySyncResult("synced", (), (), None)
+
+    monkeypatch.setattr(adapters.platform, "uninstall_display_assets", uninstall)
+    monkeypatch.setattr(adapters.platform, "sync_display_assets", sync)
+    result = client.post(f"{BASE}/sync", headers=HEADERS)
+    assert result.status_code == 200
+    assert actions == ["sync"]
+    app.state.periodic_scheduler.tick()
+    assert actions == ["sync", "zip.small"]
+    assert ("zip.small" in adapters.platform.display_assets.apps) is uninstall_fails
+    assert adapters.state.read_display_sync() is None
+
+
+def test_put_reports_capacity_conflict_from_the_tool(
+    client: TestClient, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def capacity_error(name: str, path: Path | None) -> None:
+        raise DisplayToolError("store filled after preview", short_by=4096)
+
+    first = _preview(client)["token"]
+    assert client.put(f"{BASE}/standard/happy", json={"token": first}, headers=HEADERS).status_code == 200
+    replacement = client.post(
+        f"{BASE}/standard/happy/preview", files={"file": ("new.png", b"new")}, headers=HEADERS
+    ).json()["token"]
+    monkeypatch.setattr(adapters.platform, "override_display_asset", capacity_error)
+    response = client.put(f"{BASE}/standard/happy", json={"token": replacement}, headers=HEADERS)
+    assert response.status_code == 409
+    assert response.json()["error"] == {"code": "display_capacity_exceeded", "params": {"short_by": 4096}}
+    original = client.get(f"{BASE}/standard/happy/source", params={"variant": "override"})
+    assert original.status_code == 200
+    assert original.content == b"source"
+
+
+def test_display_sync_reason_requires_full_session(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle
+) -> None:
+    adapters.state.write_display_sync(DisplaySyncPending(True, "/private/tool/details", None))
+    assert client.get("/api/v1/system/status").json()["display_sync"]["reason"] == "/private/tool/details"
+    with TestClient(app) as anonymous:
+        assert anonymous.get("/api/v1/system/status").json()["display_sync"] == {
+            "pending": True,
+            "running": False,
+            "reason": None,
+        }

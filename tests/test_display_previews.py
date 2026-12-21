@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from palmimo_portal.adapters.display_previews import DisplayAssetPreviews
 from palmimo_portal.core.apps_assets import DisplayAssetConversionError
+from palmimo_portal.ports import DisplayAssetConversion, DisplayBusyError
 from palmimo_portal.testing.fakes import FakeClockPort, FakeDisplayAssetConverterPort
 
 
@@ -140,3 +142,63 @@ def test_restart_removes_legacy_preview_files_without_deleting_originals(tmp_pat
 
     assert not legacy.exists()
     assert store.read_original("happy") == (b"saved", "application/json")
+
+
+def test_preview_allows_only_two_concurrent_conversions(tmp_path: Path) -> None:
+    both_entered = threading.Event()
+    release = threading.Event()
+    lock = threading.Lock()
+    active = peak = 0
+
+    class Converter(FakeDisplayAssetConverterPort):
+        def convert(self, src: Path, dst: Path) -> DisplayAssetConversion:
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                if active == 2:
+                    both_entered.set()
+                wait = active <= 2
+            try:
+                if wait:
+                    assert release.wait(5)
+                return super().convert(src, dst)
+            finally:
+                with lock:
+                    active -= 1
+
+    store = DisplayAssetPreviews(tmp_path / "previews", Converter())
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        first = [pool.submit(store.create, "happy", b"source", ".json") for _ in range(2)]
+        try:
+            assert both_entered.wait(2)
+            with pytest.raises(DisplayBusyError):
+                pool.submit(store.create, "happy", b"source", ".json").result(timeout=2)
+        finally:
+            release.set()
+        for future in first:
+            assert future.result(timeout=2).conversion.ok
+    assert peak == 2
+    assert store.create("happy", b"source", ".json").conversion.ok
+
+
+def test_preview_unlink_failure_does_not_block_new_previews(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = FakeClockPort()
+    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort(), clock.monotonic)
+    expired = store.create("happy", b"source", ".json")
+    unlink = Path.unlink
+
+    def fail_expired_file(path: Path, missing_ok: bool = False) -> None:
+        if path == expired.path:
+            raise PermissionError("preview cannot be removed")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", fail_expired_file)
+    clock.monotonic_value = 600
+    next_preview = store.create("happy", b"next", ".json")
+
+    assert not expired.source_path.exists()
+    with store.open("happy", expired.token) as opened:
+        assert opened is None
+    with store.open("happy", next_preview.token) as opened:
+        assert opened == next_preview

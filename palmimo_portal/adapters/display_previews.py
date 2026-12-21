@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import secrets
@@ -20,8 +21,11 @@ from palmimo_portal.ports import (
     PREVIEW_TTL_SECONDS,
     DisplayAssetConverterPort,
     DisplayAssetPreview,
+    DisplayBusyError,
 )
 
+
+logger = logging.getLogger("palmimo_portal")
 
 _MAX_PREVIEWS = 8
 _MAX_PREVIEW_BYTES = 64 * 1024 * 1024
@@ -42,6 +46,9 @@ class DisplayAssetPreviews:
     initialize: bool = True
     _entries: dict[str, _PreviewEntry] = field(default_factory=dict, init=False)
     _lock: threading.Condition = field(default_factory=threading.Condition, init=False)
+    _conversion_slots: threading.BoundedSemaphore = field(
+        default_factory=lambda: threading.BoundedSemaphore(2), init=False
+    )
     _initialized: bool = field(default=False, init=False)
     _leased: dict[str, int] = field(default_factory=dict, init=False)
 
@@ -73,6 +80,14 @@ class DisplayAssetPreviews:
         suffix = suffix.lower()
         if suffix not in DISPLAY_ASSET_SOURCE_MEDIA_TYPES:
             raise ValueError("unsupported source extension")
+        if not self._conversion_slots.acquire(blocking=False):
+            raise DisplayBusyError()
+        try:
+            return self._create(name, content, suffix)
+        finally:
+            self._conversion_slots.release()
+
+    def _create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
         with self._lock:
             self._prepare()
             self._sweep(self.monotonic())
@@ -210,8 +225,10 @@ class DisplayAssetPreviews:
     def _delete(self, token: str) -> None:
         if token in self._leased:
             return
-        entry = self._entries.get(token)
+        entry = self._entries.pop(token, None)
         if entry is not None:
-            entry.preview.path.unlink(missing_ok=True)
-            entry.preview.source_path.unlink(missing_ok=True)
-            del self._entries[token]
+            for path in (entry.preview.path, entry.preview.source_path):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    logger.exception("could not remove preview file %s", path)

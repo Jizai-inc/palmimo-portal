@@ -1656,7 +1656,7 @@ def put_autostart(
             return with_default_app(current, name)
         return replace(current, apps={**current.apps, name: replace(latest, autostart=False)})
 
-    new_state = state_store.update_apps_state(update)
+    new_state = runner.with_finished_job(state_store.update_apps_state(update))
     new_record = new_state.apps[name]
     logger.info("autostart: toggled name=%s enabled=%s", name, body.enabled)
     return _detail(new_record, new_state, ctx, secrets, app_unit, deps, _request_host(request))
@@ -1758,7 +1758,7 @@ def put_source(
             },
         )
 
-    new_state = state_store.update_apps_state(update)
+    new_state = runner.with_finished_job(state_store.update_apps_state(update))
     new_record = new_state.apps[name]
     return _detail(new_record, new_state, ctx, secrets, app_unit, deps, _request_host(request))
 

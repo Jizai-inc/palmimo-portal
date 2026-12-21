@@ -478,10 +478,14 @@ def _start_app_locked(
     confirm_display_firmware_switch: bool = False,
 ) -> str | None:
     on_step("precheck")
+    try:
+        state = deps.apps_job_ctx.start_jobs.recover_locked(deps.state, deps.now)
+    except OSError as error:
+        raise AppJobInProgressStartError() from error
     plan = _plan_start(
         deps,
         name,
-        deps.state.read_apps_state(),
+        state,
         host=host,
         origin=origin,
         confirm_display_firmware_switch=confirm_display_firmware_switch,

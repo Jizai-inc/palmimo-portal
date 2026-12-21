@@ -97,11 +97,15 @@ def _read_regular(path: Path, limit: int | None = None, *, root: Path | None = N
 
 @dataclass
 class AppEnvironment:
-    def read_project_asset(self, project_dir: Path, path: str, limit: int, *, root: Path | None = None) -> bytes:
+    def read_project_asset(
+        self, project_dir: Path, path: str, limit: int, *, root: Path | None = None, max_size: int | None = None
+    ) -> bytes:
         missing = f"asset source {path!r} must be an existing regular file"
         try:
             validate_asset_path(path)
             with _open_regular(project_dir / path, root=project_dir if root is None else root) as stream:
+                if max_size is not None and os.fstat(stream.fileno()).st_size > max_size:
+                    raise ValueError("file exceeds size limit")
                 return stream.read(limit)
         except OSError as error:
             if isinstance(error, _SymlinkDirectoryError) or error.errno == errno.ELOOP:

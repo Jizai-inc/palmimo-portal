@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import secrets
 import shutil
 import threading
@@ -23,8 +24,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
-from palmimo_portal.adapters.display_assets import AppEnvironment
+from palmimo_portal.core.apps_assets import MissingDisplayAssetError
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
+from palmimo_portal.core.manifest import ManifestValidationError, validate_asset_path
 from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
 from palmimo_portal.core.secrets import normalize_host_owner, validate_secret_name, validate_secret_value
 from palmimo_portal.core.sshkey import fingerprint_key, parse_authorized_key
@@ -39,6 +41,7 @@ from palmimo_portal.core.telemetry_files import (
 from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MAX_BYTES,
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     IDENTITY_UNAVAILABLE,
     PREVIEW_TTL_SECONDS,
@@ -772,11 +775,36 @@ class FakePlatformPort(PlatformPort):
 
 
 @dataclass
-class FakeAppEnvironmentPort(AppEnvironment, AppEnvironmentPort):
+class FakeAppEnvironmentPort(AppEnvironmentPort):
     display_firmware_need: DisplayFirmwareNeed = "none"
     needs: dict[Path, DisplayFirmwareNeed] = field(default_factory=dict)
     calls: list[Path] = field(default_factory=list)
     asset_sources: dict[tuple[Path, str], tuple[bytes, str]] = field(default_factory=dict)
+
+    def read_project_asset(
+        self, project_dir: Path, path: str, limit: int, *, root: Path | None = None, max_size: int | None = None
+    ) -> bytes:
+        try:
+            file = project_dir / validate_asset_path(path)
+            current = project_dir if root is None else root
+            for part in file.relative_to(current).parts:
+                current /= part
+                if current.is_symlink():
+                    raise ValueError("asset paths cannot follow symlinks")
+            if not file.is_file():
+                raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"])
+            with file.open("rb") as stream:
+                if max_size is not None and os.fstat(stream.fileno()).st_size > max_size:
+                    raise ValueError("file exceeds size limit")
+                return stream.read(limit)
+        except ValueError as error:
+            raise ManifestValidationError([f"invalid asset source {path!r}: {error}"]) from error
+
+    def copy_project_asset(self, project_dir: Path, path: str, target: Path, *, root: Path | None = None) -> None:
+        data = self.read_project_asset(
+            project_dir, path, DISPLAY_ASSET_SOURCE_MAX_BYTES, root=root, max_size=DISPLAY_ASSET_SOURCE_MAX_BYTES
+        )
+        target.write_bytes(data)
 
     def read_asset_source(self, project_dir: Path, path: str, *, root: Path | None = None) -> tuple[bytes, str] | None:
         return self.asset_sources.get((project_dir, path))

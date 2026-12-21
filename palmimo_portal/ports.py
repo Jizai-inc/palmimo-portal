@@ -1901,8 +1901,10 @@ class DisplaySyncPort(Protocol):
 
 
 class AppEnvironmentPort(Protocol):
-    def read_project_asset(self, project_dir: Path, path: str, limit: int, *, root: Path | None = None) -> bytes:
-        """Read at most limit bytes. A zero limit only verifies the file can be opened."""
+    def read_project_asset(
+        self, project_dir: Path, path: str, limit: int, *, root: Path | None = None, max_size: int | None = None
+    ) -> bytes:
+        """Read at most limit bytes and enforce max_size on the opened file, even at a zero limit."""
         ...
 
     def copy_project_asset(self, project_dir: Path, path: str, target: Path, *, root: Path | None = None) -> None: ...

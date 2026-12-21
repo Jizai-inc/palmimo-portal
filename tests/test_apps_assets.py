@@ -1400,8 +1400,12 @@ def test_reconcile_leaves_unreadable_inputs_pending(
             raise OSError(errno.EIO, "read error")
         return original_open(path, flags, *args, **kwargs)
 
+    environment = AppEnvironment()
     if unreadable == "source":
         monkeypatch.setattr(os, "open", open_asset)
+        monkeypatch.setattr(
+            environment, "read_display_firmware_need", adapters.app_environment.read_display_firmware_need
+        )
     else:
 
         def stat(path: Path, **kwargs: Any) -> Any:
@@ -1410,7 +1414,7 @@ def test_reconcile_leaves_unreadable_inputs_pending(
             return original_stat(path, **kwargs)
 
         monkeypatch.setattr(Path, "stat", stat)
-        ctx = replace(ctx, app_environment=AppEnvironment())
+    ctx = replace(ctx, app_environment=environment)
     reconciler = asset_app.state.display_reconcile
     reconciler.reconcile(ctx, {APP_ID})
     assert reconciler.state_of(APP_ID).state == "pending"
@@ -1626,6 +1630,7 @@ def test_manifest_validation_reports_an_unreadable_asset_source(env: AssetEnv, m
     import errno
     import os
 
+    from palmimo_portal.adapters.display_assets import AppEnvironment
     from palmimo_portal.core.manifest import ManifestValidationError
 
     ctx, _, _ = env
@@ -1638,4 +1643,47 @@ def test_manifest_validation_reports_an_unreadable_asset_source(env: AssetEnv, m
 
     monkeypatch.setattr(os, "open", unreadable)
     with pytest.raises(ManifestValidationError, match="cannot read asset"):
-        prepare_install_zip(ctx, archive())
+        prepare_install_zip(replace(ctx, app_environment=AppEnvironment()), archive())
+
+
+@pytest.mark.parametrize("problem", ["oversized", "subdir_symlink"])
+@pytest.mark.parametrize("operation", ["install", "update"])
+def test_git_asset_source_is_rejected_during_manifest_validation(
+    env: AssetEnv, monkeypatch: pytest.MonkeyPatch, problem: str, operation: str
+) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+    from palmimo_portal.core.manifest import ManifestValidationError
+
+    ctx, adapters, _ = env
+    environment = AppEnvironment()
+    monkeypatch.setattr(environment, "read_display_firmware_need", adapters.app_environment.read_display_firmware_need)
+    ctx = replace(ctx, app_environment=environment)
+    runner = AppsJobRunner(adapters.state, ctx, adapters.app_unit, run_in_thread=False)
+    url = "https://example.com/repo"
+    invalid = operation == "install"
+
+    def seed(dest: Path, _: str, ref: str, ref_kind: str) -> None:
+        project = dest / ("real" if invalid and problem == "subdir_symlink" else "project")
+        project.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
+            zipped.extractall(project)
+        if invalid and problem == "subdir_symlink":
+            (dest / "project").symlink_to(project, target_is_directory=True)
+        if invalid and problem == "oversized":
+            with (project / "welcome.json").open("wb") as source:
+                source.truncate(16 * 1024 * 1024 + 1)
+
+    adapters.git.on_clone = seed
+    reason = "file exceeds size limit" if problem == "oversized" else "asset paths cannot follow symlinks"
+    if operation == "install":
+        with pytest.raises(ManifestValidationError, match=reason):
+            prepare_install_git(ctx, url=url, ref="main", ref_kind="branch", subdir="project")
+    else:
+        prepared = prepare_install_git(ctx, url=url, ref="main", ref_kind="branch", subdir="project")
+        assert runner.start_install(prepared).state == "done"
+        [app_id] = adapters.state.read_apps_state().apps
+        invalid = True
+        job = runner.start_update(app_id)
+        assert job.state == "failed" and job.error_code == "manifest_invalid"
+        assert job.step == "validate"
+        assert job.error is not None and reason in job.error

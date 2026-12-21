@@ -155,6 +155,11 @@ class AppsJobRunner:
     def _acquire_lock(self) -> contextlib.AbstractContextManager[None]:
         lock_cm = self._state.lock_apps()
         lock_cm.__enter__()
+        try:
+            self._ctx.start_jobs.recover_locked(self._state, self._ctx.now)
+        except BaseException:
+            lock_cm.__exit__(None, None, None)
+            raise
         return lock_cm
 
     def _spawn(self, run: Callable[[], None], lock_cm: contextlib.AbstractContextManager[None]) -> None:
@@ -274,7 +279,7 @@ class AppsJobRunner:
 
     def preflight_update(self, name: str) -> None:
         with self._state.lock_apps():
-            state = self._state.read_apps_state()
+            state = self._ctx.start_jobs.recover_locked(self._state, self._ctx.now)
             if state.current_job is not None:
                 raise AppsLockTimeoutError("an app job is already in progress")
             active = self._app_unit.list_active_app_units()

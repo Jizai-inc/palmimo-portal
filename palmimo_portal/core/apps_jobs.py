@@ -54,6 +54,7 @@ from palmimo_portal.core.apps import (
 )
 from palmimo_portal.core.apps_assets import ASSETS_LOCK_TIMEOUT_SECONDS, prepare_display_assets
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
+from palmimo_portal.core.apps_start_state import StartJobState
 from palmimo_portal.core.apps_zip import UPLOAD_MAX_BYTES, extract_zip_to_staging
 from palmimo_portal.core.legacy_official import is_retired_official
 from palmimo_portal.core.manifest import (
@@ -74,6 +75,7 @@ from palmimo_portal.core.public_catalog import (
 )
 from palmimo_portal.core.secrets import mask_authorization_lines
 from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MAX_BYTES,
     AppDataPort,
     AppEnvironmentPort,
     AppExistsError,
@@ -173,6 +175,7 @@ class AppsJobContext:
     run_dir_root: Path = DEFAULT_RUN_DIR
     app_data_roots_valid: bool = True
     display_reconcile: DisplayReconciler | None = None
+    start_jobs: StartJobState = field(default_factory=StartJobState)
 
     @property
     def app_data_port(self) -> AppDataPort:
@@ -454,7 +457,9 @@ def _read_manifest(
     for asset in manifest.assets.values():
         assert app_environment is not None
         try:
-            app_environment.read_project_asset(project_dir, asset.file, 0, root=source_root)
+            app_environment.read_project_asset(
+                project_dir, asset.file, 0, root=source_root, max_size=DISPLAY_ASSET_SOURCE_MAX_BYTES
+            )
         except OSError as error:
             raise ManifestValidationError([f"invalid asset source {asset.file!r}: {error}"]) from error
     return replace(manifest, translations=_read_translations(project_dir, manifest_filename))
@@ -779,7 +784,12 @@ def preview_git(
             dest=staging_container,
         )
         project_dir = resolve_subdir(staging_container, subdir)
-        manifest = _read_manifest(project_dir, resolved_manifest, app_environment=ctx.app_environment)
+        manifest = _read_manifest(
+            staging_container / (subdir or ""),
+            resolved_manifest,
+            app_environment=ctx.app_environment,
+            source_root=staging_container,
+        )
         _check_pyproject(project_dir)
         return manifest
     finally:
@@ -916,7 +926,12 @@ def _prepare_install_git_source(ctx: AppsJobContext, source: AppSource, job_id: 
     try:
         commit = _clone_app_source(ctx, source, staging_container)
         project_dir = resolve_subdir(staging_container, source.subdir)
-        manifest = _read_manifest(project_dir, resolved_manifest, app_environment=ctx.app_environment)
+        manifest = _read_manifest(
+            staging_container / (source.subdir or ""),
+            resolved_manifest,
+            app_environment=ctx.app_environment,
+            source_root=staging_container,
+        )
         _check_pyproject(project_dir)
     except BaseException:
         purge_path(ctx, staging_container)
@@ -1120,7 +1135,10 @@ def update_git(
         on_step("validate")
         project_dir = resolve_subdir(staging_container, target_source.subdir)
         manifest = _read_manifest(
-            project_dir, _manifest_filename_for(target_source), app_environment=ctx.app_environment
+            staging_container / (target_source.subdir or ""),
+            _manifest_filename_for(target_source),
+            app_environment=ctx.app_environment,
+            source_root=staging_container,
         )
         _check_pyproject(project_dir)
         requires_python = _read_requires_python(project_dir)

@@ -126,6 +126,7 @@ export * from './standardAssetInfoDefaultKind';
 export * from './standardAssetInfoKind';
 export * from './standardAssetInfoTranslations';
 export * from './standardAssetsResponse';
+export * from './startRequest';
 export * from './statusResponse';
 export * from './stopResponse';
 export * from './systemStatus';

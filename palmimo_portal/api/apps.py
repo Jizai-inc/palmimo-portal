@@ -53,6 +53,7 @@ from pydantic import (
     Field,
     GetJsonSchemaHandler,
     SerializerFunctionWrapHandler,
+    StrictBool,
     ValidationError,
     field_validator,
     model_serializer,
@@ -114,6 +115,7 @@ from palmimo_portal.core.apps_start import (
     AppStartError,
     DisplayAssetsPendingError,
     DisplayAssetsUnavailableError,
+    DisplayFirmwareSwitchUnconfirmedError,
     DisplayRecoveryPendingError,
     EnvUnboundError,
     ManifestInvalidError,
@@ -133,6 +135,7 @@ from palmimo_portal.core.apps_start import (
     stop_app,
     with_default_app,
 )
+from palmimo_portal.core.apps_start_job import StartJobRunner
 from palmimo_portal.core.apps_zip import UPLOAD_MAX_BYTES
 from palmimo_portal.core.display_reconcile import FailureKind
 from palmimo_portal.core.legacy_official import is_retired_official, legacy_official
@@ -244,6 +247,8 @@ def _raise_for_start_error(error: Exception) -> NoReturn:
     `tests/test_i18n_parity.py`'s static scan of `PortalError(...)` call
     sites can find it -- see that test's module docstring.
     """
+    if isinstance(error, DisplayFirmwareSwitchUnconfirmedError):
+        raise PortalError(409, "display_firmware_switch_unconfirmed") from error
     if isinstance(error, DisplayAssetsPendingError):
         raise PortalError(409, "display_assets_pending") from error
     if isinstance(error, DisplayAssetsUnavailableError):
@@ -587,6 +592,10 @@ class SourceUpdateRequest(BaseModel):
             raise ValueError(str(error)) from error
 
 
+class StartRequest(BaseModel):
+    confirm_display_firmware_switch: StrictBool = False
+
+
 class StopResponse(BaseModel):
     status: Literal["stopping"]
 
@@ -638,7 +647,11 @@ def _ensure_no_platform_update_in_progress(state_store: StateStore) -> None:
         raise PortalError(409, "platform_update_in_progress")
 
 
-def _ensure_no_app_job_in_progress(state: AppsState, name: str) -> None:
+def _start_job_runner(request: Request) -> StartJobRunner:
+    return cast(StartJobRunner, request.app.state.start_job_runner)
+
+
+def _ensure_no_app_job_in_progress(state: AppsState, name: str, runner: StartJobRunner) -> None:
     """Refuse a settings write (params/autostart/source-ref) for ``name`` while its own install/update/delete job is running.
 
     An install/update job completion merges the freshly re-read record back in (see
@@ -647,7 +660,7 @@ def _ensure_no_app_job_in_progress(state: AppsState, name: str) -> None:
     :class:`~palmimo_portal.core.apps_start.AppJobInProgressStartError`'s same ``current_job_app``
     check for starting an app.
     """
-    if state.current_job_app == name:
+    if runner.with_finished_job(state).current_job_app == name:
         raise PortalError(409, "app_job_in_progress")
 
 
@@ -1033,7 +1046,7 @@ def list_apps(
 ) -> AppsListResponse:
     """List every installed app (plus an in-flight install with no ledger entry yet) and its status."""
     _ensure_not_corrupt(state_store)
-    state = state_store.read_apps_state()
+    state = _start_job_runner(request).current_state()
     host = _request_host(request)
     registered = _registered_secret_names(deps.apps_job_ctx.secrets)
     summaries = [_summary(record, state, app_unit, deps, host, registered) for _, record in sorted(state.apps.items())]
@@ -1242,10 +1255,10 @@ def install_public(
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: str, state_store: StateStore = Depends(get_state_store)) -> AppJobInfo:
+def get_job(job_id: str, request: Request, state_store: StateStore = Depends(get_state_store)) -> AppJobInfo:
     """Look up one install/update/delete job by id: in flight (``current_job``) or finished (an app's ``last_job``)."""
     _ensure_not_corrupt(state_store)
-    state = state_store.read_apps_state()
+    state = _start_job_runner(request).current_state()
     if state.current_job is not None and state.current_job.id == job_id:
         return _job_info(state.current_job, state.current_job_app)
     for record in state.apps.values():
@@ -1268,7 +1281,7 @@ def get_app(
 ) -> AppDetailResponse:
     """Return one app's ledger entry, current manifest, params, and env-binding status."""
     _ensure_not_corrupt(state_store)
-    state = state_store.read_apps_state()
+    state = _start_job_runner(request).current_state()
     record = state.apps.get(name)
     if record is None:
         raise PortalError(404, "app_not_found")
@@ -1322,11 +1335,12 @@ def put_params(
             declared type/min/max/pattern/choices.
     """
     _ensure_not_corrupt(state_store)
+    runner = _start_job_runner(request)
     state = state_store.read_apps_state()
     record = state.apps.get(name)
     if record is None:
         raise PortalError(404, "app_not_found")
-    _ensure_no_app_job_in_progress(state, name)
+    _ensure_no_app_job_in_progress(state, name, runner)
     try:
         manifest = apps_jobs.read_manifest_for_app(ctx, record)
     except (InvalidManifestSourceError, ManifestValidationError) as error:
@@ -1340,10 +1354,11 @@ def put_params(
         latest = current.apps.get(name)
         if latest is None:
             raise PortalError(404, "app_not_found")
-        _ensure_no_app_job_in_progress(current, name)
+        _ensure_no_app_job_in_progress(current, name, runner)
         return replace(current, apps={**current.apps, name: replace(latest, params={**latest.params, **body.params})})
 
     new_state = state_store.update_apps_state(update)
+    new_state = runner.with_finished_job(new_state)
     new_record = new_state.apps[name]
     return _detail(new_record, new_state, ctx, secrets, app_unit, deps, _request_host(request))
 
@@ -1366,7 +1381,7 @@ def put_bindings(
             value names a secret that is not registered.
     """
     _ensure_not_corrupt(state_store)
-    state = state_store.read_apps_state()
+    state = _start_job_runner(request).current_state()
     record = state.apps.get(name)
     if record is None:
         raise PortalError(404, "app_not_found")
@@ -1514,6 +1529,7 @@ def update_check(
 def start_app_endpoint(
     name: str,
     request: Request,
+    body: StartRequest | None = None,
     state_store: StateStore = Depends(get_state_store),
 ) -> AppJobAcceptedResponse:
     """Accept a start job after synchronous prechecks and display release.
@@ -1526,12 +1542,16 @@ def start_app_endpoint(
             ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
             ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
             ``app_data_unavailable``, ``display_assets_pending``,
-            ``display_assets_unavailable``).
+            ``display_assets_unavailable``, ``display_firmware_switch_unconfirmed``).
     """
     _ensure_not_corrupt(state_store)
     try:
-        job = request.app.state.start_job_runner.start(
-            name, host=_request_host(request), origin="api", on_accepted=request.app.state.deferred_startup.cancel
+        job = _start_job_runner(request).start(
+            name,
+            host=_request_host(request),
+            origin="api",
+            confirm_display_firmware_switch=body.confirm_display_firmware_switch if body is not None else False,
+            on_accepted=request.app.state.deferred_startup.cancel,
         )
     except AppNotFoundError as error:
         raise PortalError(404, "app_not_found") from error
@@ -1572,7 +1592,9 @@ def stop_app_endpoint(
 
 
 @router.put("/default")
-def put_default_app(body: DefaultAppRequest, state_store: StateStore = Depends(get_state_store)) -> DefaultAppResponse:
+def put_default_app(
+    body: DefaultAppRequest, request: Request, state_store: StateStore = Depends(get_state_store)
+) -> DefaultAppResponse:
     """Choose the one app started at boot (``null`` for none); see :func:`~palmimo_portal.core.apps_start.default_app`.
 
     Raises:
@@ -1581,6 +1603,7 @@ def put_default_app(body: DefaultAppRequest, state_store: StateStore = Depends(g
             install/update/delete job targets that app.
     """
     _ensure_not_corrupt(state_store)
+    runner = _start_job_runner(request)
 
     def update(current: AppsState) -> AppsState:
         if body.id is not None:
@@ -1588,7 +1611,7 @@ def put_default_app(body: DefaultAppRequest, state_store: StateStore = Depends(g
                 raise PortalError(404, "app_not_found")
             if current.apps[body.id].broken_reason is not None:
                 raise PortalError(409, "app_broken")
-            _ensure_no_app_job_in_progress(current, body.id)
+            _ensure_no_app_job_in_progress(current, body.id, runner)
         return with_default_app(current, body.id)
 
     new_state = state_store.update_apps_state(update)
@@ -1615,17 +1638,18 @@ def put_autostart(
             install/update/delete job targets this app.
     """
     _ensure_not_corrupt(state_store)
+    runner = _start_job_runner(request)
     state = state_store.read_apps_state()
     record = state.apps.get(name)
     if record is None:
         raise PortalError(404, "app_not_found")
-    _ensure_no_app_job_in_progress(state, name)
+    _ensure_no_app_job_in_progress(state, name, runner)
 
     def update(current: AppsState) -> AppsState:
         latest = current.apps.get(name)
         if latest is None:
             raise PortalError(404, "app_not_found")
-        _ensure_no_app_job_in_progress(current, name)
+        _ensure_no_app_job_in_progress(current, name, runner)
         if body.enabled:
             if latest.broken_reason is not None:
                 raise PortalError(409, "app_broken")
@@ -1665,6 +1689,7 @@ def put_label(
 
     new_state = state_store.update_apps_state(update)
     logger.info("label: set name=%s cleared=%s", name, label is None)
+    new_state = _start_job_runner(request).with_finished_job(new_state)
     return _detail(new_state.apps[name], new_state, ctx, secrets, app_unit, deps, _request_host(request))
 
 
@@ -1687,11 +1712,12 @@ def put_source(
             ``source_update_git_only`` for a zip-sourced app.
     """
     _ensure_not_corrupt(state_store)
+    runner = _start_job_runner(request)
     state = state_store.read_apps_state()
     record = state.apps.get(name)
     if record is None:
         raise PortalError(404, "app_not_found")
-    _ensure_no_app_job_in_progress(state, name)
+    _ensure_no_app_job_in_progress(state, name, runner)
     if legacy_official(record) is not None:
         raise PortalError(409, "official_tag_ref_managed")
     if record.source.public_app_id:
@@ -1711,7 +1737,7 @@ def put_source(
         latest = current.apps.get(name)
         if latest is None:
             raise PortalError(404, "app_not_found")
-        _ensure_no_app_job_in_progress(current, name)
+        _ensure_no_app_job_in_progress(current, name, runner)
         if legacy_official(latest) is not None:
             raise PortalError(409, "official_tag_ref_managed")
         if latest.source.public_app_id and public_app_status(ctx.public_catalog_cache, latest).official:
@@ -1995,7 +2021,7 @@ def get_diagnostics(
         PortalError: 404 ``app_not_found``.
     """
     _ensure_not_corrupt(state_store)
-    state = state_store.read_apps_state()
+    state = _start_job_runner(request).current_state()
     record = state.apps.get(name)
     if record is None:
         raise PortalError(404, "app_not_found")
@@ -2035,7 +2061,7 @@ def get_diagnostics(
         manifest=manifest,
         manifest_errors=manifest_errors,
         bindings=secrets.read_bindings(record.id),
-        precheck=precheck_report(deps, record.id, host=_request_host(request)),
+        precheck=precheck_report(deps, record.id, host=_request_host(request), apps_state=state),
         unit_status=app_unit.status(record.id),
         journal_lines=journal_lines,
         disk_free_bytes=disk.free_bytes(settings.state_dir),

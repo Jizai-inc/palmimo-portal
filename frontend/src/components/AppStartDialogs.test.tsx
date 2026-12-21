@@ -49,6 +49,39 @@ describe("app starts", () => {
     },
   );
 
+  it("refreshes stale firmware selection and requires confirmation after a start conflict", async () => {
+    let desired = 2;
+    const requests: unknown[] = [];
+    server.use(
+      http.get("*/api/v1/platform", () => HttpResponse.json({ ready: true, display_firmware_desired: desired })),
+      http.post("*/api/v1/apps/face/start", async ({ request }) => {
+        const body = await request.json().catch(() => null) as { confirm_display_firmware_switch?: boolean } | null;
+        requests.push(body);
+        if (body?.confirm_display_firmware_switch === true) {
+          return HttpResponse.json({ job }, { status: 202 });
+        }
+        return HttpResponse.json({ error: { code: "display_firmware_switch_unconfirmed", params: {} } }, { status: 409 });
+      }),
+      http.get("*/api/v1/apps/jobs/start-1", () => HttpResponse.json(job)),
+    );
+    const { queryClient } = renderWithProviders(<Control />);
+    const platformKey = getGetPlatformApiV1PlatformGetQueryKey();
+    await waitFor(() => expect(queryClient.getQueryData(platformKey)).toMatchObject({ display_firmware_desired: 2 }));
+    desired = 1;
+
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(queryClient.getQueryData(platformKey)).toMatchObject({ display_firmware_desired: 1 }));
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).not.toEqual({ confirm_display_firmware_switch: true });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Start app" }));
+
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(requests[1]).toEqual({ confirm_display_firmware_switch: true });
+  });
+
   it.each([["done", false, null], ["failed", false, null], ["done", true, "absent"], ["failed", true, null], ["done", true, null]] as const)("refreshes dependent queries for %s, closed=%s, warning=%s", async (state, closed, warning) => {
     let current = job;
     server.use(

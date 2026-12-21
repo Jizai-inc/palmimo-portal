@@ -86,6 +86,11 @@ class DisplayFirmwareStartError(AppStartError):
         super().__init__("display_firmware_failed", result=result, reason=reason)
 
 
+class DisplayFirmwareSwitchUnconfirmedError(AppStartError):
+    def __init__(self) -> None:
+        super().__init__("display_firmware_switch_unconfirmed")
+
+
 class DisplaySyncStartError(AppStartError):
     def __init__(self, reason: str | None = None) -> None:
         super().__init__("display_sync_failed", reason=reason)
@@ -191,7 +196,14 @@ def _other_active_app(deps: StartDeps, name: str, apps_state: AppsState) -> str 
     return None
 
 
-def start_app(deps: StartDeps, name: str, *, host: str, origin: StartOrigin = "api") -> None:
+def start_app(
+    deps: StartDeps,
+    name: str,
+    *,
+    host: str,
+    origin: StartOrigin = "api",
+    confirm_display_firmware_switch: bool = False,
+) -> None:
     """Start under apps.lock then run.lock; precheck refusals leave state unchanged."""
     # Every path that takes both locks acquires apps.lock before run.lock. Holding both through
     # systemd start makes a job unable to begin after the prechecks but before the unit starts.
@@ -207,7 +219,9 @@ def start_app(deps: StartDeps, name: str, *, host: str, origin: StartOrigin = "a
         apps_lock_cm.__exit__(None, None, None)
         raise AppBusyError() from None
     try:
-        _start_app_locked(deps, name, host=host, origin=origin)
+        _start_app_locked(
+            deps, name, host=host, origin=origin, confirm_display_firmware_switch=confirm_display_firmware_switch
+        )
     finally:
         lock_cm.__exit__(None, None, None)
         apps_lock_cm.__exit__(None, None, None)
@@ -229,9 +243,16 @@ class _StartPlan:
     assets_json: str | None = None
 
 
-def _run_prechecks(deps: StartDeps, name: str, *, host: str, origin: StartOrigin = "api") -> _StartPlan:
+def _run_prechecks(
+    deps: StartDeps,
+    name: str,
+    apps_state: AppsState,
+    *,
+    host: str,
+    origin: StartOrigin = "api",
+    confirm_display_firmware_switch: bool,
+) -> _StartPlan:
     """Run design doc 3.5 steps 1-5, raising the same subclass :func:`start_app` would. Never writes anything."""
-    apps_state = deps.state.read_apps_state()
     if name not in apps_state.apps:
         raise AppNotFoundError(name)
 
@@ -299,6 +320,11 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str, origin: StartOrigin
     environment = deps.apps_job_ctx.app_environment
     need = environment.read_display_firmware_need(layout.project / ".venv") if environment else "none"
     display_stage = manages_display_firmware(need, manifest)
+    if display_stage and origin == "api" and not confirm_display_firmware_switch:
+        platform = deps.apps_job_ctx.platform
+        selection = platform.read_display_firmware_selection() if platform is not None else None
+        if selection is None or str(selection.protocol) != need:
+            raise DisplayFirmwareSwitchUnconfirmedError()
     reconciler = deps.apps_job_ctx.display_reconcile
     if display_stage and manifest.assets:
         assets = reconciler.state_of(record.id) if reconciler is not None else None
@@ -350,7 +376,7 @@ class PrecheckResult:
     reason: str | None = None
 
 
-def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
+def precheck_report(deps: StartDeps, name: str, *, host: str, apps_state: AppsState | None = None) -> PrecheckResult:
     """Run every design doc 3.5 precheck (steps 1-5) for ``name`` and report the result, changing nothing.
 
     Unlike :func:`start_app`, does not take ``run.lock`` -- this is a
@@ -358,7 +384,13 @@ def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
     so it does not need to serialize against a concurrent start/stop.
     """
     try:
-        _run_prechecks(deps, name, host=host)
+        _run_prechecks(
+            deps,
+            name,
+            apps_state if apps_state is not None else deps.state.read_apps_state(),
+            host=host,
+            confirm_display_firmware_switch=True,
+        )
         _prepare_app_data(deps.apps_job_ctx, name, repair=False)
     except AppNotFoundError:
         return PrecheckResult(ok=False, code="app_not_found")
@@ -378,9 +410,24 @@ def manages_display_firmware(need: DisplayFirmwareNeed | None, manifest: Manifes
     return need in {"1", "2"} and manifest is not None and "motor_display" in manifest.devices
 
 
-def _plan_start(deps: StartDeps, name: str, *, host: str, origin: StartOrigin) -> _StartPlan:
+def _plan_start(
+    deps: StartDeps,
+    name: str,
+    apps_state: AppsState,
+    *,
+    host: str,
+    origin: StartOrigin,
+    confirm_display_firmware_switch: bool,
+) -> _StartPlan:
     try:
-        plan = _run_prechecks(deps, name, host=host, origin=origin)
+        plan = _run_prechecks(
+            deps,
+            name,
+            apps_state,
+            host=host,
+            origin=origin,
+            confirm_display_firmware_switch=confirm_display_firmware_switch,
+        )
     except DisplayAssetsPendingError:
         reconciler = deps.apps_job_ctx.display_reconcile
         if reconciler is not None:
@@ -406,7 +453,6 @@ def _plan_start(deps: StartDeps, name: str, *, host: str, origin: StartOrigin) -
                 "translations": translations,
             }
         )
-    _prepare_app_data(deps.apps_job_ctx, name, repair=True)
     return replace(
         plan,
         assets_json=json.dumps({"schema": 1, "assets": assets}) if assets else None,
@@ -423,10 +469,24 @@ def _release_start(deps: StartDeps, plan: _StartPlan, origin: StartOrigin) -> No
 
 
 def _start_app_locked(
-    deps: StartDeps, name: str, *, host: str, on_step: Callable[[str], None] = _no_step, origin: StartOrigin = "api"
+    deps: StartDeps,
+    name: str,
+    *,
+    host: str,
+    on_step: Callable[[str], None] = _no_step,
+    origin: StartOrigin = "api",
+    confirm_display_firmware_switch: bool = False,
 ) -> str | None:
     on_step("precheck")
-    plan = _plan_start(deps, name, host=host, origin=origin)
+    plan = _plan_start(
+        deps,
+        name,
+        deps.state.read_apps_state(),
+        host=host,
+        origin=origin,
+        confirm_display_firmware_switch=confirm_display_firmware_switch,
+    )
+    _prepare_app_data(deps.apps_job_ctx, name, repair=True)
     on_step("release")
     _release_start(deps, plan, origin)
     return _continue_start_locked(deps, plan, on_step=on_step, origin=origin)

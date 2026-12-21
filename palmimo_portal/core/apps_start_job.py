@@ -21,6 +21,7 @@ from palmimo_portal.core.apps_start import (
     _continue_start_locked,
     _other_active_app,
     _plan_start,
+    _prepare_app_data,
     _release_start,
     app_unit_name,
     autostart_apps,
@@ -40,14 +41,52 @@ from palmimo_portal.ports import (
 logger = logging.getLogger("palmimo_portal")
 
 
+def _finish_start_job(state: AppsState, terminal: AppJob) -> AppsState:
+    name = state.current_job_app
+    if name is None or name not in state.apps:
+        return replace(
+            state,
+            current_job=None,
+            current_job_app=None,
+            last_orphan_job=terminal,
+            last_orphan_job_app=name,
+        )
+    return replace(
+        state,
+        apps={**state.apps, name: replace(state.apps[name], last_job=terminal)},
+        current_job=None,
+        current_job_app=None,
+    )
+
+
 class StartJobRunner:
     def __init__(self, deps: StartDeps, *, run_in_thread: bool = True) -> None:
         self._deps = deps
         self._run_in_thread = run_in_thread
         self._alive = threading.Event()
+        self._terminal: AppJob | None = None
 
     def is_alive(self) -> bool:
         return self._alive.is_set()
+
+    def current_state(self) -> AppsState:
+        state = self._deps.state.read_apps_state()
+        view = self.with_finished_job(state)
+        if view is state:
+            return state
+        # A worker may have finished between the ledger read and the liveness check.
+        return self.with_finished_job(self._deps.state.read_apps_state())
+
+    def with_finished_job(self, state: AppsState) -> AppsState:
+        job = state.current_job
+        if job is None or job.kind != "start" or job.state != "running" or self.is_alive():
+            return state
+        terminal = self._terminal
+        if terminal is None or terminal.id != job.id:
+            terminal = replace(
+                job, state="failed", error="interrupted", error_code="interrupted", finished_at=self._deps.now()
+            )
+        return _finish_start_job(state, terminal)
 
     def start(
         self,
@@ -55,6 +94,7 @@ class StartJobRunner:
         *,
         host: str,
         origin: Literal["api", "autostart", "resume"],
+        confirm_display_firmware_switch: bool = False,
         admission: Callable[[], AbstractContextManager[None]] | None = None,
         on_accepted: Callable[[], None] | None = None,
         run_lock_timeout_s: float = RUN_LOCK_WAIT_SECONDS,
@@ -62,20 +102,13 @@ class StartJobRunner:
         """Precheck and release synchronously, then hand apps.lock and run.lock to the worker."""
         deps = self._deps
         locks = ExitStack()
-        # Another job can acquire apps.lock before this worker clears its event.
-        alive = threading.Event()
-
-        def release_locks() -> None:
-            try:
-                locks.close()
-            finally:
-                alive.clear()
-
         try:
             try:
                 locks.enter_context(deps.state.lock_apps())
             except AppsLockTimeoutError:
                 raise AppJobInProgressStartError() from None
+            # Publish completion before another job acquires apps.lock.
+            locks.callback(self._alive.clear)
             try:
                 locks.enter_context(deps.state.lock_run(timeout_s=run_lock_timeout_s))
             except RunLockTimeoutError:
@@ -83,7 +116,19 @@ class StartJobRunner:
             with ExitStack() as acceptance:
                 if admission is not None:
                     acceptance.enter_context(admission())
-                plan = _plan_start(deps, name, host=host, origin=origin)
+                state = deps.state.read_apps_state()
+                view = self.with_finished_job(state)
+                plan = _plan_start(
+                    deps,
+                    name,
+                    view,
+                    host=host,
+                    origin=origin,
+                    confirm_display_firmware_switch=confirm_display_firmware_switch,
+                )
+                if view is not state:
+                    deps.state.update_apps_state(self.with_finished_job)
+                _prepare_app_data(deps.apps_job_ctx, name, repair=True)
                 _release_start(deps, plan, origin)
                 platform = deps.apps_job_ctx.platform
                 job = AppJob(
@@ -97,13 +142,12 @@ class StartJobRunner:
                     display_name=plan.record.name,
                     boot_id=platform.read_boot_id() if platform else None,
                 )
-                alive.set()
-                self._alive = alive
+                self._alive.set()
                 deps.state.update_apps_state(lambda state: replace(state, current_job=job, current_job_app=name))
                 if on_accepted is not None:
                     on_accepted()
         except BaseException:
-            release_locks()
+            locks.close()
             raise
         result = job
 
@@ -113,24 +157,11 @@ class StartJobRunner:
             deps.state.update_apps_state(lambda state: replace(state, current_job=result, current_job_app=name))
 
         def finish(terminal: AppJob) -> None:
-            def update(state: AppsState) -> AppsState:
-                record = state.apps.get(name)
-                if record is None:
-                    return replace(
-                        state,
-                        current_job=None,
-                        current_job_app=None,
-                        last_orphan_job=terminal,
-                        last_orphan_job_app=name,
-                    )
-                return replace(
-                    state,
-                    apps={**state.apps, name: replace(record, last_job=terminal)},
-                    current_job=None,
-                    current_job_app=None,
-                )
-
-            deps.state.update_apps_state(update)
+            self._terminal = terminal
+            try:
+                deps.state.update_apps_state(lambda state: _finish_start_job(state, terminal))
+            except Exception:
+                logger.exception("app start terminal state could not be written app=%s", name)
 
         def fail(error: Exception) -> AppJob:
             code = (
@@ -164,12 +195,9 @@ class StartJobRunner:
                     result = replace(result, state="done", step="launch", warning=warning, finished_at=deps.now())
                 except Exception as error:
                     result = fail(error)
-                try:
-                    finish(result)
-                except Exception:
-                    logger.exception("app start terminal state could not be written app=%s", name)
+                finish(result)
             finally:
-                release_locks()
+                locks.close()
 
         if self._run_in_thread:
             try:
@@ -179,7 +207,7 @@ class StartJobRunner:
                     if isinstance(error, Exception):
                         finish(fail(error))
                 finally:
-                    release_locks()
+                    locks.close()
                 raise
         else:
             run()

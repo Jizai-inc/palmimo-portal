@@ -496,6 +496,7 @@
     "display_firmware_failed": "顔ファームを準備できませんでした。もう一度試してください。",
     "display_sync_failed": "顔アセットを同期できませんでした。もう一度試してください。",
     "display_asset_invalid": "この顔アセットは変換できませんでした。表示されたエラーを確認してください。",
+    "display_firmware_switch_unconfirmed": "アプリを起動する前に、顔ディスプレイのファームウェアの切り替えを確認してください。",
     "display_assets_pending": "顔アセットを整えています。少し待ってからもう一度お試しください。",
     "display_assets_unavailable": "顔アセットを用意できませんでした。",
     "display_assets_require_v2": "顔アセットには顔ファーム 2 と顔ディスプレイへのアクセスが必要です。",

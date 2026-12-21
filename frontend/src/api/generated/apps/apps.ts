@@ -49,6 +49,7 @@ import type {
   PublicInstallRequest,
   PublicUpdateRequest,
   SourceUpdateRequest,
+  StartRequest,
   StopResponse,
   UpdateCheckResponse
 } from '../models';
@@ -2511,17 +2512,32 @@ export const usePutSourceApiV1AppsNameSourcePut = <TError = HTTPValidationError,
  *         ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
  *         ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
  *         ``app_data_unavailable``, ``display_assets_pending``,
- *         ``display_assets_unavailable``).
+ *         ``display_assets_unavailable``, ``display_firmware_switch_unconfirmed``).
  * @summary Start App Endpoint
  */
-export const startAppEndpointApiV1AppsNameStartPost = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
+export const startAppEndpointApiV1AppsNameStartPost = async (name: string,
+    startRequestNull?: StartRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
 
-  return customFetch<AppJobAcceptedResponse>(getStartAppEndpointApiV1AppsNameStartPostUrl(name),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AppJobAcceptedResponse>(getStartAppEndpointApiV1AppsNameStartPostUrl(name),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(startRequestNull)
   }
 );}
 
@@ -2546,9 +2562,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>, StartAppEndpointApiV1AppsNameStartPostMutationVariables> = (props) => {
-          const {name} = props ?? {};
+          const {name,data} = props ?? {};
 
-          return  startAppEndpointApiV1AppsNameStartPost(name,requestOptions)
+          return  startAppEndpointApiV1AppsNameStartPost(name,data,requestOptions)
         }
 
 
@@ -2559,9 +2575,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type StartAppEndpointApiV1AppsNameStartPostMutationResult = NonNullable<Awaited<ReturnType<typeof startAppEndpointApiV1AppsNameStartPost>>>
-
+    export type StartAppEndpointApiV1AppsNameStartPostMutationBody = StartRequest | null | undefined
     export type StartAppEndpointApiV1AppsNameStartPostMutationError = HTTPValidationError
-    export type StartAppEndpointApiV1AppsNameStartPostMutationVariables = {name: string}
+    export type StartAppEndpointApiV1AppsNameStartPostMutationVariables = {name: string;data?: StartRequest | null}
 
     /**
  * Accept a start job after synchronous prechecks and display release.
@@ -2574,7 +2590,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  *         ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
  *         ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
  *         ``app_data_unavailable``, ``display_assets_pending``,
- *         ``display_assets_unavailable``).
+ *         ``display_assets_unavailable``, ``display_firmware_switch_unconfirmed``).
  * @summary Start App Endpoint
  */
 export const useStartAppEndpointApiV1AppsNameStartPost = <TError = HTTPValidationError,

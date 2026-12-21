@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getGetAppApiV1AppsNameGetQueryKey } from "@/api/generated/apps/apps";
 import {
   getGetAppApiV1AppsNameGetMockHandler,
-  getGetAppApiV1AppsNameGetResponseMock,
   getGetAppDataContentApiV1AppsIdDataContentGetMockHandler,
   getGetAppDataEntriesApiV1AppsIdDataEntriesGetMockHandler,
   getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler,
@@ -17,7 +16,7 @@ import {
   getListAppsApiV1AppsGetMockHandler,
 } from "@/api/generated/apps/apps.msw";
 import { getChangePasswordEndpointApiV1AuthChangePasswordPostMockHandler, getLoginApiV1AuthLoginPostMockHandler } from "@/api/generated/auth/auth.msw";
-import type { AppDataContentResponse, AppDataEntry } from "@/api/generated/models";
+import type { AppDataContentResponse, AppDataEntry, AppDetailResponse } from "@/api/generated/models";
 import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
@@ -55,6 +54,22 @@ vi.mock(import("@pierre/diffs/react"), () => ({
 }));
 
 const ID = "palmimo.teleop";
+const APP: AppDetailResponse = {
+  id: ID,
+  name: "Teleop",
+  status: "stopped",
+  broken_reason: null,
+  description: "",
+  autostart: false,
+  bindings: {},
+  devices: [],
+  env: [],
+  installed_at: null,
+  last_job: null,
+  manifest: null,
+  params: {},
+  source: { type: "git", official: false, url: "https://github.com/owner/repo", ref_kind: "branch", ref: "main", commit: "old", subdir: null, manifest: null },
+};
 const FILE: AppDataEntry = {
   name: "state.json", kind: "file", size: 20, modified_at: 1_700_000_000, readable: true, openable: true,
 };
@@ -157,9 +172,7 @@ describe("app data dialog", () => {
       getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
       getGetStatusApiV1UpdateStatusGetMockHandler(),
       getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
-      getGetAppApiV1AppsNameGetMockHandler(getGetAppApiV1AppsNameGetResponseMock({
-        id: ID, name: "Teleop", status: "stopped", env: [],
-      })),
+      getGetAppApiV1AppsNameGetMockHandler(APP),
       getGetPlatformApiV1PlatformGetMockHandler({
         installed_at: null, installed_version: 14, latest: null, latest_error: null,
         ready: true, reason: null, required_version: 1, verify_diffs: [],
@@ -229,13 +242,11 @@ describe("app data dialog", () => {
 
   it.each(["appDetail.deleteAppButton", "appDetail.updateButton"] as const)(
     "dismisses the %s confirmation when history moves forward to app data", async (trigger) => {
-      const app = getGetAppApiV1AppsNameGetResponseMock({ id: ID, name: "Teleop", status: "stopped", env: [] });
       const source = {
-        ...app.source, type: "git", public_app_id: "public-id", official: true,
-        url: "https://github.com/owner/repo", commit: "old",
+        ...APP.source, public_app_id: "public-id", official: true,
       };
       server.use(getGetAppApiV1AppsNameGetMockHandler({
-        ...app, source, update_available: true, public_app_available: true, broken_reason: null,
+        ...APP, source, update_available: true, public_app_available: true,
         latest_source: { ...source, commit: "new", devices: [], env: [] },
       }));
       const user = userEvent.setup();

@@ -285,7 +285,6 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
             env[request_name] = value
     env["PALMIMO_SERVICE_NAME"] = record.id
 
-    _prepare_app_data(deps.apps_job_ctx, name, repair=False)
     devices = sorted(manifest.devices)
     return _StartPlan(
         record=record,
@@ -333,6 +332,7 @@ def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
     """
     try:
         _run_prechecks(deps, name, host=host)
+        _prepare_app_data(deps.apps_job_ctx, name, repair=False)
     except AppNotFoundError:
         return PrecheckResult(ok=False, code="app_not_found")
     except AppStartError as error:
@@ -369,6 +369,7 @@ def _plan_start(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
                 "translations": translations,
             }
         )
+    _prepare_app_data(deps.apps_job_ctx, name, repair=True)
     return replace(
         plan,
         need=need,

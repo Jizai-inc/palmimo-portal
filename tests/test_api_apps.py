@@ -1664,8 +1664,9 @@ def test_start_job_exposes_firmware_progress_and_blocks_power_until_finished(
     try:
         assert response.status_code == 202
         assert entered.wait(2)
-        assert not data.exists()
+        assert data.is_dir()
         if data_becomes_unavailable:
+            data.rmdir()
             data.touch()
         job_id = response.json()["job"]["id"]
         job = client.get(f"/api/v1/apps/jobs/{job_id}").json()
@@ -1690,6 +1691,43 @@ def test_start_job_exposes_firmware_progress_and_blocks_power_until_finished(
         assert job["state"] == "done" and job["warning"] == "absent"
         assert data.is_dir()
     assert client.post("/api/v1/system/reboot", headers=CSRF_HEADERS).status_code == 200
+
+
+def test_start_refuses_data_repair_failure_before_releasing_display(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from palmimo_portal.core.apps_start_job import StartJobRunner
+
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    _install_zip(client)
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    record = adapters.state.read_apps_state().apps[ZIP_TELEOP_ID]
+    assert record.manifest is not None
+    record = replace(record, manifest={**record.manifest, "devices": ["motor_display"]})
+    adapters.state.write_apps_state(AppsState(apps={ZIP_TELEOP_ID: record}))
+    adapters.app_environment.display_firmware_need = "1"
+    released: list[list[str]] = []
+    app.state.start_job_runner = StartJobRunner(
+        replace(app.state.start_deps, before_start=released.append), run_in_thread=False
+    )
+    firmware_requests = list(adapters.platform.desire_display_firmware_calls)
+    firmware_checks = adapters.platform.display_firmware_calls
+
+    def prepare(path: Path, *, repair: bool) -> None:
+        if repair:
+            raise PermissionError(errno.EPERM, "permission denied", path)
+
+    monkeypatch.setattr(app.state.apps_job_context.app_data_port, "prepare", prepare)
+    response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", headers=CSRF_HEADERS)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "app_data_unavailable"
+    assert not released
+    assert adapters.platform.desire_display_firmware_calls == firmware_requests
+    assert adapters.platform.display_firmware_calls == firmware_checks
+    assert not adapters.app_unit.start_calls
+    assert adapters.state.read_apps_state().apps[ZIP_TELEOP_ID].last_job == record.last_job
 
 
 @pytest.mark.parametrize("endpoint", ["preview", "install"])

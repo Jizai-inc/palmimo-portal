@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, HttpResponse, http } from "msw";
 import { focusManager } from "@tanstack/react-query";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getGetAppDataUsageApiV1AppsIdDataUsageGetQueryKey } from "@/api/generated/apps/apps";
@@ -720,6 +721,38 @@ describe("AppDetailPanel", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Update" })).toBeDisabled());
     expect(screen.getByText("Stop the running app before updating an app.")).toBeInTheDocument();
+  });
+
+  it("hides start confirmation and progress while the data dialog is open", async () => {
+    const user = userEvent.setup();
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: "2", env: [] })),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+      http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({ job: startJob }, { status: 202 })),
+    );
+    let setDataDialogOpen!: (open: boolean) => void;
+    function Panel() {
+      const [open, setOpen] = useState(false);
+      setDataDialogOpen = setOpen;
+      return <AppDetailPanel id="palmimo.teleop" dataDialogOpen={open} />;
+    }
+    renderWithRouter(<Panel />);
+
+    await user.click(await screen.findByRole("button", { name: "Start" }));
+    const confirmationName = "Start palmimo-teleop?";
+    expect(await screen.findByRole("alertdialog", { name: confirmationName })).toBeInTheDocument();
+    act(() => setDataDialogOpen(true));
+    expect(screen.queryByRole("alertdialog", { hidden: true })).not.toBeInTheDocument();
+    act(() => setDataDialogOpen(false));
+    const confirmation = await screen.findByRole("alertdialog", { name: confirmationName });
+    await user.click(within(confirmation).getByRole("button", { name: "Start app" }));
+
+    const jobName = "Starting palmimo-teleop";
+    expect(await screen.findByRole("alertdialog", { name: jobName })).toBeInTheDocument();
+    act(() => setDataDialogOpen(true));
+    expect(screen.queryByRole("alertdialog", { hidden: true })).not.toBeInTheDocument();
+    act(() => setDataDialogOpen(false));
+    expect(await screen.findByRole("alertdialog", { name: jobName })).toBeInTheDocument();
   });
 
   it("keeps Update disabled while another app is running", async () => {

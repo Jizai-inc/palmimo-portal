@@ -6,10 +6,10 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Button } from "@/components/ui/button";
 import type { useAppStart } from "@/lib/useAppStart";
 
-export function AppStartDialogs({ start }: { start: ReturnType<typeof useAppStart> }) {
+export function AppStartDialogs({ start, visible = true }: { start: ReturnType<typeof useAppStart>; visible?: boolean }) {
   const { t } = useTranslation();
   return <>
-    <AlertDialog open={start.confirmationVisible} onOpenChange={(open) => { if (!open && !start.isPending) start.cancel(); }}>
+    <AlertDialog open={visible && start.confirmationVisible} onOpenChange={(open) => { if (!open && !start.isPending) start.cancel(); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("apps.start.confirmTitle", { name: start.confirmation?.app.name ?? "" })}</AlertDialogTitle>
@@ -22,7 +22,7 @@ export function AppStartDialogs({ start }: { start: ReturnType<typeof useAppStar
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    <AppJobDialog open={start.jobVisible} jobId={start.job?.id ?? null} title={t("apps.start.jobTitle", { name: start.job?.app.name ?? "" })}
+    <AppJobDialog open={start.jobVisible} visible={visible} jobId={start.job?.id ?? null} title={t("apps.start.jobTitle", { name: start.job?.app.name ?? "" })}
       onClose={start.closeJob} onDone={start.finish} onFailed={start.finish} />
   </>;
 }

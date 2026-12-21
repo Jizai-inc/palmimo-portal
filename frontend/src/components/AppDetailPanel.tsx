@@ -184,7 +184,7 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
       {app.source.public_app_id && app.public_app_available === true && app.source.official === false ? (
         <p className="text-sm text-destructive">{t("appDetail.communityNotice")}</p>
       ) : null}
-      <AppStartDialogs start={startApp} />
+      <AppStartDialogs start={startApp} visible={!dataDialogOpen} />
       <DisplayFirmwareAlert firmware={app.display_firmware} />
       <ApiErrorAlert error={startApp.error} />
       <ApiErrorAlert error={stopApp.error} />

@@ -134,8 +134,15 @@ class StartJobRunner:
 
         def advance(step: str) -> None:
             nonlocal result
+            if step == result.step:
+                return
             result = replace(result, step=step)
-            deps.state.update_apps_state(lambda state: replace(state, current_job=result, current_job_app=name))
+            try:
+                deps.state.update_apps_state(lambda state: replace(state, current_job=result, current_job_app=name))
+            except Exception:
+                if step == "launch":
+                    raise
+                logger.exception("app start progress could not be written app=%s step=%s", name, step)
 
         def finish(terminal: AppJob) -> None:
             try:

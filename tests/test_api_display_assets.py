@@ -86,11 +86,7 @@ def _preview(client: TestClient, name: str = "happy") -> dict:
     return response.json()
 
 
-def test_put_reports_evicted_preview_as_expired(
-    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store = DisplayAssetPreviews(settings.state_dir / "display-assets" / "previews", adapters.asset_converter)
-    monkeypatch.setattr(app.state, "adapters", replace(adapters, display_previews=store))
+def test_put_reports_evicted_preview_as_expired(client: TestClient) -> None:
     oldest = _preview(client)["token"]
     for _ in range(8):
         _preview(client)

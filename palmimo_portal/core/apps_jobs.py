@@ -988,10 +988,14 @@ def commit_install(
         prepared.install_root,
         prepared.requires_python,
     )
-    with prepare_display_assets(ctx, prepared.manifest, prepared.project_dir, had_assets=False, on_step=on_step) as (
-        need,
-        directory,
-    ):
+    with prepare_display_assets(
+        ctx,
+        prepared.manifest,
+        prepared.install_root / (prepared.source.subdir or ""),
+        had_assets=False,
+        on_step=on_step,
+        source_root=prepared.staging_container,
+    ) as (need, directory):
         on_step("swap")
         dest = ctx.app_dir(app_id)
         prepared.install_root.rename(dest)
@@ -1152,9 +1156,10 @@ def update_git(
         with prepare_display_assets(
             ctx,
             manifest,
-            project_dir,
+            staging_container / (target_source.subdir or ""),
             had_assets=bool(record.manifest and record.manifest.get("assets")),
             on_step=on_step,
+            source_root=staging_container,
         ) as (need, directory):
             dropped_bindings, dropped_params, kept_bindings = _reconcile_dropped(ctx, name, manifest, record.params)
 

@@ -1687,3 +1687,53 @@ def test_git_asset_source_is_rejected_during_manifest_validation(
         assert job.state == "failed" and job.error_code == "manifest_invalid"
         assert job.step == "validate"
         assert job.error is not None and reason in job.error
+
+
+@pytest.mark.parametrize("operation", ["install", "update"])
+def test_git_project_symlink_created_during_sync_is_rejected_before_asset_conversion(
+    env: AssetEnv, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+    from palmimo_portal.ports import UnitStatus
+
+    ctx, adapters, _ = env
+    environment = AppEnvironment()
+    monkeypatch.setattr(environment, "read_display_firmware_need", adapters.app_environment.read_display_firmware_need)
+    ctx = replace(ctx, app_environment=environment)
+    runner = AppsJobRunner(adapters.state, ctx, adapters.app_unit, run_in_thread=False)
+
+    def seed(dest: Path, url: str, ref: str, ref_kind: str) -> None:
+        project = dest / "project"
+        project.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
+            zipped.extractall(project)
+
+    adapters.git.on_clone = seed
+    prepared = prepare_install_git(ctx, url="https://example.com/repo", ref="main", ref_kind="branch", subdir="project")
+    if operation == "update":
+        assert runner.start_install(prepared).state == "done"
+        [app_id] = adapters.state.read_apps_state().apps
+        before = adapters.state.read_apps_state().apps[app_id]
+
+    wait_for_sync = adapters.sync_unit.wait
+
+    def replace_project(instance: str, timeout_s: float) -> UnitStatus:
+        status = wait_for_sync(instance, timeout_s)
+        project = ctx.staging_dir / instance / "project"
+        moved = project.with_name("moved")
+        project.rename(moved)
+        project.symlink_to(moved.name, target_is_directory=True)
+        return status
+
+    adapters.asset_converter.convert_calls.clear()
+    monkeypatch.setattr(adapters.sync_unit, "wait", replace_project)
+    job = runner.start_install(prepared) if operation == "install" else runner.start_update(app_id)
+
+    assert job.state == "failed" and job.error_code == "manifest_invalid"
+    assert not adapters.asset_converter.convert_calls
+    if operation == "update":
+        assert (ctx.app_dir(app_id) / "project").is_dir()
+        assert not (ctx.app_dir(app_id) / "project").is_symlink()
+        assert adapters.state.read_apps_state().apps[app_id].source == before.source
+    else:
+        assert not adapters.state.read_apps_state().apps

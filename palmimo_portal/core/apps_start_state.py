@@ -29,6 +29,8 @@ class StartJobState:
     def __init__(self) -> None:
         self._active: tuple[str, threading.Event] | None = None
         self._terminal: AppJob | None = None
+        self._interrupted: dict[str, AppJob] = {}
+        self._terminal_lock = threading.Lock()
 
     def begin(self, job: AppJob) -> threading.Event:
         alive = threading.Event()
@@ -41,7 +43,8 @@ class StartJobState:
         return active is not None and active[1].is_set()
 
     def finish(self, store: StateStore, terminal: AppJob) -> None:
-        self._terminal = terminal
+        with self._terminal_lock:
+            self._terminal = terminal
         store.update_apps_state(lambda state: _finish_start_job(state, terminal))
 
     def with_finished_job(self, state: AppsState, now: Callable[[], float], *, apps_locked: bool = False) -> AppsState:
@@ -51,9 +54,15 @@ class StartJobState:
         active = self._active
         if not apps_locked and active is not None and active[0] == job.id and active[1].is_set():
             return state
-        terminal = self._terminal
-        if terminal is None or terminal.id != job.id:
-            terminal = replace(job, state="failed", error="interrupted", error_code="interrupted", finished_at=now())
+        with self._terminal_lock:
+            terminal = self._terminal
+            if terminal is None or terminal.id != job.id:
+                terminal = self._interrupted.get(job.id)
+                if terminal is None:
+                    terminal = replace(
+                        job, state="failed", error="interrupted", error_code="interrupted", finished_at=now()
+                    )
+                    self._interrupted[job.id] = terminal
         return _finish_start_job(state, terminal)
 
     def recover_locked(self, store: StateStore, now: Callable[[], float]) -> AppsState:

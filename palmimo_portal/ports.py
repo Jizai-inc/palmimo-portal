@@ -1849,6 +1849,8 @@ class DisplayAssetConverterPort(Protocol):
     def inspect(self, path: Path) -> DisplayAssetConversion: ...
 
 
+PREVIEW_MAX_COUNT = 8
+PREVIEW_MAX_BYTES = 64 * 1024 * 1024
 PREVIEW_TTL_SECONDS = 600
 DISPLAY_ASSET_SOURCE_MAX_BYTES = 16 * 1024 * 1024
 DISPLAY_ASSET_SOURCE_MEDIA_TYPES = {

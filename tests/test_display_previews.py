@@ -9,19 +9,26 @@ import pytest
 from palmimo_portal.adapters.display_previews import DisplayAssetPreviews
 from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.ports import DisplayAssetConversion, DisplayBusyError
-from palmimo_portal.testing.fakes import FakeClockPort, FakeDisplayAssetConverterPort
+from palmimo_portal.testing.fakes import FakeClockPort, FakeDisplayAssetConverterPort, FakeDisplayAssetPreviews
 
 
+@pytest.mark.parametrize("backend", ["disk", "fake"])
 @pytest.mark.parametrize(("size", "count"), [(1, 9), (16 * 1024 * 1024, 4)])
-def test_preview_limits_evict_the_oldest_and_remove_its_files(tmp_path: Path, size: int, count: int) -> None:
-    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort(content=b"converted"))
+def test_preview_limits_expire_the_oldest_token(tmp_path: Path, backend: str, size: int, count: int) -> None:
+    converter = FakeDisplayAssetConverterPort(content=b"converted")
+    store = (
+        DisplayAssetPreviews(tmp_path / "previews", converter)
+        if backend == "disk"
+        else FakeDisplayAssetPreviews(converter, FakeClockPort().monotonic)
+    )
     previews = [store.create("happy", b"x" * size, ".json") for _ in range(count)]
     oldest, *remaining = previews
 
     with store.open("happy", oldest.token) as opened:
         assert opened is None
-    assert not oldest.path.exists()
-    assert not oldest.source_path.exists()
+    if backend == "disk":
+        assert not oldest.path.exists()
+        assert not oldest.source_path.exists()
     for preview in remaining:
         with store.open("happy", preview.token) as opened:
             assert opened == preview
@@ -48,15 +55,20 @@ def test_preview_sweeps_expired_files_without_per_token_threads(tmp_path: Path, 
     assert threading.active_count() <= thread_count + 1
 
 
-def test_preview_rejects_a_single_result_over_the_storage_limit(tmp_path: Path) -> None:
-    store = DisplayAssetPreviews(
-        tmp_path / "previews", FakeDisplayAssetConverterPort(content=b"x" * (64 * 1024 * 1024))
+@pytest.mark.parametrize("backend", ["disk", "fake"])
+def test_preview_rejects_a_single_result_over_the_storage_limit(tmp_path: Path, backend: str) -> None:
+    converter = FakeDisplayAssetConverterPort(content=b"x" * (64 * 1024 * 1024))
+    store = (
+        DisplayAssetPreviews(tmp_path / "previews", converter)
+        if backend == "disk"
+        else FakeDisplayAssetPreviews(converter, FakeClockPort().monotonic)
     )
 
     with pytest.raises(DisplayAssetConversionError):
         store.create("happy", b"source", ".json")
 
-    assert list(store.directory.iterdir()) == []
+    if backend == "disk":
+        assert list((tmp_path / "previews").iterdir()) == []
 
 
 def test_preview_eviction_keeps_a_leased_preview_readable(tmp_path: Path) -> None:
@@ -202,3 +214,41 @@ def test_preview_unlink_failure_does_not_block_new_previews(tmp_path: Path, monk
         assert opened is None
     with store.open("happy", next_preview.token) as opened:
         assert opened == next_preview
+
+
+@pytest.mark.parametrize("failed_unlink", ["converted", "source"])
+def test_preview_budget_counts_failed_unlinks_until_cleanup_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed_unlink: str
+) -> None:
+    clock = FakeClockPort()
+    mib = 1024 * 1024
+    content = b"x" * (12 * mib)
+    store = DisplayAssetPreviews(
+        tmp_path / "previews", FakeDisplayAssetConverterPort(content=b"x" * (20 * mib)), clock.monotonic
+    )
+    expired = store.create("happy", content, ".json")
+    leftover = expired.path if failed_unlink == "converted" else expired.source_path
+    unlink = Path.unlink
+
+    def fail_one_file(path: Path, missing_ok: bool = False) -> None:
+        if path == leftover:
+            raise PermissionError("preview cannot be removed")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", fail_one_file)
+        clock.monotonic_value = 600
+        next_preview = store.create("happy", content, ".json")
+        newest = store.create("happy", content, ".json")
+        assert leftover.is_file()
+        assert sum(path.stat().st_size for path in store.directory.iterdir()) <= 64 * mib
+        with store.open("happy", expired.token) as opened:
+            assert opened is None
+        with store.open("happy", next_preview.token) as opened:
+            assert opened is None
+
+    with store.open("happy", newest.token) as opened:
+        assert opened == newest
+    assert not leftover.exists()
+    with store.open("happy", expired.token) as opened:
+        assert opened is None

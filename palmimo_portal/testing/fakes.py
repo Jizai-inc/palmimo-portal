@@ -24,7 +24,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
-from palmimo_portal.core.apps_assets import MissingDisplayAssetError
+from palmimo_portal.core.apps_assets import DisplayAssetConversionError, MissingDisplayAssetError
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
 from palmimo_portal.core.manifest import ManifestValidationError, validate_asset_path
 from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
@@ -44,6 +44,8 @@ from palmimo_portal.ports import (
     DISPLAY_ASSET_SOURCE_MAX_BYTES,
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     IDENTITY_UNAVAILABLE,
+    PREVIEW_MAX_BYTES,
+    PREVIEW_MAX_COUNT,
     PREVIEW_TTL_SECONDS,
     AppAssetsStatus,
     AppDataEntry,
@@ -850,7 +852,7 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
     _entries: dict[str, tuple[DisplayAssetPreview, float, bytes, bytes]] = field(default_factory=dict, init=False)
     _originals: dict[str, tuple[bytes, str]] = field(default_factory=dict, init=False)
     _leased: dict[str, int] = field(default_factory=dict, init=False)
-    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+    _lock: threading.Condition = field(default_factory=threading.Condition, init=False)
 
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
         token = secrets.token_hex(16)
@@ -858,14 +860,30 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
         source = path.with_suffix(suffix.lower())
         conversion = self.converter.convert_in_memory(source, path)
         preview = DisplayAssetPreview(token, name, path, conversion, source)
-        with self._lock:
-            now = self.monotonic()
-            for key, (_, deadline, _, _) in list(self._entries.items()):
-                if deadline <= now and key not in self._leased:
-                    del self._entries[key]
-            if conversion.ok:
-                self._entries[token] = (preview, now + PREVIEW_TTL_SECONDS, self.converter.content, content)
+        if conversion.ok:
+            converted = self.converter.content
+            size = len(converted) + len(content)
+            if size > PREVIEW_MAX_BYTES:
+                raise DisplayAssetConversionError(name, ())
+            with self._lock:
+                self._make_room(size)
+                self._entries[token] = (preview, self.monotonic() + PREVIEW_TTL_SECONDS, converted, content)
         return preview
+
+    def _make_room(self, size: int) -> None:
+        now = self.monotonic()
+        for key, (_, deadline, _, _) in tuple(self._entries.items()):
+            if deadline <= now and key not in self._leased:
+                del self._entries[key]
+        while len(self._entries) >= PREVIEW_MAX_COUNT or (
+            size + sum(len(converted) + len(source) for _, _, converted, source in self._entries.values())
+            > PREVIEW_MAX_BYTES
+        ):
+            oldest = next((token for token in self._entries if token not in self._leased), None)
+            if oldest is None:
+                self._lock.wait()
+            else:
+                del self._entries[oldest]
 
     @contextlib.contextmanager
     def open(self, name: str, token: str) -> Iterator[DisplayAssetPreview | None]:
@@ -883,6 +901,7 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
                     self._leased[token] -= 1
                     if not self._leased[token]:
                         del self._leased[token]
+                        self._lock.notify_all()
                         if self._entries[token][1] <= self.monotonic():
                             del self._entries[token]
 

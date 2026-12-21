@@ -18,6 +18,8 @@ from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.ports import (
     DISPLAY_ASSET_SOURCE_MAX_BYTES,
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
+    PREVIEW_MAX_BYTES,
+    PREVIEW_MAX_COUNT,
     PREVIEW_TTL_SECONDS,
     DisplayAssetConverterPort,
     DisplayAssetPreview,
@@ -27,15 +29,17 @@ from palmimo_portal.ports import (
 
 logger = logging.getLogger("palmimo_portal")
 
-_MAX_PREVIEWS = 8
-_MAX_PREVIEW_BYTES = 64 * 1024 * 1024
-
 
 @dataclass(frozen=True)
 class _PreviewEntry:
     preview: DisplayAssetPreview
     deadline: float
-    size: int
+    converted_size: int
+    source_size: int
+
+    @property
+    def size(self) -> int:
+        return self.converted_size + self.source_size
 
 
 @dataclass
@@ -45,6 +49,7 @@ class DisplayAssetPreviews:
     monotonic: Callable[[], float] = time.monotonic
     initialize: bool = True
     _entries: dict[str, _PreviewEntry] = field(default_factory=dict, init=False)
+    _pending_cleanup: dict[Path, int] = field(default_factory=dict, init=False)
     _lock: threading.Condition = field(default_factory=threading.Condition, init=False)
     _conversion_slots: threading.BoundedSemaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(2), init=False
@@ -91,6 +96,8 @@ class DisplayAssetPreviews:
         with self._lock:
             self._prepare()
             self._sweep(self.monotonic())
+            if self._pending_cleanup and len(content) > self._available_bytes():
+                raise DisplayBusyError()
         token = secrets.token_hex(16)
         destination = self.directory / f"{token}.bin"
         original = self.directory / f"{token}{suffix}"
@@ -103,26 +110,40 @@ class DisplayAssetPreviews:
                     source.replace(original)
             preview = DisplayAssetPreview(token, name, destination, conversion, original)
             if conversion.ok:
-                size = destination.stat().st_size + original.stat().st_size
-                if size > _MAX_PREVIEW_BYTES:
+                converted_size = destination.stat().st_size
+                source_size = original.stat().st_size
+                size = converted_size + source_size
+                if size > PREVIEW_MAX_BYTES:
                     raise DisplayAssetConversionError(name, ())
                 with self._lock:
                     self._make_room(size)
-                    self._entries[token] = _PreviewEntry(preview, self.monotonic() + PREVIEW_TTL_SECONDS, size)
+                    self._entries[token] = _PreviewEntry(
+                        preview, self.monotonic() + PREVIEW_TTL_SECONDS, converted_size, source_size
+                    )
             else:
-                destination.unlink(missing_ok=True)
-                original.unlink(missing_ok=True)
+                with self._lock:
+                    self._unlink(destination)
+                    self._unlink(original)
             return preview
         except BaseException:
-            destination.unlink(missing_ok=True)
-            original.unlink(missing_ok=True)
+            with self._lock:
+                self._unlink(destination)
+                self._unlink(original)
             raise
+
+    def _available_bytes(self) -> int:
+        return PREVIEW_MAX_BYTES - sum(self._pending_cleanup.values())
 
     def _make_room(self, size: int) -> None:
         self._sweep(self.monotonic())
-        while len(self._entries) >= _MAX_PREVIEWS or (
-            size + sum(entry.size for entry in self._entries.values()) > _MAX_PREVIEW_BYTES
-        ):
+        while True:
+            available = self._available_bytes()
+            if size > available:
+                raise DisplayBusyError()
+            if len(self._entries) < PREVIEW_MAX_COUNT and (
+                size + sum(entry.size for entry in self._entries.values()) <= available
+            ):
+                return
             oldest = next((token for token in self._entries if token not in self._leased), None)
             if oldest is None:
                 self._lock.wait()
@@ -130,6 +151,8 @@ class DisplayAssetPreviews:
                 self._delete(oldest)
 
     def _sweep(self, now: float) -> None:
+        for path, size in tuple(self._pending_cleanup.items()):
+            self._unlink(path, size)
         for token, entry in tuple(self._entries.items()):
             if now >= entry.deadline:
                 self._delete(token)
@@ -227,8 +250,19 @@ class DisplayAssetPreviews:
             return
         entry = self._entries.pop(token, None)
         if entry is not None:
-            for path in (entry.preview.path, entry.preview.source_path):
+            self._unlink(entry.preview.path, entry.converted_size)
+            self._unlink(entry.preview.source_path, entry.source_size)
+
+    def _unlink(self, path: Path, size: int | None = None) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            if size is None:
                 try:
-                    path.unlink(missing_ok=True)
+                    size = path.stat().st_size
                 except OSError:
-                    logger.exception("could not remove preview file %s", path)
+                    size = PREVIEW_MAX_BYTES
+            self._pending_cleanup[path] = size
+            logger.exception("could not remove preview file %s", path)
+        else:
+            self._pending_cleanup.pop(path, None)

@@ -1695,6 +1695,7 @@ def test_start_requires_confirmation_when_the_firmware_stage_can_write(
 @pytest.mark.parametrize("outcome", ["done", "failed", "interrupted"])
 def test_start_reads_terminal_job_and_repairs_a_stale_running_entry(
     client: TestClient,
+    app: FastAPI,
     adapters: FakeAdapterBundle,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
@@ -1707,6 +1708,12 @@ def test_start_reads_terminal_job_and_repairs_a_stale_running_entry(
     _touch_venv(settings, "zip.next")
     url = f"/api/v1/apps/{ZIP_TELEOP_ID}"
     if outcome == "interrupted":
+        from palmimo_portal.core.apps_start_job import StartJobRunner
+
+        app.state.start_job_runner = StartJobRunner(
+            replace(app.state.start_deps, now=adapters.clock.monotonic), run_in_thread=False
+        )
+        adapters.clock.monotonic_value = 100
         job_id = "abandoned-start"
         adapters.state.update_apps_state(
             lambda state: replace(
@@ -1744,6 +1751,11 @@ def test_start_reads_terminal_job_and_repairs_a_stale_running_entry(
     assert (
         result.json()["error_code"] == {"done": None, "failed": "start_failed", "interrupted": "interrupted"}[outcome]
     )
+    if outcome == "interrupted":
+        adapters.clock.monotonic_value = 150
+        assert result.json()["finished_at"] == 100
+        assert client.get(f"/api/v1/apps/jobs/{job_id}").json()["finished_at"] == 100
+
     summary = next(app for app in client.get("/api/v1/apps").json()["apps"] if app["id"] == ZIP_TELEOP_ID)
     assert summary["status"] == ("running" if outcome == "done" else "stopped")
     assert summary["last_job"]["id"] == job_id
@@ -1770,6 +1782,7 @@ def test_start_reads_terminal_job_and_repairs_a_stale_running_entry(
     assert follow_up.json()["job"]["state"] == "done"
     repaired = adapters.state.read_apps_state().apps[ZIP_TELEOP_ID].last_job
     assert repaired is not None and repaired.id == job_id and repaired.state == result.json()["state"]
+    assert repaired.finished_at == result.json()["finished_at"]
 
 
 @pytest.mark.parametrize("operation", ["display-firmware", "wifi-setup", "update", "install", "delete"])

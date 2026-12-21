@@ -63,6 +63,7 @@ from palmimo_portal.core.apps_jobs import (
     AppsJobContext,
     cleanup_staging_and_trash,
     disk_state_checks,
+    prune_undeclared_app_bindings,
     recover_interrupted_update_swap,
     sweep_orphan_app_dirs,
 )
@@ -522,6 +523,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         trusted_ledger = apps_file_state in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}
         if trusted_ledger:
             recover_interrupted_update_swap(ctx, apps_state)
+            prune_undeclared_app_bindings(ctx.secrets, apps_state)
         if orphans_stopped:
             cleanup_staging_and_trash(ctx)
         if trusted_ledger:

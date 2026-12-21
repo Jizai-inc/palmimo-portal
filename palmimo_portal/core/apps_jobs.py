@@ -1484,6 +1484,13 @@ def recover_interrupted_update_swap(ctx: AppsJobContext, state: AppsState) -> No
     _restore_app_tree(ctx, old_tree, live, had_tree=had_tree)
 
 
+def prune_undeclared_app_bindings(secrets: SecretsStore, state: AppsState) -> None:
+    for name, record in state.apps.items():
+        if record.manifest is not None:
+            manifest = manifest_from_snapshot(record.manifest)
+            secrets.prune_bindings(name, manifest.env.keys())
+
+
 def cleanup_staging_and_trash(ctx: AppsJobContext) -> list[str]:
     """Leave new staging requests available to any purge unit still reading them."""
     children = [child for base in (ctx.trash_dir, ctx.staging_dir) if base.is_dir() for child in base.iterdir()]

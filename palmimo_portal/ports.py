@@ -10,7 +10,7 @@ know which concrete class backs a port.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -1180,6 +1180,10 @@ class SecretsStore(Protocol):
         Raises:
             UnknownSecretNameError: some value in ``bindings`` names a secret that is not registered.
         """
+        ...
+
+    def prune_bindings(self, app: str, requests: Collection[str]) -> None:
+        """Remove bindings outside the declared request names without changing the others."""
         ...
 
     def delete_bindings(self, app: str) -> None:

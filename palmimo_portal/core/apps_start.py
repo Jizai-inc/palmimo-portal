@@ -529,8 +529,10 @@ def _continue_start_locked(
     return warning
 
 
-def stop_app(deps: StartDeps, name: str) -> None:
+def stop_app(deps: StartDeps, name: str, *, on_accepted: Callable[[], None] | None = None) -> None:
     """Stop ``name``'s unit and remove its run directory, under ``run.lock``.
+
+    The acceptance callback runs under run.lock after StopUnit succeeds.
 
     The run directory is removed even if ``StopUnit`` itself raises (a
     polkit refusal, a D-Bus outage) -- it carries the app's secrets-bearing
@@ -547,7 +549,7 @@ def stop_app(deps: StartDeps, name: str) -> None:
     except RunLockTimeoutError:
         raise AppBusyError() from None
     try:
-        _stop_app_locked(deps, name)
+        _stop_app_locked(deps, name, on_accepted=on_accepted)
     finally:
         lock_cm.__exit__(None, None, None)
     pending = deps.display_sync.pending() if deps.display_sync is not None else deps.state.read_display_sync()
@@ -555,13 +557,15 @@ def stop_app(deps: StartDeps, name: str) -> None:
         deps.trigger_display_sync()
 
 
-def _stop_app_locked(deps: StartDeps, name: str) -> None:
+def _stop_app_locked(deps: StartDeps, name: str, *, on_accepted: Callable[[], None] | None = None) -> None:
     if name not in deps.state.read_apps_state().apps:
         raise AppNotFoundError(name)
     logger.info("app stop requested name=%s", name)
     started = deps.now()
     try:
         deps.app_unit.stop(name)
+        if on_accepted is not None:
+            on_accepted()
     finally:
         deps.run_dir.remove(name)
     status = deps.app_unit.status(name)

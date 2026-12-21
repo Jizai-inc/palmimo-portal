@@ -1315,6 +1315,10 @@ class SyncFailedError(Exception):
         super().__init__(message)
 
 
+def purge_unit_name(target: Literal["app", "app-data"], token: str) -> str:
+    return f"palmimo-{target}-purge@{token}.service"
+
+
 class SyncUnitPort(Protocol):
     """Controls one app job's ``palmimo-app-sync@<instance>.service`` oneshot unit (design doc 2.2b).
 

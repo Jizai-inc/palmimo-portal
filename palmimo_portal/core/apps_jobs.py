@@ -95,6 +95,7 @@ from palmimo_portal.ports import (
     SyncFailedError,
     SyncUnitPort,
     UvPort,
+    purge_unit_name,
 )
 from palmimo_portal.settings import (
     BINDINGS_FILENAME,
@@ -556,19 +557,20 @@ def _make_directory_writable(fd: int) -> None:
     with contextlib.suppress(OSError):
         info = os.fstat(fd)
         if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid():
-            os.fchmod(fd, 0o770)
+            os.fchmod(fd, stat.S_IMODE(info.st_mode) | 0o700)
 
 
-def _retry_remove(root: Path, failed: Path, function: Callable[..., object], error: OSError) -> None:
-    parts = failed.relative_to(root).parts
+def _retry_remove(target: Path, failed: Path, function: Callable[..., object], error: OSError) -> None:
+    parts = failed.relative_to(target.parent).parts
     # O_NOFOLLOW protects one component at a time.
     with contextlib.ExitStack() as directories:
-        parent = os.open(root, _DIRECTORY_OPEN_FLAGS)
+        parent = os.open(target.parent, _DIRECTORY_OPEN_FLAGS)
         directories.callback(os.close, parent)
         for component in parts[:-1]:
             parent = os.open(component, _DIRECTORY_OPEN_FLAGS, dir_fd=parent)
             directories.callback(os.close, parent)
-        _make_directory_writable(parent)
+        if len(parts) > 1:
+            _make_directory_writable(parent)
         name = parts[-1]
         with contextlib.suppress(OSError):
             directory = os.open(name, _DIRECTORY_OPEN_FLAGS, dir_fd=parent)
@@ -592,7 +594,7 @@ def _remove(path: Path) -> None:
             if not isinstance(error, OSError):
                 raise error
             try:
-                _retry_remove(path.parent, Path(name), function, error)
+                _retry_remove(path, Path(name), function, error)
             except OSError as retry_error:
                 errors.append(retry_error)
 
@@ -632,20 +634,21 @@ def purge_path(ctx: AppsJobContext, path: Path) -> str | None:
         path = moved_path
 
     if use_purge_unit:
+        unit = purge_unit_name("app", path.name)
         try:
             ctx.sync_unit.purge_app(path.name)
         except Exception as error:
-            logger.warning("apps: purge request failed path=%s: %s", path, error)
+            logger.warning("apps: purge request failed path=%s unit=%s: %s", path, unit, error)
     else:
-        _purge_with_sync(ctx, path)
+        unit = _purge_with_sync(ctx, path)
 
     if path.exists() or path.is_symlink():
-        logger.warning("apps: purge left a leftover path=%s", path)
+        logger.warning("apps: purge left a leftover path=%s unit=%s", path, unit)
         return str(path)
     return None
 
 
-def _purge_with_sync(ctx: AppsJobContext, path: Path) -> None:
+def _purge_with_sync(ctx: AppsJobContext, path: Path) -> str:
     instance = f"purge-{ctx.new_id()}"
     staging_container = ctx.staging_dir / instance
     staging_container.mkdir(parents=True, exist_ok=True)
@@ -667,6 +670,7 @@ def _purge_with_sync(ctx: AppsJobContext, path: Path) -> None:
     finally:
         if contained:
             shutil.rmtree(staging_container, ignore_errors=True)
+    return sync_unit_name(instance)
 
 
 def read_manifest_for_app(ctx: AppsJobContext, record: AppRecord) -> Manifest:

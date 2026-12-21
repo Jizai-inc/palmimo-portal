@@ -35,7 +35,7 @@ def _clear_staging_or_trash(ctx: AppsJobContext, base: Path) -> list[str]:
     """Purge every direct child of ``.staging/`` or ``.trash/`` -- already the shape :func:`~palmimo_portal.core.apps_jobs.purge_path` accepts."""
     if not base.is_dir():
         return []
-    return [str(child) for child in base.iterdir() if purge_path(ctx, child) is not None]
+    return [leftover for child in list(base.iterdir()) if (leftover := purge_path(ctx, child)) is not None]
 
 
 def _clear_directory_contents(ctx: AppsJobContext, path: Path) -> list[str]:
@@ -49,9 +49,8 @@ def _clear_directory_contents(ctx: AppsJobContext, path: Path) -> list[str]:
     renamed into ``.trash/<uuid>/`` before
     :func:`~palmimo_portal.core.apps_jobs.purge_path` runs on it -- that call
     accepts only a direct ``.staging/``/``.trash/`` child, mirroring the
-    on-device ``app-sync`` helper's own purge-mode contract. Returns every
-    child that could not be removed even after ``purge_path``'s privileged
-    escalation, rather than raising.
+    on-device ``app-sync`` helper's own purge-mode contract. Returns the
+    current paths of any entries left after the purge attempt.
     """
     if not path.is_dir():
         return []
@@ -67,8 +66,9 @@ def _clear_directory_contents(ctx: AppsJobContext, path: Path) -> list[str]:
             logger.warning("apps: reset could not move %s into .trash: %s", child, error)
             leftover.append(str(child))
             continue
-        if purge_path(ctx, trash) is not None:
-            leftover.append(str(child))
+        remaining = purge_path(ctx, trash)
+        if remaining is not None:
+            leftover.append(remaining)
     return leftover
 
 
@@ -116,8 +116,8 @@ def reset_platform(
     if app_data_supported(ctx):
         deleted.extend((str(ctx.app_data_dir), str(ctx.app_data_trash_dir)))
         leftover_paths.extend(clean_app_data(ctx))
-    leftover_paths.extend(_clear_staging_or_trash(ctx, ctx.staging_dir))
     leftover_paths.extend(_clear_staging_or_trash(ctx, ctx.trash_dir))
+    leftover_paths.extend(_clear_staging_or_trash(ctx, ctx.staging_dir))
     for tree in (ctx.apps_dir, ctx.uv_cache_dir):
         leftover_paths.extend(_clear_directory_contents(ctx, tree))
 

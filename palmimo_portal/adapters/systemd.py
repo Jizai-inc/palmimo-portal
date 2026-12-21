@@ -35,6 +35,7 @@ from palmimo_portal.ports import (
     UnitStatus,
     WifiQrUnitMissingError,
     WifiQrUnitStatus,
+    purge_unit_name,
 )
 
 
@@ -525,10 +526,10 @@ class SystemdSyncUnitPort(SyncUnitPort):
     def purge_app(self, token: str) -> None:
         self._purge("app", token)
 
-    def _purge(self, target: str, token: str) -> None:
+    def _purge(self, target: Literal["app", "app-data"], token: str) -> None:
         if re.fullmatch(r"[a-z][a-z0-9-]{0,39}", token) is None:
             raise ValueError(f"invalid {target.replace('-', ' ')} purge token: {token!r}")
-        unit = f"palmimo-{target}-purge@{token}.service"
+        unit = purge_unit_name(target, token)
         self._wait_for_start_job(unit, self._unit_port._start_unit(unit), 330.0, lambda _: None)
 
     def _wait_for_start_job[T](self, unit: str, job_path: str, timeout_s: float, read_result: Callable[[str], T]) -> T:

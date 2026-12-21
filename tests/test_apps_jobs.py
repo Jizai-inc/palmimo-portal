@@ -193,6 +193,41 @@ def test_purge_path_preserves_symlink_target_mode_in_a_read_only_directory(harne
             directory.chmod(0o700)
 
 
+@pytest.mark.parametrize("base", [".staging", ".trash"])
+def test_purge_path_preserves_container_modes_when_a_child_cannot_be_removed(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    containers = (harness.ctx.staging_dir, harness.ctx.trash_dir)
+    for directory in containers:
+        directory.mkdir(parents=True)
+        directory.chmod(0o2775)
+    container_modes = [stat.S_IMODE(directory.stat().st_mode) for directory in containers]
+    path = harness.ctx.apps_dir / base / "orphan"
+    locked = path / "protected"
+    path.mkdir()
+    locked.touch()
+    path.chmod(0o2550)
+    expected_target_mode = 0o750 | (path.stat().st_mode & stat.S_ISGID)
+    harness.ctx.platform = FakePlatformPort(installed=PlatformInstalled(15, "2026-01-01T00:00:00Z", "0" * 64))
+    harness.ctx.new_id = lambda: "jtrash"
+    target = harness.ctx.trash_dir / "jtrash"
+    harness.sync_unit.trash_dir = harness.ctx.trash_dir
+    harness.sync_unit.undeletable_paths.add(str(target))
+    unlink = os.unlink
+
+    def deny_unlink(name: str, *, dir_fd: int | None = None) -> None:
+        if name == locked.name:
+            raise PermissionError("owned by palmimo-app")
+        unlink(name, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", deny_unlink)
+
+    assert purge_path(harness.ctx, path) == str(target)
+    assert harness.sync_unit.purge_calls == [target.name]
+    assert [stat.S_IMODE(directory.stat().st_mode) for directory in containers] == container_modes
+    assert stat.S_IMODE(target.stat().st_mode) == expected_target_mode
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can open a mode-0000 directory")
 def test_purge_path_escalates_when_a_directory_cannot_be_opened(
     harness: Harness, monkeypatch: pytest.MonkeyPatch

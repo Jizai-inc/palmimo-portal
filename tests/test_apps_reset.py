@@ -7,14 +7,16 @@ from pathlib import Path
 
 import pytest
 
+from palmimo_portal.core import apps_jobs
 from palmimo_portal.core.apps_jobs import AppsJobContext
 from palmimo_portal.core.apps_reset import ResetStopError, reset_platform
-from palmimo_portal.ports import AppRecord, AppSource, AppsState, UnitStatus
+from palmimo_portal.ports import AppRecord, AppSource, AppsState, PlatformInstalled, UnitStatus
 from palmimo_portal.testing.fakes import (
     FakeAppUnitPort,
     FakeDiskPort,
     FakeGitPort,
     FakeJournalPort,
+    FakePlatformPort,
     FakeRunDirPort,
     FakeSecretsStore,
     FakeStateStore,
@@ -164,8 +166,6 @@ def test_reset_platform_moves_an_undeletable_app_dir_into_trash_and_purges_it_th
     # purge_path only ever accepts a direct .staging/.trash child (mirrors the on-device
     # app-sync helper's own purge-mode contract) -- an app directory living straight under
     # apps_dir must be renamed into .trash/<uuid>/ first, never purged in place.
-    from palmimo_portal.core import apps_jobs
-
     trash_container = ctx.trash_dir / "stuck-trash"
     real_rmtree = shutil.rmtree
 
@@ -183,12 +183,40 @@ def test_reset_platform_moves_an_undeletable_app_dir_into_trash_and_purges_it_th
 
     result = reset_platform(FakeStateStore(), ctx, FakeAppUnitPort(), FakeRunDirPort(), FakeSecretsStore())
 
-    assert result.leftover_paths == [str(ctx.apps_dir / "some-app")]
+    assert result.leftover_paths == [str(trash_container)]
     assert not (ctx.apps_dir / "some-app").exists()
     purge_instance = sync_unit.start_calls[-1]
     assert sync_unit.sync_specs[purge_instance] == {"purge": str(trash_container)}
     assert ctx.staging_dir.is_dir()
     assert ctx.trash_dir.is_dir()
+
+
+@pytest.mark.parametrize("base", [".staging", ".trash", "."])
+def test_reset_platform_reports_the_current_path_and_purges_each_leftover_once(
+    ctx: AppsJobContext, monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    path = ctx.apps_dir / base / "orphan"
+    path.mkdir()
+    (path / "protected").touch()
+    ctx.platform = FakePlatformPort(installed=PlatformInstalled(15, "2026-01-01T00:00:00Z", "0" * 64))
+    ctx.app_data_roots_valid = False
+    sync_unit = ctx.sync_unit
+    assert isinstance(sync_unit, FakeSyncUnitPort)
+    sync_unit.raise_on_purge = TimeoutError()
+    remove = apps_jobs._remove
+
+    def refuse_protected_entry(target: Path) -> None:
+        if (target / "protected").is_file():
+            raise PermissionError("owned by palmimo-app")
+        remove(target)
+
+    monkeypatch.setattr(apps_jobs, "_remove", refuse_protected_entry)
+
+    result = reset_platform(FakeStateStore(), ctx, FakeAppUnitPort(), FakeRunDirPort(), FakeSecretsStore())
+
+    (leftover,) = ctx.trash_dir.iterdir()
+    assert (result.leftover_paths, sync_unit.purge_calls) == ([str(leftover)], [leftover.name])
+    assert (leftover / "protected").is_file()
 
 
 def test_reset_platform_resets_the_platform_update_job_to_idle(ctx: AppsJobContext) -> None:

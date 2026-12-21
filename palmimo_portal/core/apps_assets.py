@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from palmimo_portal.core.manifest import Manifest, ManifestValidationError, validate_asset_path
+from palmimo_portal.core.manifest import Manifest, ManifestValidationError
 from palmimo_portal.ports import (
     DisplayAssetMessage,
     DisplayAssetsStatus,
@@ -53,25 +52,6 @@ class MissingDisplayAssetError(ManifestValidationError):
     pass
 
 
-def asset_source_path(project_dir: Path, path: str) -> Path:
-    try:
-        validate_asset_path(path)
-        candidate = project_dir.resolve()
-        mode = 0
-        for part in Path(path).parts:
-            candidate = candidate / part
-            mode = candidate.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                raise ValueError("asset paths cannot follow symlinks")
-        if not stat.S_ISREG(mode):
-            raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"])
-        return candidate
-    except (FileNotFoundError, NotADirectoryError) as error:
-        raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"]) from error
-    except ValueError as error:
-        raise ManifestValidationError([f"invalid asset source {path!r}: {error}"]) from error
-
-
 @contextmanager
 def prepare_display_assets(
     ctx: AppsJobContext,
@@ -82,6 +62,7 @@ def prepare_display_assets(
     on_step: Callable[[str], None],
     status: DisplayAssetsStatus | None = None,
     strict_environment: bool = False,
+    source_root: Path | None = None,
 ) -> Iterator[tuple[DisplayFirmwareNeed | None, Path | None]]:
     """A supplied status lets callers preflight capacity from a snapshot."""
     need = (
@@ -109,8 +90,12 @@ def prepare_display_assets(
     with ctx.disk.temporary_directory(ctx.staging_dir) as directory:
         sizes = []
         for name, asset in manifest.assets.items():
-            source = asset_source_path(project_dir, asset.file)
-            conversion = ctx.asset_converter.convert(source, directory / f"{name}.bin")
+            assert ctx.app_environment is not None
+            with ctx.disk.temporary_directory(ctx.staging_dir) as sources:
+                source = sources / f"source{Path(asset.file).suffix}"
+                # A running app can change its paths before the converter opens them.
+                ctx.app_environment.copy_project_asset(project_dir, asset.file, source, root=source_root)
+                conversion = ctx.asset_converter.convert(source, directory / f"{name}.bin")
             if not conversion.ok:
                 raise DisplayAssetConversionError(name, conversion.errors)
             invalid_slots = set(asset.params) - conversion.params.keys()

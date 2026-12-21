@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 import csv
+import errno
 import json
 import logging
 import os
 import re
 import stat
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 
-from palmimo_portal.core.apps_assets import asset_source_path
-from palmimo_portal.core.manifest import ManifestValidationError
+from palmimo_portal.core.apps_assets import MissingDisplayAssetError
+from palmimo_portal.core.manifest import ManifestValidationError, validate_asset_path
 from palmimo_portal.ports import (
     DISPLAY_ASSET_SOURCE_MAX_BYTES,
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
@@ -30,7 +33,32 @@ def valid_asset_name(name: str) -> bool:
     return re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,39}", name) is not None and name != "include"
 
 
-def _read_regular(path: Path, limit: int | None = None, *, root: Path | None = None) -> bytes:
+class _NonRegularFileError(ValueError):
+    pass
+
+
+class _SymlinkDirectoryError(NotADirectoryError):
+    pass
+
+
+def _open_component(part: str, flags: int, parent: int) -> int:
+    try:
+        return os.open(part, flags | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError as error:
+        if error.errno in {errno.ENOTDIR, errno.ENXIO, errno.ENODEV, errno.EOPNOTSUPP}:
+            try:
+                mode = os.stat(part, dir_fd=parent, follow_symlinks=False).st_mode
+            except FileNotFoundError:
+                raise error from None
+            if stat.S_ISLNK(mode):
+                raise _SymlinkDirectoryError(error.errno, error.strerror, part) from error
+            if not flags & os.O_DIRECTORY and not stat.S_ISREG(mode):
+                raise _NonRegularFileError("expected a regular file") from error
+        raise
+
+
+@contextmanager
+def _open_regular(path: Path, *, root: Path | None = None) -> Iterator[BinaryIO]:
     """Allow symlinks above root, rejecting them in every descendant component."""
     if root is None:
         absolute = path.absolute()
@@ -39,36 +67,68 @@ def _read_regular(path: Path, limit: int | None = None, *, root: Path | None = N
     else:
         parts = path.relative_to(root).parts
         root = root.resolve()
-    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    if not parts or ".." in parts:
+        raise ValueError("expected a file path within the root")
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for part in parts[:-1]:
-            if part == "..":
-                raise ValueError("parent traversal is not allowed")
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            child = _open_component(part, os.O_RDONLY | os.O_DIRECTORY, descriptor)
             os.close(descriptor)
             descriptor = child
-        with os.fdopen(
-            os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor), "rb"
-        ) as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise ValueError("expected a regular file")
-            data = stream.read() if limit is None else stream.read(limit + 1)
-            if limit is not None and len(data) > limit:
-                raise ValueError("file exceeds size limit")
-            return data
+        file = _open_component(parts[-1], os.O_RDONLY | os.O_NONBLOCK, descriptor)
+        try:
+            if not stat.S_ISREG(os.fstat(file).st_mode):
+                raise _NonRegularFileError("expected a regular file")
+            with os.fdopen(file, "rb", closefd=False) as stream:
+                yield stream
+        finally:
+            os.close(file)
     finally:
         os.close(descriptor)
 
 
+def _read_regular(path: Path, limit: int | None = None, *, root: Path | None = None) -> bytes:
+    with _open_regular(path, root=root) as stream:
+        data = stream.read() if limit is None else stream.read(limit + 1)
+        if limit is not None and len(data) > limit:
+            raise ValueError("file exceeds size limit")
+        return data
+
+
 @dataclass
 class AppEnvironment:
-    def read_asset_source(self, project_dir: Path, path: str) -> tuple[bytes, str] | None:
+    def read_project_asset(self, project_dir: Path, path: str, limit: int, *, root: Path | None = None) -> bytes:
+        missing = f"asset source {path!r} must be an existing regular file"
         try:
-            source = asset_source_path(project_dir, path)
-            media_type = DISPLAY_ASSET_SOURCE_MEDIA_TYPES.get(source.suffix.lower())
+            validate_asset_path(path)
+            with _open_regular(project_dir / path, root=project_dir if root is None else root) as stream:
+                return stream.read(limit)
+        except OSError as error:
+            if isinstance(error, _SymlinkDirectoryError) or error.errno == errno.ELOOP:
+                raise ManifestValidationError(
+                    [f"invalid asset source {path!r}: asset paths cannot follow symlinks"]
+                ) from error
+            if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                raise MissingDisplayAssetError([missing]) from error
+            raise
+        except _NonRegularFileError as error:
+            raise MissingDisplayAssetError([missing]) from error
+        except ValueError as error:
+            raise ManifestValidationError([f"invalid asset source {path!r}: {error}"]) from error
+
+    def copy_project_asset(self, project_dir: Path, path: str, target: Path, *, root: Path | None = None) -> None:
+        data = self.read_project_asset(project_dir, path, DISPLAY_ASSET_SOURCE_MAX_BYTES + 1, root=root)
+        if len(data) > DISPLAY_ASSET_SOURCE_MAX_BYTES:
+            raise ManifestValidationError([f"invalid asset source {path!r}: file exceeds size limit"])
+        target.write_bytes(data)
+
+    def read_asset_source(self, project_dir: Path, path: str, *, root: Path | None = None) -> tuple[bytes, str] | None:
+        try:
+            media_type = DISPLAY_ASSET_SOURCE_MEDIA_TYPES.get(Path(path).suffix.lower())
             if media_type is None:
                 return None
-            return _read_regular(source, DISPLAY_ASSET_SOURCE_MAX_BYTES, root=project_dir.resolve()), media_type
+            data = self.read_project_asset(project_dir, path, DISPLAY_ASSET_SOURCE_MAX_BYTES + 1, root=root)
+            return (data, media_type) if len(data) <= DISPLAY_ASSET_SOURCE_MAX_BYTES else None
         except (OSError, ValueError, ManifestValidationError):
             return None
 

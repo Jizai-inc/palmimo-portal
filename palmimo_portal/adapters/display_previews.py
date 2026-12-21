@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from palmimo_portal.adapters.display_assets import _read_regular, valid_asset_name
+from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.ports import (
     DISPLAY_ASSET_SOURCE_MAX_BYTES,
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
@@ -22,14 +23,25 @@ from palmimo_portal.ports import (
 )
 
 
+_MAX_PREVIEWS = 8
+_MAX_PREVIEW_BYTES = 64 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class _PreviewEntry:
+    preview: DisplayAssetPreview
+    deadline: float
+    size: int
+
+
 @dataclass
 class DisplayAssetPreviews:
     directory: Path
     converter: DisplayAssetConverterPort
     monotonic: Callable[[], float] = time.monotonic
     initialize: bool = True
-    _entries: dict[str, tuple[DisplayAssetPreview, float, threading.Timer]] = field(default_factory=dict, init=False)
-    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+    _entries: dict[str, _PreviewEntry] = field(default_factory=dict, init=False)
+    _lock: threading.Condition = field(default_factory=threading.Condition, init=False)
     _initialized: bool = field(default=False, init=False)
     _leased: dict[str, int] = field(default_factory=dict, init=False)
 
@@ -63,6 +75,7 @@ class DisplayAssetPreviews:
             raise ValueError("unsupported source extension")
         with self._lock:
             self._prepare()
+            self._sweep(self.monotonic())
         token = secrets.token_hex(16)
         destination = self.directory / f"{token}.bin"
         original = self.directory / f"{token}{suffix}"
@@ -75,11 +88,12 @@ class DisplayAssetPreviews:
                     source.replace(original)
             preview = DisplayAssetPreview(token, name, destination, conversion, original)
             if conversion.ok:
-                timer = threading.Timer(PREVIEW_TTL_SECONDS, self.delete, args=(token,))
-                timer.daemon = True
+                size = destination.stat().st_size + original.stat().st_size
+                if size > _MAX_PREVIEW_BYTES:
+                    raise DisplayAssetConversionError(name, ())
                 with self._lock:
-                    self._entries[token] = (preview, self.monotonic() + PREVIEW_TTL_SECONDS, timer)
-                    timer.start()
+                    self._make_room(size)
+                    self._entries[token] = _PreviewEntry(preview, self.monotonic() + PREVIEW_TTL_SECONDS, size)
             else:
                 destination.unlink(missing_ok=True)
                 original.unlink(missing_ok=True)
@@ -88,6 +102,22 @@ class DisplayAssetPreviews:
             destination.unlink(missing_ok=True)
             original.unlink(missing_ok=True)
             raise
+
+    def _make_room(self, size: int) -> None:
+        self._sweep(self.monotonic())
+        while len(self._entries) >= _MAX_PREVIEWS or (
+            size + sum(entry.size for entry in self._entries.values()) > _MAX_PREVIEW_BYTES
+        ):
+            oldest = next((token for token in self._entries if token not in self._leased), None)
+            if oldest is None:
+                self._lock.wait()
+            else:
+                self._delete(oldest)
+
+    def _sweep(self, now: float) -> None:
+        for token, entry in tuple(self._entries.items()):
+            if now >= entry.deadline:
+                self._delete(token)
 
     @property
     def originals(self) -> Path:
@@ -141,14 +171,14 @@ class DisplayAssetPreviews:
                     os.replace(backup, current)
             temporary.unlink(missing_ok=True)
 
-    def _read(self, name: str, token: str) -> DisplayAssetPreview | None:
+    def _read(self, name: str, token: str, now: float) -> DisplayAssetPreview | None:
         if re.fullmatch(r"[0-9a-f]{32}", token) is None:
             return None
         entry = self._entries.get(token)
         if entry is None:
             return None
-        preview, deadline, _ = entry
-        if self.monotonic() >= deadline or not preview.path.is_file() or preview.path.is_symlink():
+        preview = entry.preview
+        if now >= entry.deadline or not preview.path.is_file() or preview.path.is_symlink():
             self._delete(token)
             return None
         return preview if preview.name == name else None
@@ -156,20 +186,22 @@ class DisplayAssetPreviews:
     @contextmanager
     def open(self, name: str, token: str) -> Iterator[DisplayAssetPreview | None]:
         with self._lock:
-            preview = self._read(name, token)
+            now = self.monotonic()
+            self._sweep(now)
+            preview = self._read(name, token, now)
             if preview is not None:
                 self._leased[token] = self._leased.get(token, 0) + 1
         try:
             yield preview
         finally:
-            with self._lock:
-                if preview is not None:
+            if preview is not None:
+                with self._lock:
                     self._leased[token] -= 1
                     if self._leased[token] == 0:
                         del self._leased[token]
-                entry = self._entries.get(token)
-                if entry is not None and self.monotonic() >= entry[1]:
-                    self._delete(token)
+                        self._lock.notify_all()
+                        if self.monotonic() >= self._entries[token].deadline:
+                            self._delete(token)
 
     def delete(self, token: str) -> None:
         with self._lock:
@@ -178,9 +210,8 @@ class DisplayAssetPreviews:
     def _delete(self, token: str) -> None:
         if token in self._leased:
             return
-        entry = self._entries.pop(token, None)
+        entry = self._entries.get(token)
         if entry is not None:
-            preview, _, timer = entry
-            timer.cancel()
-            preview.path.unlink(missing_ok=True)
-            preview.source_path.unlink(missing_ok=True)
+            entry.preview.path.unlink(missing_ok=True)
+            entry.preview.source_path.unlink(missing_ok=True)
+            del self._entries[token]

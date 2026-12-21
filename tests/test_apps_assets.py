@@ -39,7 +39,12 @@ AssetEnv = tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner]
 
 
 def archive(
-    names: tuple[str, ...] = ("welcome",), *, device: bool = True, slot: bool = False, env: str | None = None
+    names: tuple[str, ...] = ("welcome",),
+    *,
+    device: bool = True,
+    slot: bool = False,
+    env: str | None = None,
+    asset_prefix: str = "",
 ) -> bytes:
     text = 'schema=2\nname="face"\ndescription="Face"\ncommand=["run"]\n'
     if device:
@@ -47,7 +52,7 @@ def archive(
     if env is not None:
         text += f'[env.{env}]\ndescription="Token"\n'
     for name in names:
-        text += f'[assets.{name}]\nfile="{name}.json"\ndescription="{name}"\n'
+        text += f'[assets.{name}]\nfile="{asset_prefix}{name}.json"\ndescription="{name}"\n'
         if slot:
             text += f'[assets.{name}.params.eye]\ndescription="Eye"\n'
     buffer = io.BytesIO()
@@ -55,7 +60,7 @@ def archive(
         target.writestr("palmimo.toml", text)
         target.writestr("pyproject.toml", '[project]\nname="face"\nversion="0"\n')
         for name in names:
-            target.writestr(f"{name}.json", "{}")
+            target.writestr(f"{asset_prefix}{name}.json", "{}")
     return buffer.getvalue()
 
 
@@ -463,6 +468,30 @@ def test_asset_sources_changed_by_sync_are_rejected_before_conversion(
     assert not adapters.asset_converter.convert_calls
     assert not adapters.platform.replace_display_assets_calls
     assert APP_ID not in adapters.state.read_apps_state().apps
+
+
+def test_reconcile_converts_the_original_when_the_asset_directory_changes(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive(asset_prefix="faces/"))).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    project = ctx.app_dir(APP_ID)
+    faces = project / "faces"
+    observed = []
+    original = adapters.asset_converter.convert
+
+    def convert(path: Path, target: Path) -> DisplayAssetConversion:
+        faces.rename(project / "old-faces")
+        faces.mkdir()
+        (faces / "welcome.json").write_bytes(b'{"replacement": true}')
+        observed.append(path.read_bytes())
+        return original(path, target)
+
+    monkeypatch.setattr(adapters.asset_converter, "convert", convert)
+    asset_app.state.display_reconcile.reconcile(ctx, {APP_ID})
+
+    assert observed == [b"{}"]
 
 
 @pytest.mark.parametrize(
@@ -1354,6 +1383,7 @@ def test_reconcile_leaves_unreadable_inputs_pending(
     asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, unreadable: str
 ) -> None:
     import errno
+    import os
 
     from palmimo_portal.adapters.display_assets import AppEnvironment
 
@@ -1362,16 +1392,16 @@ def test_reconcile_leaves_unreadable_inputs_pending(
     adapters.platform.display_assets.apps.clear()
     source = ctx.app_dir(APP_ID) / "welcome.json"
     venv = ctx.app_dir(APP_ID) / ".venv"
-    original = Path.lstat
+    original_open = os.open
     original_stat = Path.stat
 
-    def lstat(path: Path) -> Any:
-        if path == source:
+    def open_asset(path: str | Path, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == source.name and kwargs.get("dir_fd") is not None:
             raise OSError(errno.EIO, "read error")
-        return original(path)
+        return original_open(path, flags, *args, **kwargs)
 
     if unreadable == "source":
-        monkeypatch.setattr(Path, "lstat", lstat)
+        monkeypatch.setattr(os, "open", open_asset)
     else:
 
         def stat(path: Path, **kwargs: Any) -> Any:
@@ -1594,17 +1624,18 @@ def test_reconcile_classifies_broken_inputs_as_unfixable(asset_app: FastAPI, env
 
 def test_manifest_validation_reports_an_unreadable_asset_source(env: AssetEnv, monkeypatch: pytest.MonkeyPatch) -> None:
     import errno
+    import os
 
     from palmimo_portal.core.manifest import ManifestValidationError
 
     ctx, _, _ = env
-    original = Path.lstat
+    original = os.open
 
-    def unreadable(path: Path) -> Any:
-        if path.name == "welcome.json":
+    def unreadable(path: str | Path, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == "welcome.json" and kwargs.get("dir_fd") is not None:
             raise OSError(errno.EIO, "cannot read asset")
-        return original(path)
+        return original(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "lstat", unreadable)
+    monkeypatch.setattr(os, "open", unreadable)
     with pytest.raises(ManifestValidationError, match="cannot read asset"):
         prepare_install_zip(ctx, archive())

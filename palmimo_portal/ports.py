@@ -1901,7 +1901,15 @@ class DisplaySyncPort(Protocol):
 
 
 class AppEnvironmentPort(Protocol):
-    def read_asset_source(self, project_dir: Path, path: str) -> tuple[bytes, str] | None: ...
+    def read_project_asset(self, project_dir: Path, path: str, limit: int, *, root: Path | None = None) -> bytes:
+        """Read at most limit bytes. A zero limit only verifies the file can be opened."""
+        ...
+
+    def copy_project_asset(self, project_dir: Path, path: str, target: Path, *, root: Path | None = None) -> None: ...
+
+    def read_asset_source(
+        self, project_dir: Path, path: str, *, root: Path | None = None
+    ) -> tuple[bytes, str] | None: ...
 
     def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
         """Strict mode propagates transient I/O errors. Invalid declarations fall back to protocol 1."""

@@ -86,6 +86,21 @@ def _preview(client: TestClient, name: str = "happy") -> dict:
     return response.json()
 
 
+def test_put_reports_evicted_preview_as_expired(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = DisplayAssetPreviews(settings.state_dir / "display-assets" / "previews", adapters.asset_converter)
+    monkeypatch.setattr(app.state, "adapters", replace(adapters, display_previews=store))
+    oldest = _preview(client)["token"]
+    for _ in range(8):
+        _preview(client)
+
+    response = client.put(f"{BASE}/standard/happy", json={"token": oldest}, headers=HEADERS)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "display_asset_preview_expired"
+
+
 def test_fake_preview_leaves_existing_preview_directory_untouched(client: TestClient, settings: Settings) -> None:
     directory = settings.state_dir / "display-assets"
     directory.mkdir(parents=True)

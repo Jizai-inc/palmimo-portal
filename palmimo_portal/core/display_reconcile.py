@@ -466,10 +466,17 @@ class DisplayReconciler:
         tree = ctx.app_dir(app_id)
         if tree.is_symlink():
             raise MissingDisplayAssetError(["installed app tree is a symlink"])
-        project = resolve_subdir(tree, record.source.subdir)
-        if not project.is_dir():
+        if not resolve_subdir(tree, record.source.subdir).is_dir():
             raise MissingDisplayAssetError(["installed project is missing"])
+        project = tree / (record.source.subdir or "")
         manifest = manifest_from_snapshot(record.manifest)
         return prepare_display_assets(
-            ctx, manifest, project, had_assets=True, on_step=lambda _: None, status=status, strict_environment=True
+            ctx,
+            manifest,
+            project,
+            had_assets=True,
+            on_step=lambda _: None,
+            status=status,
+            strict_environment=True,
+            source_root=ctx.apps_dir,
         )

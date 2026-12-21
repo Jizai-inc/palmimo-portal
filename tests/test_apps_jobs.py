@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import shutil
 import stat
 import zipfile
 from dataclasses import dataclass, replace
@@ -11,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from palmimo_portal.core import apps_jobs
 from palmimo_portal.core.apps_jobs import (
     AppsJobContext,
     check_git_update,
@@ -34,6 +37,7 @@ from palmimo_portal.ports import (
     DiskFullError,
     InvalidManifestSourceError,
     JournalEntry,
+    PlatformInstalled,
     SyncFailedError,
     UnitStatus,
 )
@@ -42,6 +46,7 @@ from palmimo_portal.testing.fakes import (
     FakeDiskPort,
     FakeGitPort,
     FakeJournalPort,
+    FakePlatformPort,
     FakeSecretsStore,
     FakeStateStore,
     FakeSyncUnitPort,
@@ -123,15 +128,33 @@ def test_install_zip_removes_staging_directory_on_failure(harness: Harness) -> N
     assert list(harness.ctx.staging_dir.glob("*")) == []
 
 
-def test_purge_path_moves_an_undeletable_staging_directory_to_trash_before_escalating(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("version", "base", "outcome"),
+    [
+        (14, ".staging", "removed"),
+        (15, ".staging", "removed"),
+        (15, ".trash", "removed"),
+        (15, ".trash", "leftover"),
+        (15, ".trash", "timeout"),
+    ],
+)
+def test_purge_path_escalates_with_a_fresh_trash_token_for_the_installed_platform(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, version: int, base: str, outcome: str
 ) -> None:
-    from palmimo_portal.core import apps_jobs
-
-    path = harness.ctx.staging_dir / "orphan"
+    monkeypatch.setattr(apps_jobs, "DEFAULT_APPS_DIR", harness.ctx.apps_dir)
+    path = harness.ctx.apps_dir / base / "Foo_bar"
     path.mkdir(parents=True)
     (path / "untrusted").write_text("x")
+    harness.ctx.platform = FakePlatformPort(installed=PlatformInstalled(version, "2026-01-01T00:00:00Z", "0" * 64))
+    tokens = iter(("jtrash", "jsync"))
+    harness.ctx.new_id = lambda: next(tokens)
     harness.sync_unit.staging_dir = harness.ctx.staging_dir
+    harness.sync_unit.trash_dir = harness.ctx.trash_dir
+    target = harness.ctx.trash_dir / "jtrash"
+    if outcome == "leftover":
+        harness.sync_unit.undeletable_paths.add(str(target))
+    elif outcome == "timeout":
+        harness.sync_unit.raise_on_purge = TimeoutError()
 
     def deny_portal_removal(_: Path) -> None:
         raise PermissionError("owned by palmimo-app")
@@ -139,16 +162,126 @@ def test_purge_path_moves_an_undeletable_staging_directory_to_trash_before_escal
     monkeypatch.setattr(apps_jobs, "_remove", deny_portal_removal)
 
     leftover = purge_path(harness.ctx, path)
-    spec = next(iter(harness.sync_unit.sync_specs.values()))
-    assert Path(spec["purge"]).parent == harness.ctx.trash_dir
-    assert leftover is None or Path(leftover).parent == harness.ctx.trash_dir
+
+    if version == 14:
+        assert list(harness.sync_unit.sync_specs.values()) == [{"purge": str(target)}]
+        assert harness.sync_unit.purge_calls == []
+    else:
+        assert harness.sync_unit.purge_calls == ["jtrash"]
+        assert harness.sync_unit.start_calls == []
+    assert not path.exists()
+    assert target.exists() == (outcome != "removed")
+    assert leftover == (None if outcome == "removed" else str(target))
+
+
+@pytest.mark.parametrize("base", [".staging", ".trash"])
+def test_purge_path_leaves_custom_root_leftovers_without_starting_a_unit(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    path = harness.ctx.apps_dir / base / "orphan"
+    path.mkdir(parents=True)
+    harness.ctx.platform = FakePlatformPort(installed=PlatformInstalled(15, "2026-01-01T00:00:00Z", "0" * 64))
+    harness.sync_unit.trash_dir = harness.ctx.trash_dir
+
+    def deny_portal_removal(_: Path) -> None:
+        raise PermissionError("owned by palmimo-app")
+
+    monkeypatch.setattr(apps_jobs, "_remove", deny_portal_removal)
+
+    leftover = purge_path(harness.ctx, path)
+
+    assert harness.sync_unit.purge_calls == []
+    assert harness.sync_unit.start_calls == []
+    assert leftover == str(path)
+    assert path.is_dir()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can unlink from a read-only directory")
+def test_purge_path_preserves_symlink_target_mode_in_a_read_only_directory(harness: Harness, tmp_path: Path) -> None:
+    canary = tmp_path / "canary"
+    canary.touch(mode=0o600)
+    path = harness.ctx.trash_dir / "orphan"
+    directory = path / "readonly"
+    directory.mkdir(parents=True)
+    (directory / "link").symlink_to(canary)
+    directory.chmod(0o555)
+    try:
+        purge_path(harness.ctx, path)
+
+        assert stat.S_IMODE(canary.stat().st_mode) == 0o600
+        assert not path.exists()
+    finally:
+        if directory.exists():
+            directory.chmod(0o700)
+
+
+@pytest.mark.parametrize("base", [".staging", ".trash"])
+def test_purge_path_preserves_container_modes_when_a_child_cannot_be_removed(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    monkeypatch.setattr(apps_jobs, "DEFAULT_APPS_DIR", harness.ctx.apps_dir)
+    containers = (harness.ctx.staging_dir, harness.ctx.trash_dir)
+    for directory in containers:
+        directory.mkdir(parents=True)
+        directory.chmod(0o2775)
+    container_modes = [stat.S_IMODE(directory.stat().st_mode) for directory in containers]
+    path = harness.ctx.apps_dir / base / "orphan"
+    locked = path / "protected"
+    path.mkdir()
+    locked.touch()
+    path.chmod(0o2550)
+    expected_target_mode = 0o750 | (path.stat().st_mode & stat.S_ISGID)
+    harness.ctx.platform = FakePlatformPort(installed=PlatformInstalled(15, "2026-01-01T00:00:00Z", "0" * 64))
+    harness.ctx.new_id = lambda: "jtrash"
+    target = harness.ctx.trash_dir / "jtrash"
+    harness.sync_unit.trash_dir = harness.ctx.trash_dir
+    harness.sync_unit.undeletable_paths.add(str(target))
+    unlink = os.unlink
+
+    def deny_unlink(name: str, *, dir_fd: int | None = None) -> None:
+        if name == locked.name:
+            raise PermissionError("owned by palmimo-app")
+        unlink(name, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", deny_unlink)
+
+    assert purge_path(harness.ctx, path) == str(target)
+    assert harness.sync_unit.purge_calls == [target.name]
+    assert [stat.S_IMODE(directory.stat().st_mode) for directory in containers] == container_modes
+    assert stat.S_IMODE(target.stat().st_mode) == expected_target_mode
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can open a mode-0000 directory")
+def test_purge_path_escalates_when_a_directory_cannot_be_opened(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(apps_jobs, "DEFAULT_APPS_DIR", harness.ctx.apps_dir)
+    path = harness.ctx.trash_dir / "orphan"
+    locked = path / "locked"
+    locked.mkdir(parents=True)
+    locked.chmod(0o000)
+    harness.ctx.platform = FakePlatformPort(installed=PlatformInstalled(15, "2026-01-01T00:00:00Z", "0" * 64))
+    harness.ctx.new_id = lambda: "jtrash"
+    moved = harness.ctx.trash_dir / "jtrash"
+
+    def purge_app(token: str) -> None:
+        target = harness.ctx.trash_dir / token
+        (target / locked.name).chmod(0o700)
+        shutil.rmtree(target)
+
+    monkeypatch.setattr(harness.sync_unit, "purge_app", purge_app)
+    try:
+        assert purge_path(harness.ctx, path) is None
+        assert list(harness.ctx.trash_dir.iterdir()) == []
+    finally:
+        for directory in (locked, moved / locked.name):
+            if directory.exists():
+                directory.chmod(0o700)
 
 
 def test_purge_path_continues_removing_portal_owned_files_after_a_permission_denied_child(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from palmimo_portal.core import apps_jobs
-
     path = harness.ctx.staging_dir / "mixed-owners"
     locked = path / "app-owned" / "locked"
     git_file = path / ".git" / "config"
@@ -520,7 +653,6 @@ def test_update_git_registers_the_new_record_before_purging_the_old_tree(
     state, record = install_git(harness.ctx, AppsState(), url="https://example.com/repo", ref="main", ref_kind="branch")
     harness.git.next_commit = "v2"
     registered: list[AppRecord] = []
-    from palmimo_portal.core import apps_jobs
 
     original_purge = apps_jobs.purge_path
 

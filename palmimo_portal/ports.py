@@ -1315,6 +1315,10 @@ class SyncFailedError(Exception):
         super().__init__(message)
 
 
+def purge_unit_name(target: Literal["app", "app-data"], token: str) -> str:
+    return f"palmimo-{target}-purge@{token}.service"
+
+
 class SyncUnitPort(Protocol):
     """Controls one app job's ``palmimo-app-sync@<instance>.service`` oneshot unit (design doc 2.2b).
 
@@ -1340,6 +1344,10 @@ class SyncUnitPort(Protocol):
 
     def stop(self, instance: str) -> None:
         """Ask systemd to stop the sync unit for ``instance`` and wait for the stop job to finish."""
+        ...
+
+    def purge_app(self, token: str) -> None:
+        """Run the privileged purge unit for ``.trash/<token>`` and wait for its start job."""
         ...
 
     def list_active_instances(self) -> list[str]:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 
@@ -562,7 +563,16 @@ def test_sync_unit_start_calls_start_unit_against_the_sync_template() -> None:
 
 
 @pytest.mark.parametrize("finished", [True, False])
-def test_app_data_purge_waits_for_its_unit_without_stopping_it(monkeypatch: pytest.MonkeyPatch, finished: bool) -> None:
+@pytest.mark.parametrize(
+    ("purge", "unit"),
+    [
+        (SystemdSyncUnitPort.purge_app_data, "palmimo-app-data-purge@jabc123.service"),
+        (SystemdSyncUnitPort.purge_app, "palmimo-app-purge@jabc123.service"),
+    ],
+)
+def test_purge_waits_for_its_unit_without_stopping_it(
+    monkeypatch: pytest.MonkeyPatch, finished: bool, purge: Callable[[SystemdSyncUnitPort, str], None], unit: str
+) -> None:
     now = 0.0
 
     def advance(seconds: float) -> None:
@@ -579,13 +589,13 @@ def test_app_data_purge_waits_for_its_unit_without_stopping_it(monkeypatch: pyte
     port._unit_port = stub
 
     if finished:
-        port.purge_app_data("jabc123")
+        purge(port, "jabc123")
     else:
         with pytest.raises(TimeoutError):
-            port.purge_app_data("jabc123")
+            purge(port, "jabc123")
         assert now == 330.0
 
-    assert stub.calls == [("start_unit", ("palmimo-app-data-purge@jabc123.service", "replace")), ("get_job", (42,))]
+    assert stub.calls == [("start_unit", (unit, "replace")), ("get_job", (42,))]
 
 
 def test_sync_unit_wait_returns_success_when_finished_job_has_been_garbage_collected(

@@ -95,11 +95,13 @@ from palmimo_portal.ports import (
     SyncFailedError,
     SyncUnitPort,
     UvPort,
+    purge_unit_name,
 )
 from palmimo_portal.settings import (
     BINDINGS_FILENAME,
     DEFAULT_APP_DATA_DIR,
     DEFAULT_APP_DATA_TRASH_DIR,
+    DEFAULT_APPS_DIR,
     DEFAULT_RUN_DIR,
     DEFAULT_SECRETS_DIR,
 )
@@ -125,6 +127,7 @@ INSTALL_DISK_RESERVE_BYTES = 500 * 1024 * 1024
 _GIT_BASE_ENV: dict[str, str] = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/true"}
 
 _PYPROJECT_FILENAME = "pyproject.toml"
+APP_PURGE_MIN_PLATFORM_VERSION = 15
 
 
 @dataclass
@@ -548,18 +551,55 @@ def _ensure_not_running_before_swap(ctx: AppsJobContext, name: str) -> AbstractC
     return lock_cm
 
 
+_DIRECTORY_OPEN_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _make_directory_writable(fd: int) -> None:
+    with contextlib.suppress(OSError):
+        info = os.fstat(fd)
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid():
+            os.fchmod(fd, stat.S_IMODE(info.st_mode) | 0o700)
+
+
+def _retry_remove(target: Path, failed: Path, function: Callable[..., object], error: OSError) -> None:
+    parts = failed.relative_to(target.parent).parts
+    # O_NOFOLLOW protects one component at a time.
+    with contextlib.ExitStack() as directories:
+        parent = os.open(target.parent, _DIRECTORY_OPEN_FLAGS)
+        directories.callback(os.close, parent)
+        for component in parts[:-1]:
+            parent = os.open(component, _DIRECTORY_OPEN_FLAGS, dir_fd=parent)
+            directories.callback(os.close, parent)
+        if len(parts) > 1:
+            _make_directory_writable(parent)
+        name = parts[-1]
+        with contextlib.suppress(OSError):
+            directory = os.open(name, _DIRECTORY_OPEN_FLAGS, dir_fd=parent)
+            directories.callback(os.close, directory)
+            _make_directory_writable(directory)
+
+        if function in (os.unlink, os.rmdir):
+            function(name, dir_fd=parent)
+        elif function in (os.open, os.scandir, os.lstat):
+            # The walker cannot resume a subtree from the result of a retried open or scan.
+            shutil.rmtree(name, dir_fd=parent)
+        else:
+            raise error
+
+
 def _remove(path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         errors: list[OSError] = []
 
-        def onerror(function: Callable[..., object], name: str, error: tuple[object, object, object]) -> None:
+        def onerror(function: Callable[..., object], name: str, error: BaseException) -> None:
+            if not isinstance(error, OSError):
+                raise error
             try:
-                Path(name).chmod(0o770)
-                function(name)
+                _retry_remove(path, Path(name), function, error)
             except OSError as retry_error:
                 errors.append(retry_error)
 
-        shutil.rmtree(path, onerror=onerror)
+        shutil.rmtree(path, onexc=onerror)
         if path.exists() or path.is_symlink():
             raise errors[0] if errors else OSError(f"could not remove {path}")
     else:
@@ -567,29 +607,9 @@ def _remove(path: Path) -> None:
 
 
 def purge_path(ctx: AppsJobContext, path: Path) -> str | None:
-    """Remove ``path`` (a file or directory under ``apps_dir``/``uv_cache_dir``), escalating to
-    the ``palmimo-app-sync@`` unit's "purge mode" if a plain removal fails -- e.g. a file
-    ``palmimo-app`` owns from a previous sync that Portal's own uid cannot delete.
+    """Purge a direct child of ``.staging`` or ``.trash`` and return any leftover's current path.
 
-    The unit's ``instance`` must be a ``.staging/<id>/`` directory name (systemd only accepts
-    ``^[a-z][a-z0-9-]{0,39}$``, and the on-device helper reads
-    ``.staging/<instance>/sync.json`` -- see ``app-sync`` in palmimo-image), never ``path``
-    itself: this purges a stuck path *inside* ``.trash``/``.staging`` that Portal cannot write
-    into, so the request has to live in a fresh staging directory alongside it, not in the path
-    being removed. That staging directory is Portal-owned throughout (the unit only removes
-    ``path``, per the ``app-sync`` purge contract) and is cleaned up here once the unit is done.
-
-    Returns ``path`` (as a string) if it is still present afterward, or ``None`` once
-    confirmed gone.
-
-    Raises:
-        ValueError: ``path`` is not a direct child of ``.staging/`` or
-            ``.trash/`` -- mirrors the on-device ``app-sync`` helper's own
-            purge-mode contract (palmimo-image), which refuses anything
-            else (including the bare ``.staging``/``.trash`` roots) with
-            exit 64. A caller wanting to purge something elsewhere (an
-            installed app's directory, a `uv_cache_dir` entry) must first
-            rename it into ``.trash/<uuid>/`` on the same filesystem.
+    Raises ``ValueError`` for any other path. Rename such entries into trash before purging.
     """
     if path.parent not in (ctx.staging_dir, ctx.trash_dir):
         raise ValueError(f"refusing to purge a path outside .staging/.trash: {path}")
@@ -601,16 +621,39 @@ def purge_path(ctx: AppsJobContext, path: Path) -> str | None:
     except OSError:
         pass
 
-    if path.parent == ctx.staging_dir:
+    installed = ctx.platform.read_installed() if ctx.platform is not None else None
+    use_purge_unit = installed is not None and installed.version >= APP_PURGE_MIN_PLATFORM_VERSION
+    if use_purge_unit and ctx.trash_dir != DEFAULT_APPS_DIR / ".trash":
+        logger.warning("apps: purge left a leftover path=%s outside the purge unit's trash directory", path)
+        return str(path)
+
+    if use_purge_unit or path.parent == ctx.staging_dir:
+        # Platform 14 grants app-sync write access to trash, so existing names need not be valid tokens.
         moved_path = ctx.trash_dir / ctx.new_id()
         try:
             ctx.trash_dir.mkdir(parents=True, exist_ok=True)
             path.rename(moved_path)
         except OSError as error:
-            logger.warning("apps: could not move staging path into trash path=%s: %s", path, error)
+            logger.warning("apps: could not move purge target into trash path=%s: %s", path, error)
             return str(path)
         path = moved_path
 
+    if use_purge_unit:
+        unit = purge_unit_name("app", path.name)
+        try:
+            ctx.sync_unit.purge_app(path.name)
+        except Exception as error:
+            logger.warning("apps: purge request failed path=%s unit=%s: %s", path, unit, error)
+    else:
+        unit = _purge_with_sync(ctx, path)
+
+    if path.exists() or path.is_symlink():
+        logger.warning("apps: purge left a leftover path=%s unit=%s", path, unit)
+        return str(path)
+    return None
+
+
+def _purge_with_sync(ctx: AppsJobContext, path: Path) -> str:
     instance = f"purge-{ctx.new_id()}"
     staging_container = ctx.staging_dir / instance
     staging_container.mkdir(parents=True, exist_ok=True)
@@ -632,11 +675,7 @@ def purge_path(ctx: AppsJobContext, path: Path) -> str | None:
     finally:
         if contained:
             shutil.rmtree(staging_container, ignore_errors=True)
-
-    if path.exists() or path.is_symlink():
-        logger.warning("apps: purge left a leftover path=%s", path)
-        return str(path)
-    return None
+    return sync_unit_name(instance)
 
 
 def read_manifest_for_app(ctx: AppsJobContext, record: AppRecord) -> Manifest:
@@ -1248,18 +1287,10 @@ def disk_state_checks(ctx: AppsJobContext, state: AppsState) -> tuple[Callable[[
     return manifest_exists, venv_exists
 
 
-def cleanup_staging_and_trash(ctx: AppsJobContext) -> None:
-    """Remove every leftover ``.staging/*``/``.trash/*`` entry -- called at startup finalize.
-
-    A leftover that even :func:`purge_path`'s privileged escalation cannot
-    remove is logged at WARNING and left in place -- there is no job or
-    response to attach it to at startup, so the log is the only signal.
-    """
-    for base in (ctx.staging_dir, ctx.trash_dir):
-        if not base.is_dir():
-            continue
-        for child in base.iterdir():
-            purge_path(ctx, child)
+def cleanup_staging_and_trash(ctx: AppsJobContext) -> list[str]:
+    """Leave new staging requests available to any purge unit still reading them."""
+    children = [child for base in (ctx.trash_dir, ctx.staging_dir) if base.is_dir() for child in base.iterdir()]
+    return [leftover for child in children if (leftover := purge_path(ctx, child)) is not None]
 
 
 def sweep_orphan_app_dirs(ctx: AppsJobContext, state: AppsState) -> None:

@@ -942,6 +942,9 @@ class FakeSyncUnitPort(SyncUnitPort):
     #: Instance names a test scripts as already active -- simulates a unit left running by a
     #: process that died mid-job, for :meth:`list_active_instances`.
     active_instances: set[str] = field(default_factory=set)
+    trash_dir: Path | None = None
+    purge_calls: list[str] = field(default_factory=list)
+    raise_on_purge: Exception | None = None
 
     def start(self, instance: str) -> None:
         self.start_calls.append(instance)
@@ -973,9 +976,19 @@ class FakeSyncUnitPort(SyncUnitPort):
             return
         self.sync_specs[instance] = spec
         purge = spec.get("purge")
-        if not isinstance(purge, str) or purge in self.undeletable_paths:
+        if isinstance(purge, str):
+            self._remove_purge_target(Path(purge))
+
+    def purge_app(self, token: str) -> None:
+        self.purge_calls.append(token)
+        if self.raise_on_purge is not None:
+            raise self.raise_on_purge
+        if self.trash_dir is not None:
+            self._remove_purge_target(self.trash_dir / token)
+
+    def _remove_purge_target(self, path: Path) -> None:
+        if str(path) in self.undeletable_paths:
             return
-        path = Path(purge)
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path, ignore_errors=True)
         elif path.exists() or path.is_symlink():

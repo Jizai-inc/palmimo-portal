@@ -232,7 +232,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             secrets=FakeSecretsStore(),
             git=FakeGitPort(),
             uv=FakeUvPort(),
-            sync_unit=FakeSyncUnitPort(),
+            sync_unit=FakeSyncUnitPort(trash_dir=settings.apps_dir / ".trash"),
             app_data=FakeAppDataPort(),
             disk=FakeDiskPort(),
             app_unit=FakeAppUnitPort(),

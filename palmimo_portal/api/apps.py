@@ -47,7 +47,7 @@ from typing import Any, Literal, NoReturn, cast
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import (
     BaseModel,
     Field,
@@ -112,6 +112,8 @@ from palmimo_portal.core.apps_start import (
     AppJobInProgressStartError,
     AppRunningError,
     AppStartError,
+    DisplayAssetsPendingError,
+    DisplayAssetsUnavailableError,
     DisplayRecoveryPendingError,
     EnvUnboundError,
     ManifestInvalidError,
@@ -124,18 +126,20 @@ from palmimo_portal.core.apps_start import (
     autostart_apps,
     default_app,
     derive_run_status,
+    manages_display_firmware,
     missing_env,
     precheck_report,
     resolve_running_url,
-    start_app,
     stop_app,
     with_default_app,
 )
 from palmimo_portal.core.apps_zip import UPLOAD_MAX_BYTES
+from palmimo_portal.core.display_reconcile import FailureKind
 from palmimo_portal.core.legacy_official import is_retired_official, legacy_official
 from palmimo_portal.core.manifest import (
     InvalidManifestFilenameError,
     Manifest,
+    ManifestSchemaUnsupportedError,
     ManifestValidationError,
     manifest_from_snapshot,
     validate_manifest_filename,
@@ -173,6 +177,7 @@ from palmimo_portal.ports import (
     ClockPort,
     DiskFullError,
     DiskPort,
+    DisplayFirmwareNeed,
     GitCommandError,
     Identity,
     IdentityStore,
@@ -189,19 +194,10 @@ from palmimo_portal.ports import (
 from palmimo_portal.version import portal_version
 
 
-#: Journal lines attached to a 500 `start_failed` response (design doc pass E).
-_START_FAILED_JOURNAL_LINES = 20
 APP_LABEL_MAX_LENGTH = 64
 
 #: Journal lines included in `GET /apps/{id}/diagnostics`'s `[journal]` section (design doc 3.2).
 _DIAGNOSTICS_JOURNAL_LINES = 50
-
-
-def _start_failure_journal_tail(journal: JournalPort, name: str, known_secret_values: list[str]) -> list[str]:
-    if not journal.can_read():
-        return []
-    page = journal.read(app_unit_name(name), cursor=None, lines=_START_FAILED_JOURNAL_LINES)
-    return [mask_known_values(entry.message, known_secret_values) for entry in page.entries]
 
 
 logger = logging.getLogger("palmimo_portal")
@@ -213,6 +209,34 @@ router = APIRouter(
 )
 
 
+@router.get(
+    "/{name}/assets/{asset_name}/source",
+    response_class=Response,
+    responses={200: {"content": {media: {} for media in ("image/png", "image/jpeg", "image/gif", "application/json")}}},
+)
+def get_app_asset_source(
+    name: str,
+    asset_name: str,
+    state_store: StateStore = Depends(get_state_store),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> Response:
+    """Return a declared original up to 16 MiB, rejecting symlinks and missing sources with 404."""
+    try:
+        with state_store.lock_apps():
+            record = state_store.read_apps_state().apps.get(name)
+            if record is None:
+                raise PortalError(404, "app_not_found")
+            source = apps_jobs.read_asset_source_for_app(ctx, record, asset_name)
+            if source is None:
+                raise PortalError(404, "display_asset_unknown")
+    except AppsLockTimeoutError as error:
+        raise PortalError(409, "app_busy") from error
+    content, media_type = source
+    return Response(
+        content, media_type=media_type, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    )
+
+
 def _raise_for_start_error(error: Exception) -> NoReturn:
     """Translate one `core.apps_start.AppStartError` subclass into its 409 `PortalError` (design doc 3.5).
 
@@ -220,6 +244,10 @@ def _raise_for_start_error(error: Exception) -> NoReturn:
     `tests/test_i18n_parity.py`'s static scan of `PortalError(...)` call
     sites can find it -- see that test's module docstring.
     """
+    if isinstance(error, DisplayAssetsPendingError):
+        raise PortalError(409, "display_assets_pending") from error
+    if isinstance(error, DisplayAssetsUnavailableError):
+        raise PortalError(409, "display_assets_unavailable", **error.params) from error
     if isinstance(error, DisplayRecoveryPendingError):
         raise PortalError(409, "display_recovery_pending") from error
     if isinstance(error, AppBusyError):
@@ -243,6 +271,12 @@ def _raise_for_start_error(error: Exception) -> NoReturn:
     if isinstance(error, PlatformNotReadyError):
         raise PortalError(409, "platform_not_ready") from error
     raise error
+
+
+def _raise_for_manifest_error(error: ManifestValidationError) -> NoReturn:
+    if isinstance(error, ManifestSchemaUnsupportedError):
+        raise PortalError(422, "manifest_schema_unsupported", schema=error.schema) from error
+    raise PortalError(422, "manifest_invalid", errors=error.errors) from error
 
 
 def _raise_for_git_error(error: GitCommandError, status_code: int) -> NoReturn:
@@ -284,7 +318,12 @@ AppStatus = Literal[
 ]
 
 #: AppJob.kind -> the AppStatus it implies while state.current_job targets this app.
-_JOB_KIND_STATUS: dict[str, AppStatus] = {"install": "installing", "update": "updating", "delete": "deleting"}
+_JOB_KIND_STATUS: dict[str, AppStatus] = {
+    "install": "installing",
+    "update": "updating",
+    "delete": "deleting",
+    "start": "starting",
+}
 
 
 class AppSourceInfo(BaseModel):
@@ -313,6 +352,7 @@ class AppJobInfo(BaseModel):
     #: The failure's machine-readable reason (see :attr:`~palmimo_portal.ports.AppJob.error_code`),
     #: for the same per-cause UI guidance a synchronous preview/install git failure gets.
     error_code: str | None
+    warning: str | None = None
     started_at: float | None
     finished_at: float | None
     lock_generated: bool
@@ -338,6 +378,12 @@ class PublicAvailabilityResponse(BaseModel):
         schema = dict(core_schema)
         schema.pop("serialization", None)
         return handler(cast(CoreSchema, schema))
+
+
+class DisplayAssetsInfo(BaseModel):
+    state: Literal["verified", "pending", "unfixable"]
+    kind: FailureKind | None
+    reason: str | None
 
 
 class AppSummary(PublicAvailabilityResponse):
@@ -367,6 +413,10 @@ class AppSummary(PublicAvailabilityResponse):
     reason: str | None = None
     url: str | None = None
     missing_env: list[str] = Field(default_factory=list)
+    display_firmware: DisplayFirmwareNeed | None = None
+    display_firmware_managed: bool = False
+    display_assets: DisplayAssetsInfo | None = None
+    display_asset_names: list[str] = Field(default_factory=list)
 
 
 class AppsListResponse(BaseModel):
@@ -444,6 +494,10 @@ class AppDetailResponse(PublicAvailabilityResponse):
     reason: str | None = None
     url: str | None = None
     missing_env: list[str] = Field(default_factory=list)
+    display_firmware: DisplayFirmwareNeed | None = None
+    display_firmware_managed: bool = False
+    display_assets: DisplayAssetsInfo | None = None
+    display_asset_names: list[str] = Field(default_factory=list)
 
 
 class ManifestPreviewResponse(BaseModel):
@@ -533,10 +587,6 @@ class SourceUpdateRequest(BaseModel):
             raise ValueError(str(error)) from error
 
 
-class StartResponse(BaseModel):
-    status: Literal["activating"]
-
-
 class StopResponse(BaseModel):
     status: Literal["stopping"]
 
@@ -621,6 +671,7 @@ def _job_info(job: AppJob, app_id: str | None = None) -> AppJobInfo:
         step=job.step,
         error=job.error,
         error_code=job.error_code,
+        warning=job.warning,
         started_at=job.started_at,
         finished_at=job.finished_at,
         lock_generated=job.lock_generated,
@@ -712,6 +763,13 @@ def _snapshot_manifest(record: AppRecord) -> Manifest | None:
         return None
 
 
+def _installed_manifest(ctx: AppsJobContext, record: AppRecord) -> Manifest | None:
+    try:
+        return apps_jobs.read_manifest_for_app(ctx, record)
+    except (InvalidManifestSourceError, ManifestValidationError):
+        return None
+
+
 def _update_status(record: AppRecord, ctx: AppsJobContext) -> dict[str, Any]:
     if is_public_source(record):
         source = effective_public_source(ctx.public_catalog_cache, record)
@@ -739,11 +797,28 @@ def _update_status(record: AppRecord, ctx: AppsJobContext) -> dict[str, Any]:
     return {"update_available": record.update_available, "latest_commit": record.latest_commit}
 
 
+def _display_assets_for(ctx: AppsJobContext, record: AppRecord, manifest: Manifest | None) -> DisplayAssetsInfo | None:
+    if manifest is None or not manifest.assets:
+        return None
+    reconciler = ctx.display_reconcile
+    if reconciler is None:
+        return DisplayAssetsInfo(state="pending", kind=None, reason=None)
+    status = reconciler.state_of(record.id)
+    reason = status.reason
+    if status.state == "pending" and not reconciler.available(ctx):
+        reason = "display_unavailable"
+    return DisplayAssetsInfo(state=status.state, kind=status.kind, reason=reason)
+
+
 def _summary(
     record: AppRecord, state: AppsState, app_unit: AppUnitPort, deps: StartDeps, host: str, registered: set[str]
 ) -> AppSummary:
     status, exit_code, reason = _run_status(record, state, app_unit, deps.run_dir, deps.state)
     url = resolve_running_url(deps, record, host=host) if status == "running" else None
+    manifest = _snapshot_manifest(record)
+    firmware_manifest = manifest
+    if record.manifest is None and record.display_firmware in {"1", "2"}:
+        firmware_manifest = _installed_manifest(deps.apps_job_ctx, record)
     return AppSummary(
         name=record.name,
         id=record.id,
@@ -763,7 +838,11 @@ def _summary(
         exit_code=exit_code,
         reason=reason,
         url=url,
-        missing_env=_missing_env(record, _snapshot_manifest(record), deps.apps_job_ctx.secrets, registered),
+        missing_env=_missing_env(record, manifest, deps.apps_job_ctx.secrets, registered),
+        display_firmware=record.display_firmware,
+        display_firmware_managed=manages_display_firmware(record.display_firmware, firmware_manifest),
+        display_assets=_display_assets_for(deps.apps_job_ctx, record, manifest),
+        display_asset_names=sorted(manifest.assets) if manifest is not None else [],
     )
 
 
@@ -833,10 +912,7 @@ def _detail(
     deps: StartDeps,
     host: str,
 ) -> AppDetailResponse:
-    try:
-        manifest = apps_jobs.read_manifest_for_app(ctx, record)
-    except (InvalidManifestSourceError, ManifestValidationError):
-        manifest = None
+    manifest = _installed_manifest(ctx, record)
     status, exit_code, reason = _run_status(record, state, app_unit, deps.run_dir, deps.state)
     url = resolve_running_url(deps, record, host=host) if status == "running" else None
     return AppDetailResponse(
@@ -861,6 +937,10 @@ def _detail(
         reason=reason,
         url=url,
         missing_env=_missing_env(record, manifest, secrets, _registered_secret_names(secrets)),
+        display_firmware=record.display_firmware,
+        display_firmware_managed=manages_display_firmware(record.display_firmware, manifest),
+        display_assets=_display_assets_for(ctx, record, manifest),
+        display_asset_names=sorted(manifest.assets) if manifest is not None else [],
     )
 
 
@@ -1003,7 +1083,7 @@ async def preview(
                 )
             )
     except ManifestValidationError as error:
-        raise PortalError(422, "manifest_invalid", errors=error.errors) from error
+        _raise_for_manifest_error(error)
     except InvalidManifestSourceError as error:
         raise PortalError(422, "preview_failed", detail=str(error)) from error
     except GitCommandError as error:
@@ -1076,7 +1156,7 @@ async def install(
                 )
             )
     except ManifestValidationError as error:
-        raise PortalError(422, "manifest_invalid", errors=error.errors) from error
+        _raise_for_manifest_error(error)
     except DiskFullError as error:
         raise PortalError(507, "disk_full") from error
     except AppsDirUnavailableError as error:
@@ -1136,7 +1216,7 @@ def install_public(
     except PublicAppMismatchError as error:
         raise PortalError(422, "public_app_mismatch") from error
     except ManifestValidationError as error:
-        raise PortalError(422, "manifest_invalid", errors=error.errors) from error
+        _raise_for_manifest_error(error)
     except DiskFullError as error:
         raise PortalError(507, "disk_full") from error
     except AppsDirUnavailableError as error:
@@ -1435,47 +1515,42 @@ def start_app_endpoint(
     name: str,
     request: Request,
     state_store: StateStore = Depends(get_state_store),
-    deps: StartDeps = Depends(get_start_deps),
-    journal: JournalPort = Depends(get_journal_port),
-    secrets: SecretsStore = Depends(get_secrets_store),
-) -> StartResponse:
-    """Run the prechecks, prepare persistent app data if supported, and start ``name``.
+) -> AppJobAcceptedResponse:
+    """Accept a start job after synchronous prechecks and display release.
+
+    Failures after acceptance are recorded on the job.
 
     Raises:
-        PortalError: 404 ``app_not_found``; 409 for every precheck refusal
-            (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,
-            ``env_unbound``, ``params_missing``, ``params_invalid``,
-            ``venv_missing``, ``platform_not_ready``, ``app_data_unavailable``); 503 ``polkit_denied``
-            if systemd itself refuses the ``set-property``/``start`` verb;
-            500 ``start_failed`` (with a ``journal_tail``) for any other
-            error the unit start itself raises.
+        PortalError: 404 ``app_not_found``; 409 for precheck refusals
+            (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
+            ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
+            ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
+            ``app_data_unavailable``, ``display_assets_pending``,
+            ``display_assets_unavailable``).
     """
     _ensure_not_corrupt(state_store)
     try:
-        start_app(deps, name, host=_request_host(request))
+        job = request.app.state.start_job_runner.start(
+            name, host=_request_host(request), origin="api", on_accepted=request.app.state.deferred_startup.cancel
+        )
     except AppNotFoundError as error:
         raise PortalError(404, "app_not_found") from error
-    except PolkitDeniedError as error:
-        raise PortalError(503, "polkit_denied") from error
     except AppStartError as error:
-        names = getattr(error, "names", None) or ([error.running] if isinstance(error, AppRunningError) else None)
-        logger.warning("app start refused code=%s names=%s", error.code, names)
         _raise_for_start_error(error)
     except AdapterUnavailableError:
-        # Left to the app-wide handler (api/app.py) -- a transient D-Bus
-        # outage, not a unit-start failure this endpoint should annotate.
         raise
     except Exception as error:
-        logger.error("app start failed unexpectedly name=%s: %s", name, error, exc_info=True)
-        known_secret_values = collect_registered_secret_values(secrets)
-        journal_tail = _start_failure_journal_tail(journal, name, known_secret_values)
-        raise PortalError(500, "start_failed", journal_tail=journal_tail) from error
-    return StartResponse(status="activating")
+        logger.error("app start could not be accepted name=%s", name, exc_info=True)
+        raise PortalError(500, "start_failed") from error
+    return AppJobAcceptedResponse(job=_job_info(job, name))
 
 
 @router.post("/{name}/stop", status_code=202)
 def stop_app_endpoint(
-    name: str, state_store: StateStore = Depends(get_state_store), deps: StartDeps = Depends(get_start_deps)
+    name: str,
+    request: Request,
+    state_store: StateStore = Depends(get_state_store),
+    deps: StartDeps = Depends(get_start_deps),
 ) -> StopResponse:
     """Stop ``name`` and remove its run directory once ``StopUnit`` completes.
 
@@ -1486,7 +1561,7 @@ def stop_app_endpoint(
     """
     _ensure_not_corrupt(state_store)
     try:
-        stop_app(deps, name)
+        stop_app(deps, name, on_accepted=request.app.state.deferred_startup.cancel)
     except AppNotFoundError as error:
         raise PortalError(404, "app_not_found") from error
     except PolkitDeniedError as error:

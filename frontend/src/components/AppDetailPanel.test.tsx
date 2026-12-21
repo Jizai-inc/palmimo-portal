@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, HttpResponse, http } from "msw";
 import { focusManager } from "@tanstack/react-query";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getGetAppDataUsageApiV1AppsIdDataUsageGetQueryKey } from "@/api/generated/apps/apps";
@@ -12,6 +13,7 @@ import {
   getGetLogsApiV1AppsNameLogsGetMockHandler,
   getListAppsApiV1AppsGetMockHandler,
 } from "@/api/generated/apps/apps.msw";
+import { getGetPublicCatalogApiV1CatalogPublicGetQueryOptions } from "@/api/generated/catalog/catalog";
 import { getGetPlatformApiV1PlatformGetQueryKey } from "@/api/generated/platform/platform";
 import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platform/platform.msw";
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
@@ -19,6 +21,7 @@ import type { AppDetailResponse, AppSummary } from "@/api/generated/models";
 import { AppDetailPanel } from "@/components/AppDetailPanel";
 import { renderWithRouter } from "@/test/render";
 import { chooseOption, selectedOptionIndex } from "@/test/select";
+import { startJob } from "@/test/startJob";
 import { server } from "@/test/server";
 
 function detail(overrides: Partial<AppDetailResponse> = {}): AppDetailResponse {
@@ -93,6 +96,7 @@ describe("AppDetailPanel", () => {
   beforeEach(() => {
     server.use(
       getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
+      http.get("*/api/v1/apps/jobs/start-1", () => HttpResponse.json(startJob)),
       platformAt(13),
     );
   });
@@ -515,7 +519,7 @@ describe("AppDetailPanel", () => {
         getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
         http.post("*/api/v1/apps/palmimo.teleop/start", () => {
           running = true;
-          return HttpResponse.json({ status: "activating" }, { status: 202 });
+          return HttpResponse.json({ job: startJob }, { status: 202 });
         }),
         http.get("*/api/v1/apps/palmimo.teleop/logs", ({ request }) => {
           const url = new URL(request.url);
@@ -672,7 +676,7 @@ describe("AppDetailPanel", () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalled());
   });
 
-  it("shows the updated source and removes the update action when an update job finishes", async () => {
+  it.each([null, "Face assets have not been installed yet"])("shows the updated source after completion, with warning %s", async (warning) => {
     const user = userEvent.setup();
     let updated = false;
     server.use(
@@ -682,7 +686,7 @@ describe("AppDetailPanel", () => {
       http.post("*/api/v1/apps/palmimo.teleop/update", () => HttpResponse.json({ job: { id: "job-update", kind: "update", state: "running", step: "sync", error: null, started_at: 1, finished_at: null, dropped_bindings: [], dropped_params: [], lock_generated: false } }, { status: 202 })),
       http.get("*/api/v1/apps/jobs/job-update", () => {
         updated = true;
-        return HttpResponse.json({ id: "job-update", kind: "update", state: "done", step: "register", error: null, started_at: 1, finished_at: 2, dropped_bindings: [], dropped_params: [], lock_generated: false });
+        return HttpResponse.json({ id: "job-update", kind: "update", state: "done", step: "register", error: warning, started_at: 1, finished_at: 2, dropped_bindings: [], dropped_params: [], lock_generated: false });
       }),
     );
     renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
@@ -690,6 +694,11 @@ describe("AppDetailPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Check for updates" }));
     await user.click(await screen.findByRole("button", { name: "Update" }));
 
+    if (warning) {
+      const dialog = await screen.findByRole("alertdialog");
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(warning);
+      await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    }
     await waitFor(() => expect(screen.getByText("v2")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
   });
@@ -704,7 +713,7 @@ describe("AppDetailPanel", () => {
       http.post("*/api/v1/apps/palmimo.teleop/update/check", () => HttpResponse.json(UPDATE_AVAILABLE)),
       http.post("*/api/v1/apps/palmimo.teleop/start", () => {
         started = true;
-        return HttpResponse.json({ status: "activating" }, { status: 202 });
+        return HttpResponse.json({ job: startJob }, { status: 202 });
       }),
     );
     renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
@@ -712,9 +721,43 @@ describe("AppDetailPanel", () => {
     expect(await screen.findByRole("button", { name: "Update" })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Update" })).toBeDisabled());
     expect(screen.getByText("Stop the running app before updating an app.")).toBeInTheDocument();
+  });
+
+  it("hides start confirmation and progress while the data dialog is open", async () => {
+    const user = userEvent.setup();
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: "2", display_firmware_managed: true, env: [] })),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+      http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({ job: startJob }, { status: 202 })),
+    );
+    let setDataDialogOpen!: (open: boolean) => void;
+    function Panel() {
+      const [open, setOpen] = useState(false);
+      setDataDialogOpen = setOpen;
+      return <AppDetailPanel id="palmimo.teleop" dataDialogOpen={open} />;
+    }
+    renderWithRouter(<Panel />);
+
+    await user.click(await screen.findByRole("button", { name: "Start" }));
+    const confirmationName = "Start palmimo-teleop?";
+    expect(await screen.findByRole("alertdialog", { name: confirmationName })).toBeInTheDocument();
+    act(() => setDataDialogOpen(true));
+    expect(screen.queryByRole("alertdialog", { hidden: true })).not.toBeInTheDocument();
+    act(() => setDataDialogOpen(false));
+    const confirmation = await screen.findByRole("alertdialog", { name: confirmationName });
+    await user.click(within(confirmation).getByRole("button", { name: "Start app" }));
+
+    const jobName = "Starting palmimo-teleop";
+    expect(await screen.findByRole("alertdialog", { name: jobName })).toBeInTheDocument();
+    act(() => setDataDialogOpen(true));
+    expect(screen.queryByRole("alertdialog", { hidden: true })).not.toBeInTheDocument();
+    act(() => setDataDialogOpen(false));
+    expect(await screen.findByRole("alertdialog", { name: jobName })).toBeInTheDocument();
   });
 
   it("keeps Update disabled while another app is running", async () => {
@@ -841,7 +884,7 @@ it("refreshes installed apps and public catalog after updating", async () => {
   );
   const user = userEvent.setup();
   const { queryClient } = renderWithRouter(<AppDetailPanel id={record.id} />);
-  await queryClient.fetchQuery({ queryKey: ["/api/v1/catalog/public"], queryFn: () => fetch("/api/v1/catalog/public").then((response) => response.json()) });
+  await queryClient.fetchQuery(getGetPublicCatalogApiV1CatalogPublicGetQueryOptions());
   await user.click(await screen.findByRole("button", { name: i18n.t("appDetail.updateButton") }));
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("appDetail.updateButton") }));
   await waitFor(() => { expect(listGets).toBeGreaterThan(1); expect(catalogGets).toBeGreaterThan(1); });
@@ -923,10 +966,10 @@ it.each([
   server.use(getGetAppApiV1AppsNameGetMockHandler(record), getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }), getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }), http.post("*/api/v1/apps/palmimo.teleop/update", async ({ request }) => { posted(await request.json()); return HttpResponse.json({ error: { code: "public_app_changed", params: {} } }, { status: 409 }); }));
   const user = userEvent.setup();
   renderWithRouter(<AppDetailPanel id={record.id} />);
-  const action = i18n.t(changesVersion ? "appDetail.updateAndRepair" : "apps.repairButton");
+  const action = changesVersion ? i18n.t("appDetail.updateAndRepair") : i18n.t("apps.repairButton");
   await user.click(await screen.findByRole("button", { name: action }));
   const dialog = within(screen.getByRole("alertdialog"));
-  expect(dialog.getByRole("heading", { name: i18n.t(changesVersion ? "appDetail.updateAndRepair" : "appDetail.confirmPublicRepair") })).toBeInTheDocument();
+  expect(dialog.getByRole("heading", { name: changesVersion ? i18n.t("appDetail.updateAndRepair") : i18n.t("appDetail.confirmPublicRepair") })).toBeInTheDocument();
   if (changesVersion) {
     expect(dialog.getByRole("note")).toHaveTextContent(i18n.t("appDetail.repairVersionChange", { current: source.commit, target: commit }));
     expect(within(dialog.getByRole("list", { name: i18n.t("appDetail.addedDevices") })).getByText(i18n.t("devices.camera"))).toBeInTheDocument();
@@ -985,5 +1028,169 @@ it.each(["stopped", "broken", "needs_repair"] as const)("offers retired official
     expect(repair).toBeEnabled();
     await userEvent.click(repair!);
     await waitFor(() => expect(posted).toHaveBeenCalledWith(""));
+  }
+});
+
+it.each(["1", "2", null] as const)("alerts only for an old display requirement %s in detail", async (firmware) => {
+  server.use(
+    getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: firmware, display_firmware_managed: firmware !== null, env: [] })),
+    getListAppsApiV1AppsGetMockHandler({ apps: [] }),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
+    http.get("*/api/v1/platform", () => HttpResponse.json({ ready: true, display_firmware_desired: 2 })),
+  );
+  renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+  await screen.findByRole("button", { name: "Start" });
+  expect(screen.queryAllByRole("alert")).toHaveLength(firmware === "1" ? 1 : 0);
+});
+
+it("requests each declared display asset source in the app detail", async () => {
+  localStorage.setItem("palmimo.session", "preview-session");
+  const sources: string[] = [];
+  server.use(
+    getGetAppApiV1AppsNameGetMockHandler(detail({
+      display_asset_names: ["wave", "blink"],
+      display_assets: { state: "verified", kind: null, reason: null },
+    })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    getListAppsApiV1AppsGetMockHandler({ apps: [] }),
+    getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], next_cursor: null }),
+    http.get("*/api/v1/apps/palmimo.teleop/assets/:asset/source", ({ params, request }) => {
+      if (request.headers.get("X-Palmimo-Session") !== "preview-session") {
+        return new HttpResponse(null, { status: 401 });
+      }
+      sources.push(String(params.asset));
+      return new HttpResponse(null, { status: 404 });
+    }),
+  );
+  try {
+    renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+    await waitFor(() => expect(sources.sort()).toEqual(["blink", "wave"]));
+  } finally {
+    localStorage.removeItem("palmimo.session");
+  }
+});
+
+it("starts an app with unmanaged firmware without showing firmware guidance or confirmation", async () => {
+  server.use(
+    getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: "1", display_firmware_managed: false, env: [] })),
+    getListAppsApiV1AppsGetMockHandler({ apps: [] }),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    http.get("*/api/v1/platform", () => HttpResponse.json({ ready: true, display_firmware_desired: 2 })),
+    http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({ job: startJob }, { status: 202 })),
+    http.get("*/api/v1/apps/jobs/start-1", () => HttpResponse.json(startJob)),
+  );
+  renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+  await userEvent.click(await screen.findByRole("button", { name: "Start" }));
+
+  expect(await screen.findByRole("alertdialog", { name: "Starting palmimo-teleop" })).toBeInTheDocument();
+  expect(screen.queryByText(i18n.t("display.firmware.legacy"))).not.toBeInTheDocument();
+  expect(screen.queryByText(i18n.t("display.firmware.switchRequired"))).not.toBeInTheDocument();
+});
+
+it.each([
+  ["git", "conversion", "Update or delete the app."],
+  ["zip", "missing", "Delete and reinstall the app."],
+  ["git", "capacity", "Reset the standard asset overrides or update the app with smaller face assets."],
+  ["zip", "capacity", "Reset the standard asset overrides or reinstall the app with smaller face assets."],
+] as const)("shows the face asset reason and recovery for %s with %s", async (type, kind, recovery) => {
+  const app = detail();
+  const reason = "The source asset is unavailable";
+  const startReason = "The source asset could not be read";
+  server.use(
+    http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+      ...app, source: { ...app.source, type }, display_assets: { state: "unfixable", kind, reason },
+    })),
+    http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({
+      error: { code: "display_assets_unavailable", params: { kind, reason: startReason, source_type: type } },
+    }, { status: 409 })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+  );
+  renderWithRouter(<AppDetailPanel id={app.id} />);
+  expect(await screen.findByText(new RegExp(recovery, "u"))).not.toHaveTextContent(reason);
+  expect(screen.getByText(reason)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(await screen.findByText(startReason)).not.toHaveTextContent(recovery);
+  expect(screen.getByText(new RegExp(recovery, "u"))).toBeInTheDocument();
+  expect(screen.queryByText(new RegExp(reason, "u"))).not.toBeInTheDocument();
+});
+
+it("shows pending face assets quietly and explains a temporary start refusal", async () => {
+  const app = detail();
+  server.use(
+    http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+      ...app, display_assets: { state: "pending", kind: null, reason: null },
+    })),
+    http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({
+      error: { code: "display_assets_pending", params: {} },
+    }, { status: 409 })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+  );
+  renderWithRouter(<AppDetailPanel id={app.id} />);
+  expect(await screen.findByRole("status", { name: "Preparing face assets" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(await screen.findByText("Preparing face assets. Wait a moment and try again.")).toBeInTheDocument();
+});
+
+
+it.each([
+  ["display_unavailable", "Face assets will be checked when the platform is ready."],
+  ["verification_failed", "Face assets could not be verified. Try again in a moment."],
+])("shows why face assets remain pending when %s", async (reason, message) => {
+  const app = detail();
+  server.use(
+    http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+      ...app, display_assets: { state: "pending", kind: null, reason },
+    })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+  );
+  renderWithRouter(<AppDetailPanel id={app.id} />);
+  expect(await screen.findByText(message)).toBeInTheDocument();
+});
+
+it.each([
+  ["display_assets_pending", "Preparing face assets. Wait a moment and try again.", true],
+  ["platform_not_ready", "This device's software platform needs an update before this app can start.", false],
+])("updates the %s start refusal when face assets become verified", async (code, refusal, clears) => {
+  const app = detail();
+  let state = "pending";
+  server.use(
+    http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+      ...app, display_assets: { state, kind: null, reason: null },
+    })),
+    http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({
+      error: { code, params: {} },
+    }, { status: 409 })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+  );
+  const { queryClient } = renderWithRouter(<AppDetailPanel id={app.id} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Start" }));
+  expect(await screen.findByText(refusal)).toBeInTheDocument();
+  state = "verified";
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: ["/api/v1/apps/palmimo.teleop"] }); });
+  await waitFor(() => expect(screen.queryByRole("status", { name: "Preparing face assets" })).not.toBeInTheDocument());
+  if (clears) await waitFor(() => expect(screen.queryByText(refusal)).not.toBeInTheDocument());
+  else expect(screen.getByText(refusal)).toBeInTheDocument();
+});
+
+
+it.each(["starting", "stopping"] as const)("polls a %s app promptly even while face verification is delayed", async (initial) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let status: AppDetailResponse["status"] = initial;
+    const app = detail();
+    server.use(
+      http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+        ...app, status, display_assets: { state: "pending", kind: null, reason: "verification_failed" },
+      })),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    );
+    renderWithRouter(<AppDetailPanel id={app.id} />);
+    await screen.findByText("Face assets could not be verified. Try again in a moment.");
+    status = "stopped";
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeInTheDocument());
+  } finally {
+    vi.useRealTimers();
   }
 });

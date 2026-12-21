@@ -115,7 +115,7 @@ function FilePreview({ id, path, entry, onError }: PreviewProps) {
         <div className="p-4">
           {content.error && !unreadable ? <ApiErrorAlert error={content.error} /> : (
             <p role={unreadable ? undefined : "status"} className="text-sm text-muted-foreground">
-              {t(unreadable ? "appData.unreadable" : "common.loading")}
+              {unreadable ? t("appData.unreadable") : t("common.loading")}
             </p>
           )}
         </div>

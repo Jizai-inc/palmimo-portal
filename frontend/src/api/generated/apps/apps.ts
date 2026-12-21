@@ -49,7 +49,6 @@ import type {
   PublicInstallRequest,
   PublicUpdateRequest,
   SourceUpdateRequest,
-  StartResponse,
   StopResponse,
   UpdateCheckResponse
 } from '../models';
@@ -1545,6 +1544,127 @@ export function useGetAppApiV1AppsNameGet<TData = Awaited<ReturnType<typeof getA
 
 
 
+export const getGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetUrl = (name: string,
+    assetName: string,) => {
+
+
+
+
+  return `/api/v1/apps/${name}/assets/${assetName}/source`
+}
+
+/**
+ * Return a declared original up to 16 MiB, rejecting symlinks and missing sources with 404.
+ * @summary Get App Asset Source
+ */
+export const getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet = async (name: string,
+    assetName: string, options?: Parameters<typeof customFetch>[1]): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetUrl(name,assetName),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetQueryKey = (name: string,
+    assetName: string,) => {
+    return [
+    `/api/v1/apps/${name}/assets/${assetName}/source`
+    ] as const;
+    }
+
+
+export const getGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError = HTTPValidationError>(name: string,
+    assetName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetQueryKey(name,assetName);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>> = ({ signal }) => getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet(name,assetName, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined && assetName !== null && assetName !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetQueryResult = NonNullable<Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>>
+export type GetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetQueryError = HTTPValidationError
+
+
+/**
+ * Return a declared original up to 16 MiB, rejecting symlinks and missing sources with 404.
+ * @summary Get App Asset Source
+ */
+export function useGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet<TData = Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError = HTTPValidationError>(
+ name: string,
+    assetName: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return a declared original up to 16 MiB, rejecting symlinks and missing sources with 404.
+ * @summary Get App Asset Source
+ */
+export function useGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet<TData = Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError = HTTPValidationError>(
+ name: string,
+    assetName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return a declared original up to 16 MiB, rejecting symlinks and missing sources with 404.
+ * @summary Get App Asset Source
+ */
+export function useGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet<TData = Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError = HTTPValidationError>(
+ name: string,
+    assetName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Return a declared original up to 16 MiB, rejecting symlinks and missing sources with 404.
+ * @summary Get App Asset Source
+ */
+export function useGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet<TData = Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError = HTTPValidationError>(
+ name: string,
+    assetName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAppAssetSourceApiV1AppsNameAssetsAssetNameSourceGetQueryOptions(name,assetName,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 export const getPutAutostartApiV1AppsNameAutostartPutUrl = (name: string,) => {
 
 
@@ -2381,21 +2501,22 @@ export const usePutSourceApiV1AppsNameSourcePut = <TError = HTTPValidationError,
 }
 
 /**
- * Run the prechecks, prepare persistent app data if supported, and start ``name``.
+ * Accept a start job after synchronous prechecks and display release.
+ *
+ * Failures after acceptance are recorded on the job.
  *
  * Raises:
- *     PortalError: 404 ``app_not_found``; 409 for every precheck refusal
- *         (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,
- *         ``env_unbound``, ``params_missing``, ``params_invalid``,
- *         ``venv_missing``, ``platform_not_ready``, ``app_data_unavailable``); 503 ``polkit_denied``
- *         if systemd itself refuses the ``set-property``/``start`` verb;
- *         500 ``start_failed`` (with a ``journal_tail``) for any other
- *         error the unit start itself raises.
+ *     PortalError: 404 ``app_not_found``; 409 for precheck refusals
+ *         (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
+ *         ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
+ *         ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
+ *         ``app_data_unavailable``, ``display_assets_pending``,
+ *         ``display_assets_unavailable``).
  * @summary Start App Endpoint
  */
-export const startAppEndpointApiV1AppsNameStartPost = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<StartResponse> => {
+export const startAppEndpointApiV1AppsNameStartPost = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<AppJobAcceptedResponse> => {
 
-  return customFetch<StartResponse>(getStartAppEndpointApiV1AppsNameStartPostUrl(name),
+  return customFetch<AppJobAcceptedResponse>(getStartAppEndpointApiV1AppsNameStartPostUrl(name),
   {
     ...options,
     method: 'POST'
@@ -2443,16 +2564,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type StartAppEndpointApiV1AppsNameStartPostMutationVariables = {name: string}
 
     /**
- * Run the prechecks, prepare persistent app data if supported, and start ``name``.
+ * Accept a start job after synchronous prechecks and display release.
+ *
+ * Failures after acceptance are recorded on the job.
  *
  * Raises:
- *     PortalError: 404 ``app_not_found``; 409 for every precheck refusal
- *         (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,
- *         ``env_unbound``, ``params_missing``, ``params_invalid``,
- *         ``venv_missing``, ``platform_not_ready``, ``app_data_unavailable``); 503 ``polkit_denied``
- *         if systemd itself refuses the ``set-property``/``start`` verb;
- *         500 ``start_failed`` (with a ``journal_tail``) for any other
- *         error the unit start itself raises.
+ *     PortalError: 404 ``app_not_found``; 409 for precheck refusals
+ *         (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,
+ *         ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,
+ *         ``params_invalid``, ``venv_missing``, ``platform_not_ready``,
+ *         ``app_data_unavailable``, ``display_assets_pending``,
+ *         ``display_assets_unavailable``).
  * @summary Start App Endpoint
  */
 export const useStartAppEndpointApiV1AppsNameStartPost = <TError = HTTPValidationError,

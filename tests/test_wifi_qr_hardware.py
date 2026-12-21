@@ -3,6 +3,7 @@ import ctypes
 import errno
 import threading
 import time
+import zlib
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -76,7 +77,9 @@ class Serial:
     def write(self, line: bytes) -> int:
         self.threads.add(threading.get_ident())
         self.writes.append(line)
-        if line == b"VERSION\n":
+        if line == b"HELLO\n":
+            self.incoming.append(b"ERR HELLO (try LIST)\n")
+        elif line == b"VERSION\n":
             self.incoming.append(b"VERSION test\n")
         elif line == b"STAT\n":
             self.incoming.extend([b"EVT POWER OFF\n", b"PONG\n", f"STAT up=10 power={self.power} fw=test\n".encode()])
@@ -373,8 +376,12 @@ def test_decoder_scans_both_grayscale_scales_and_only_enables_qr(module: Any) ->
     assert jpeg.closed
 
 
-@pytest.mark.parametrize("denominator,width,height", [(4, 648, 486), (2, 1296, 972)])
-def test_turbojpeg_binding_requests_scaled_gray_pixels(module: Any, denominator: int, width: int, height: int) -> None:
+@pytest.mark.parametrize(
+    "denominator,width,height,rgb", [(4, 648, 486, False), (2, 1296, 972, False), (8, 324, 243, True)]
+)
+def test_turbojpeg_binding_requests_scaled_pixels(
+    module: Any, denominator: int, width: int, height: int, rgb: bool
+) -> None:
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -387,8 +394,8 @@ def test_turbojpeg_binding_requests_scaled_gray_pixels(module: Any, denominator:
     def decompress(
         handle: Any, data: bytes, length: int, pixels: Any, w: int, pitch: int, h: int, format_: int, flags: int
     ) -> int:
-        assert (w, h, pitch, format_) == (width, height, 0, 6)
-        ctypes.memset(pixels, 127, w * h)
+        assert (w, h, pitch, format_) == (width, height, 0, 0 if rgb else 6)
+        ctypes.memset(pixels, 127, w * h * (3 if rgb else 1))
         return 0
 
     library = SimpleNamespace(
@@ -399,7 +406,7 @@ def test_turbojpeg_binding_requests_scaled_gray_pixels(module: Any, denominator:
         tjDestroy=Mock(return_value=0),
     )
     jpeg = module.TurboJPEG(library)
-    assert jpeg.decode(b"jpeg", denominator) == (b"\x7f" * width * height, width, height)
+    assert jpeg.decode(b"jpeg", denominator, rgb=rgb) == (b"\x7f" * width * height * (3 if rgb else 1), width, height)
     jpeg.close()
     library.tjDestroy.assert_called_once_with(0x100000001)
 
@@ -746,3 +753,362 @@ def test_scanning_displays_nonblank_preparation_only_on_first_entry(module: Any,
         assert serial.finished[-1][0] == "RGB565"
     finally:
         display.close()
+
+
+class StreamSerial(Serial):
+    def __init__(self, clock: Clock, power: str = "ON", failure: str = "") -> None:
+        super().__init__(clock, power)
+        self.failure = failure
+        self.remaining = 0
+        self.body = bytearray()
+        self.frames: list[bytes] = []
+        self.acked = 0
+        self.crc = 0
+        self.quarantined = False
+        self.events = False
+        self.finished = threading.Event()
+
+    def write(self, line: bytes) -> int:
+        if self.quarantined:
+            return len(line)
+        if self.remaining:
+            self.writes.append(line)
+            self.body.extend(line)
+            self.remaining -= len(line)
+            assert len(self.body) - self.acked <= 16384
+            if self.failure == "stall":
+                self.incoming.append(b"ERR XFER TIMEOUT\n")
+                self.quarantined = True
+                return len(line)
+            while self.total < len(self.body):
+                self.total = min(self.total + 4096, len(self.body))
+                if self.events:
+                    self.incoming.append(b"EVT TAP 200 350\n")
+                count = self.total - (self.failure == "ack")
+                self.incoming.append(f"ACK {count}\n".encode())
+            if self.on_data:
+                self.on_data()
+            if not self.remaining:
+                if self.failure == "final":
+                    self.incoming.append(b"ERR STREAM CRC\n")
+                else:
+                    assert zlib.crc32(self.body) == self.crc
+                    self.frames.append(bytes(self.body))
+                    self.incoming.append(b"OK STREAM\n")
+                    self.finished.set()
+            return len(line)
+        if line == b"HELLO\n":
+            self.writes.append(line)
+            self.incoming.append(b"OK HELLO proto=2 fw=test caps=asset\n")
+        elif line == b"STAT\n":
+            self.writes.append(line)
+            self.incoming.append(f"STAT proto=2 power={self.power}\n".encode())
+        elif line.startswith(b"POWER "):
+            self.power = line.split()[1].decode()
+            return super().write(line)
+        elif line.startswith(b"STREAM "):
+            assert self.power == "ON"
+            self.writes.append(line)
+            _, w, h, fmt, crc = line.split()
+            assert fmt == b"RGB565"
+            self.crc = int(crc, 16)
+            self.remaining = int(w) * int(h) * 2
+            self.total = self.acked = 0
+            self.body.clear()
+            self.incoming.append(f"OK XFER BEGIN {self.remaining} ACK=4096\n".encode())
+        else:
+            return super().write(line)
+        return len(line)
+
+    def read_until(self, expected: bytes = b"\n", size: int = 4096) -> bytes:
+        line = super().read_until(expected, size)
+        if line.startswith(b"ACK "):
+            self.acked = int(line.split()[1])
+        return line
+
+    def close(self) -> None:
+        super().close()
+        self.quarantined = False
+        self.remaining = 0
+        self.incoming.clear()
+
+
+@pytest.mark.parametrize("reply", [b"ERR HELLO (try LIST)\n", b"", b"OK HELLO proto=3\n"])
+def test_protocol_probe_falls_back_to_v1(module: Any, reply: bytes) -> None:
+    serial = Serial(Clock())
+    original = serial.write
+
+    def write(line: bytes) -> int:
+        result = original(line)
+        if line == b"HELLO\n":
+            serial.incoming.clear()
+            if reply:
+                serial.incoming.append(reply)
+        return result
+
+    serial.write = write  # type: ignore[method-assign]
+    assert module.probe_protocol(serial, serial.clock) == 1
+
+
+@pytest.mark.parametrize("power", ["ON", "OFF"])
+def test_v2_display_streams_and_restores_original_power(module: Any, power: str) -> None:
+    serial = StreamSerial(Clock(), power)
+    display = module.Display(port_factory=lambda: serial, clock=serial.clock)
+    try:
+        assert serial.frames == [module.state_screen("waiting", {})]
+        assert b"HELLO\n" in serial.writes
+        assert not any(line.startswith(b"FRAME ") for line in serial.writes)
+        assert (b"POWER ON\n" in serial.writes) == (power == "OFF")
+    finally:
+        display.close()
+    assert serial.writes[-1] == (b"STOP\n" if power == "ON" else b"POWER OFF\n")
+    assert serial.closed
+
+
+def test_stream_converts_gray_and_finishes_despite_cancellation_and_events(module: Any) -> None:
+    serial = StreamSerial(Clock())
+    taps: list[tuple[int, int]] = []
+    client = module.StreamClient(
+        serial, port_factory=lambda: serial, clock=serial.clock, on_tap=lambda x, y: taps.append((x, y))
+    )
+    serial.events = True
+    cancelled = False
+
+    def cancel() -> None:
+        nonlocal cancelled
+        cancelled = True
+
+    serial.on_data = cancel
+    pixels = bytes([0, 255, 128, 64]) * (168 * 168 // 4)
+    assert client.send_frame(pixels, 168, 168, "GRAY8", cancelled=lambda: cancelled)
+    assert serial.frames == [b"\x00\x00\xff\xff\x30\x84\x08\x42" * (168 * 168 // 4)]
+    assert taps and set(taps) == {(200, 350)}
+    before = len(serial.writes)
+    assert not client.send_frame(pixels, 168, 168, "GRAY8", cancelled=lambda: True)
+    assert len(serial.writes) == before
+
+
+@pytest.mark.parametrize("failure", ["ack", "stall", "final", "silent"])
+@pytest.mark.parametrize("twice", [False, True])
+def test_stream_failure_reconnects_once_and_reprobes(module: Any, failure: str, twice: bool) -> None:
+    clock = Clock()
+    first = StreamSerial(clock, power="OFF")
+    second = StreamSerial(clock, failure=failure if twice else "")
+    ports = deque([second])
+    client = module.StreamClient(first, port_factory=ports.popleft, clock=clock)
+    client.initialize()
+    first.failure = failure
+    if failure == "silent":
+        first.on_data = first.incoming.clear
+        if twice:
+            second.on_data = second.incoming.clear
+    pixels = bytes(168 * 168 * 2)
+    if twice:
+        with pytest.raises(module.DisplayProtocolError):
+            client.send_frame(pixels, 168, 168, "RGB565")
+    else:
+        assert client.send_frame(pixels, 168, 168, "RGB565")
+        assert second.frames == [pixels]
+        client.restore()
+        assert second.power == "OFF"
+    assert first.closed
+    assert second.writes[:2] == [b"\n", b"HELLO\n"]
+    assert not ports
+
+
+def test_v2_display_reports_communication_failure_after_two_failed_transfers(module: Any) -> None:
+    clock = Clock()
+    first, second = StreamSerial(clock), StreamSerial(clock, failure="ack")
+    ports = deque([first, second])
+    display = module.Display(port_factory=ports.popleft, clock=clock)
+    first.failure = "ack"
+    try:
+        display.screen("checking", {})
+        display.thread.join(2)
+        assert not display.thread.is_alive()
+        with pytest.raises(module.ReaderOperationError) as caught:
+            display.check()
+        assert not isinstance(caught.value, module.DeviceUnavailableError)
+    finally:
+        display.close()
+    assert first.closed and second.closed
+
+
+def test_v2_display_reports_communication_failure_after_two_failed_initial_transfers(module: Any) -> None:
+    clock = Clock()
+    first, second = StreamSerial(clock, failure="ack"), StreamSerial(clock, failure="ack")
+    ports = deque([first, second])
+
+    with pytest.raises(module.ReaderOperationError) as caught:
+        module.Display(port_factory=ports.popleft, clock=clock)
+
+    assert type(caught.value) is module.ReaderOperationError
+    assert not ports
+    assert first.closed and second.closed
+
+
+@pytest.mark.parametrize("error_type", ["DeviceUnavailableError", "ReservationUnavailableError"])
+def test_stream_preserves_failure_when_reconnect_cannot_open_port(module: Any, error_type: str) -> None:
+    serial = StreamSerial(Clock())
+
+    def unavailable() -> Any:
+        raise getattr(module, error_type)("Face display unavailable")
+
+    client = module.StreamClient(serial, port_factory=unavailable, clock=serial.clock)
+    client.initialize()
+    serial.failure = "ack"
+    with pytest.raises(getattr(module, error_type)):
+        client.send_frame(bytes(168 * 168 * 2), 168, 168, "RGB565")
+    assert serial.closed
+
+
+def test_stream_can_restore_after_oversized_response(module: Any) -> None:
+    serial = StreamSerial(Clock())
+    client = module.StreamClient(serial, port_factory=lambda: serial, clock=serial.clock)
+    client.initialize()
+    serial.incoming.append(b"x" * 1025 + b"\n")
+    with pytest.raises(module.DisplayProtocolError):
+        client.poll()
+    client.restore()
+    assert serial.writes[-1] == b"STOP\n"
+
+
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_v2_display_restores_power_off_after_two_failed_transfers(module: Any, restore_fails: bool) -> None:
+    clock = Clock()
+    first = StreamSerial(clock, power="OFF")
+    second, third = StreamSerial(clock, failure="ack"), StreamSerial(clock)
+    original = third.write
+
+    def write(line: bytes) -> int:
+        result = original(line)
+        if restore_fails and line == b"POWER OFF\n":
+            third.incoming.clear()
+        return result
+
+    third.write = write  # type: ignore[method-assign]
+    ports = deque([first, second, third])
+    display = module.Display(port_factory=ports.popleft, clock=clock)
+    first.failure = "ack"
+    try:
+        display.screen("checking", {})
+        display.thread.join(2)
+        assert not display.thread.is_alive()
+    finally:
+        display.close()
+    assert b"POWER ON\n" in first.writes
+    assert b"POWER OFF\n" in third.writes
+    assert third.power == "OFF"
+    assert first.closed and second.closed and third.closed
+    assert not ports
+
+
+def test_v2_display_closes_reconnected_port_after_rendering(module: Any) -> None:
+    clock = Clock()
+    first, second = StreamSerial(clock), StreamSerial(clock)
+    ports = deque([first, second])
+    display = module.Display(port_factory=ports.popleft, clock=clock)
+    first.failure = "stall"
+    try:
+        display.screen("checking", {})
+        assert second.finished.wait(2)
+        display.check()
+    finally:
+        display.close()
+    assert first.closed and second.closed
+    assert second.frames == [module.state_screen("checking", {})]
+    assert second.writes[-1] == b"STOP\n"
+
+
+@pytest.mark.parametrize("power", ["ON", "OFF"])
+def test_v2_restore_failure_still_closes_port(module: Any, power: str) -> None:
+    serial = StreamSerial(Clock(), power)
+    display = module.Display(port_factory=lambda: serial, clock=serial.clock)
+    original = serial.write
+    command = b"STOP\n" if power == "ON" else b"POWER OFF\n"
+
+    def write(line: bytes) -> int:
+        result = original(line)
+        if line == command:
+            serial.incoming.clear()
+        return result
+
+    serial.write = write  # type: ignore[method-assign]
+    display.close()
+    assert serial.closed
+    with pytest.raises(module.ReaderOperationError):
+        display.check()
+
+
+def test_grayscale_preview_stays_neutral_for_every_intensity(module: Any) -> None:
+    pixels = bytes(range(256))
+    serial = StreamSerial(Clock())
+    client = module.StreamClient(serial, port_factory=lambda: serial, clock=serial.clock)
+    assert client.send_frame(pixels, 16, 16, "GRAY8")
+    colors = [int.from_bytes(serial.frames[-1][i : i + 2], "little") for i in range(0, 512, 2)]
+    assert len(colors) == 256
+    levels = []
+    for color in colors:
+        r5, g6, b5 = color >> 11, (color >> 5) & 63, color & 31
+        red, green, blue = (r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)
+        assert max(red, green, blue) - min(red, green, blue) <= 2
+        levels.append(red)
+    assert levels == sorted(levels)
+    assert len(set(levels)) == 32
+    assert colors[0] == 0 and colors[-1] == 0xFFFF
+
+
+@pytest.mark.parametrize("v2", [False, True])
+def test_reader_preview_preserves_v2_color_and_v1_gray_while_decoding_gray(
+    module: Any, tmp_path: Path, v2: bool
+) -> None:
+    from types import SimpleNamespace
+
+    class JPEG:
+        def decode(self, frame: bytes, denominator: int, *, rgb: bool = False) -> tuple[bytes, int, int]:
+            if rgb:
+                assert denominator == 8
+                return (b"\xff\x00\x00" * 4 + b"\x00\xff\x00" * 4 + b"\x00\x00\xff" * 4 + b"\xff\xff\x00" * 4), 4, 4
+            return bytes(range(16)), 4, 4
+
+        def close(self) -> None:
+            pass
+
+    decoded: list[bytes] = []
+
+    def image(width: int, height: int, format_: str, pixels: bytes) -> list[Any]:
+        assert (width, height, format_) == (4, 4, "Y800")
+        decoded.append(pixels)
+        return []
+
+    scanner = SimpleNamespace(parse_config=lambda config: None, scan=lambda image: None)
+    decoder = module.Decoder(jpeg=JPEG(), zbar_module=SimpleNamespace(ImageScanner=lambda: scanner, Image=image))
+    serial: Any = StreamSerial(Clock()) if v2 else SlowSerial(Clock())
+    display = module.Display(port_factory=lambda: serial, clock=serial.clock)
+    harness = reader_tests.Harness(module, tmp_path)
+    harness.reader.decoder_factory = lambda: decoder
+    harness.reader.display_factory = lambda: display
+    try:
+        harness.reader.start()
+        harness.reader._screen("scanning", {})
+        harness.reader.camera.frames.append(b"jpeg")
+        harness.reader._frame()
+        expected = b"\xe0\xff" if v2 else b"\x0f"
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            frames = serial.frames if v2 else [pixels for _, pixels in serial.finished]
+            if frames and frames[-1].startswith(expected):
+                break
+            time.sleep(0.001)
+        assert decoded == [bytes(range(16)), bytes(range(16))]
+        pixels = frames[-1]
+        assert pixels.startswith(expected * (168 if v2 else 42))
+        if v2:
+            for row, color in ((42, b"\x1f\x00"), (84, b"\xe0\x07"), (126, b"\x00\xf8")):
+                assert pixels[row * 168 * 2 : (row + 1) * 168 * 2] == color * 168
+            assert set(pixels[154 * 168 * 2 :]) == {0, 255}
+        else:
+            assert serial.finished[-1][0] == "GRAY8"
+            assert set(pixels[154 * 168 :]) == {0, 255}
+    finally:
+        harness.reader.close()

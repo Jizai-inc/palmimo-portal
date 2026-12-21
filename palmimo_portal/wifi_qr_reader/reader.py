@@ -20,6 +20,7 @@ import struct
 import tempfile
 import threading
 import time
+import zlib
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
@@ -411,6 +412,24 @@ def preview_gray(pixels: bytes, width: int, height: int, *, size: int = 168) -> 
     return bytes(output)[::-1]
 
 
+def preview_rgb565(pixels: bytes, width: int, height: int, *, size: int = 168) -> bytes:
+    if width <= 0 or height <= 0 or size <= 0 or len(pixels) != width * height * 3:
+        raise ValueError("Invalid RGB image")
+    side = min(width, height)
+    left, top = (width - side) // 2, (height - side) // 2
+    positions = [side - 1 - (2 * x + 1) * side // (2 * size) for x in range(size)]
+    output = bytearray()
+    # Match the camera orientation in preview_gray after JPEG's native 1/8 scaling.
+    for y in positions:
+        row = ((top + y) * width + left) * 3
+        for x in positions:
+            offset = row + x * 3
+            red, green, blue = pixels[offset : offset + 3]
+            color = ((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3)
+            output.extend((color & 255, color >> 8))
+    return bytes(output)
+
+
 TJERR_WARNING = 0
 
 
@@ -435,7 +454,7 @@ class TurboJPEG:
         if not self.handle:
             raise RuntimeError("JPEG decoder initialization failed")
 
-    def decode(self, jpeg: bytes, denominator: int) -> tuple[bytes, int, int]:
+    def decode(self, jpeg: bytes, denominator: int, *, rgb: bool = False) -> tuple[bytes, int, int]:
         width, height, subsampling, colorspace = (ctypes.c_int() for _ in range(4))
         if (
             self.library.tjDecompressHeader3(
@@ -451,13 +470,13 @@ class TurboJPEG:
             and self.library.tjGetErrorCode(self.handle) != TJERR_WARNING
         ):
             raise FrameDecodeError("Invalid camera JPEG")
-        if not 0 < width.value <= 2592 or not 0 < height.value <= 1944 or denominator not in {2, 4}:
+        if not 0 < width.value <= 2592 or not 0 < height.value <= 1944 or denominator not in {2, 4, 8}:
             raise FrameDecodeError("Invalid camera JPEG dimensions or scale")
         w, h = (width.value + denominator - 1) // denominator, (height.value + denominator - 1) // denominator
-        output = ctypes.create_string_buffer(w * h)
+        output = ctypes.create_string_buffer(w * h * (3 if rgb else 1))
         # libjpeg-turbo completes the output on warnings unless STOPONWARNING is set.
         if (
-            self.library.tjDecompress2(self.handle, jpeg, len(jpeg), output, w, 0, h, 6, 0) != 0
+            self.library.tjDecompress2(self.handle, jpeg, len(jpeg), output, w, 0, h, 0 if rgb else 6, 0) != 0
             and self.library.tjGetErrorCode(self.handle) != TJERR_WARNING
         ):
             raise FrameDecodeError("Camera JPEG decode failed")
@@ -481,12 +500,13 @@ class Decoder:
             self.jpeg.close()
             raise
         self.preview: bytes | None = None
+        self.color_preview = False
 
     def decode(self, frame: bytes) -> list[str]:
         texts: list[str] = []
         for denominator in (4, 2):
             pixels, width, height = self.jpeg.decode(frame, denominator)
-            if denominator == 4:
+            if denominator == 4 and not self.color_preview:
                 self.preview = preview_gray(pixels, width, height)
             image = self.zbar.Image(width, height, "Y800", pixels)
             self.scanner.scan(image)
@@ -498,6 +518,9 @@ class Decoder:
                     continue
                 if isinstance(text, str) and text not in texts:
                     texts.append(text)
+        if self.color_preview:
+            pixels, width, height = self.jpeg.decode(frame, 8, rgb=True)
+            self.preview = preview_rgb565(pixels, width, height)
         return texts
 
     def close(self) -> None:
@@ -688,6 +711,184 @@ class FrameClient:
     def restore(self) -> None:
         if self.frame_active and self.original_power is not None:
             self.command(b"IDLE" if self.original_power else b"EXPR SLEEPING")
+
+
+def probe_protocol(port: Any, clock: Callable[[], float] = time.monotonic) -> int:
+    port.write(b"\n")
+    deadline = clock() + 0.2
+    while clock() < deadline:
+        port.read_until(b"\n", 1024)
+    port.write(b"HELLO\n")
+    deadline = clock() + 2
+    partial = bytearray()
+    while clock() < deadline:
+        partial.extend(port.read_until(b"\n", 1024))
+        if len(partial) > 1024:
+            return 1
+        if partial.endswith(b"\n"):
+            line = bytes(partial).strip()
+            partial.clear()
+            if line.startswith(b"EVT ") or not line:
+                continue
+            if not (line.startswith(b"OK HELLO ") and b"proto=2" in line.split()[2:]):
+                # The v1 path logs the firmware from VERSION once it initializes.
+                return 1
+            LOG.info(
+                "Display HELLO: %s",
+                line.decode(errors="replace"),
+                extra={"display_firmware": line.decode(errors="replace")},
+            )
+            return 2
+    return 1
+
+
+class StreamClient:
+    def __init__(
+        self,
+        port: Any,
+        *,
+        port_factory: Callable[[], Any],
+        clock: Callable[[], float] = time.monotonic,
+        gate: Any = None,
+        on_tap: Callable[[int, int], None] = lambda x, y: None,
+    ) -> None:
+        self.port = port
+        self.port_factory = port_factory
+        self.clock = clock
+        self.gate = gate if gate is not None else threading.RLock()
+        self.on_tap = on_tap
+        self.partial = bytearray()
+        self.original_power: bool | None = None
+        self.usable = True
+
+    def _write(self, payload: bytes) -> None:
+        if self.port.write(payload) != len(payload):
+            raise DisplayProtocolError("Incomplete display write")
+
+    def _read(self) -> bytes | None:
+        self.partial.extend(self.port.read_until(b"\n", 1024))
+        if len(self.partial) > 1024:
+            self.partial.clear()
+            raise DisplayProtocolError("Display response too long")
+        if not self.partial.endswith(b"\n"):
+            return None
+        line = bytes(self.partial).strip()
+        self.partial.clear()
+        if line.startswith(b"EVT TAP "):
+            fields = line.split()
+            if len(fields) == 4:
+                try:
+                    x, y = int(fields[2]), int(fields[3])
+                except ValueError:
+                    pass
+                else:
+                    self.on_tap(x, y)
+        return line
+
+    def _response(self) -> bytes:
+        deadline = self.clock() + 2
+        while self.clock() < deadline:
+            line = self._read()
+            if line and not line.startswith(b"EVT "):
+                return line
+        raise DisplayProtocolError("Display response timed out")
+
+    def _expect(self, expected: bytes) -> None:
+        if self._response() != expected:
+            raise DisplayProtocolError("Unexpected display response")
+
+    def _command(self, command: bytes) -> None:
+        self._write(command + b"\n")
+        self._expect(b"OK " + command)
+
+    def _power_on(self) -> None:
+        self._write(b"STAT\n")
+        power = parse_power(self._response())
+        if self.original_power is None:
+            self.original_power = power
+        if not power:
+            self._command(b"POWER ON")
+
+    def initialize(self) -> None:
+        try:
+            self._power_on()
+        except DisplayProtocolError as error:
+            raise DeviceUnavailableError("Face display did not initialize", error=error) from None
+        self.send_frame(state_screen("waiting", {}), 168, 168, "RGB565")
+
+    def send_frame(
+        self,
+        pixels: bytes,
+        width: int,
+        height: int,
+        format_: str,
+        *,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> bool:
+        """Once a body starts, finish it even if the requested screen changes."""
+        if format_ not in {"GRAY8", "RGB565"} or not 1 <= width <= 169 or not 1 <= height <= 169:
+            raise ValueError("Invalid display frame format or dimensions")
+        if len(pixels) != width * height * (1 if format_ == "GRAY8" else 2):
+            raise ValueError("Invalid display frame size")
+        if format_ == "GRAY8":
+            pixels = b"".join(
+                struct.pack("<H", value << 11 | ((value << 1) | (value >> 4)) << 5 | value)
+                for value in (g >> 3 for g in pixels)
+            )
+        with self.gate:
+            if cancelled():
+                return False
+        for attempt in range(2):
+            try:
+                if attempt:
+                    self.port = self.port_factory()
+                    self.partial.clear()
+                    if probe_protocol(self.port, self.clock) != 2:
+                        raise DisplayProtocolError("Display protocol changed")
+                    self._power_on()
+                    self.usable = True
+                self._write(f"STREAM {width} {height} RGB565 {zlib.crc32(pixels):08x}\n".encode())
+                self._expect(f"OK XFER BEGIN {len(pixels)} ACK=4096".encode())
+                sent = ack = 0
+                while sent < len(pixels):
+                    end = min(sent + 16384, len(pixels))
+                    self._write(pixels[sent:end])
+                    sent = end
+                    while ack < sent:
+                        ack = min(ack + 4096, len(pixels))
+                        self._expect(f"ACK {ack}".encode())
+                self._expect(b"OK STREAM")
+                return True
+            except Exception as error:
+                self.usable = False
+                with suppress(Exception):
+                    self.port.close()
+                if attempt:
+                    if isinstance(error, (DeviceUnavailableError, ReservationUnavailableError)):
+                        raise
+                    raise DisplayProtocolError("Display stream failed") from error
+                log_failure("Display stream retrying after reconnect", error)
+        return False
+
+    def poll(self) -> None:
+        if getattr(self.port, "in_waiting", 1):
+            self._read()
+
+    def ping(self) -> None:
+        self._write(b"PING\n")
+        self._expect(b"PONG")
+
+    def restore(self) -> None:
+        if not self.usable and self.original_power is False:
+            self.port = self.port_factory()
+            self.partial.clear()
+            if probe_protocol(self.port, self.clock) != 2:
+                raise DisplayProtocolError("Display did not answer HELLO after reconnect")
+            self._command(b"POWER OFF")
+            return
+        # DTR loss restores idle on a powered-on face (display protocol, Transport).
+        if self.usable and self.original_power is not None:
+            self._command(b"STOP" if self.original_power else b"POWER OFF")
 
 
 FONT_WIDTH = 6
@@ -906,6 +1107,7 @@ class Display:
         self.close_pending = False
         self.pending_screen: tuple[str, bytes, int] | None = None
         self.pending_live: bytes | None = None
+        self.color_preview = False
         self.scanning_started = False
         self.pending_ping = False
         self.thread = threading.Thread(
@@ -950,12 +1152,22 @@ class Display:
         self.check()
         if frame is None:
             return
-        if len(frame) != 168 * 168:
+        bytes_per_pixel = 2 if self.color_preview else 1
+        if len(frame) != 168 * 168 * bytes_per_pixel:
             raise ValueError("Invalid live preview size")
         pixels = bytearray(frame)
-        pixels[154 * 168 :] = bytes(14 * 168)
+        pixels[154 * 168 * bytes_per_pixel :] = bytes(14 * 168 * bytes_per_pixel)
         text = "Show your Wi-Fi QR"
-        draw_ascii(pixels, 168, 168, text, (168 - len(text) * FONT_WIDTH) // 2, 156, color=255, bytes_per_pixel=1)
+        draw_ascii(
+            pixels,
+            168,
+            168,
+            text,
+            (168 - len(text) * FONT_WIDTH) // 2,
+            156,
+            color=0xFFFF if self.color_preview else 255,
+            bytes_per_pixel=bytes_per_pixel,
+        )
         with self.condition:
             if self.state == "scanning":
                 self.pending_live = bytes(pixels)
@@ -987,10 +1199,16 @@ class Display:
 
     def _run(self, port_factory: Callable[[], Any], clock: Callable[[], float]) -> None:
         port: Any = None
-        protocol: FrameClient | None = None
+        protocol: FrameClient | StreamClient | None = None
         try:
             port = port_factory()
-            protocol = FrameClient(port, clock=clock, gate=self.condition, on_tap=self._tap)
+            if probe_protocol(port, clock) == 2:
+                self.color_preview = True
+                protocol = StreamClient(
+                    port, port_factory=port_factory, clock=clock, gate=self.condition, on_tap=self._tap
+                )
+            else:
+                protocol = FrameClient(port, clock=clock, gate=self.condition, on_tap=self._tap)
             protocol.initialize()
             self.ready.set()
             while True:
@@ -1016,7 +1234,12 @@ class Display:
                         heartbeat = True
                         request = None
                     elif self.pending_live is not None:
-                        request = ("GRAY8", self.pending_live, self.generation, "scanning")
+                        request = (
+                            "RGB565" if self.color_preview else "GRAY8",
+                            self.pending_live,
+                            self.generation,
+                            "scanning",
+                        )
                         self.pending_live = None
                     else:
                         request = None
@@ -1049,6 +1272,8 @@ class Display:
                     log_failure("Display restore failed", error)
                     if self.failure is None:
                         self.failure = display_failure(error)
+            if protocol is not None:
+                port = protocol.port
             if port is not None:
                 try:
                     port.close()
@@ -1158,6 +1383,7 @@ class Reader:
         if hasattr(self.decoder, "close"):
             self.stack.callback(self._cleanup, self.decoder.close)
         self.display = self.display_factory()
+        self.decoder.color_preview = getattr(self.display, "color_preview", False)
         self.stack.callback(self._cleanup, self.display.close)
         self.last_ping = self.clock()
 

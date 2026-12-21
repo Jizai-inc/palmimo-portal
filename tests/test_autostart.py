@@ -21,7 +21,7 @@ def _settings(tmp_path: Path, **overrides: object) -> Settings:
     current = platform_dir / "current"
     current.mkdir(parents=True, exist_ok=True)
     (current / "install.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-    values = {"platform_dir": platform_dir, **overrides}
+    values = {"platform_dir": platform_dir, "startup_run_in_thread": False, "start_run_in_thread": False, **overrides}
     return Settings(
         allowed_hosts=frozenset({"testserver"}),
         static_dir=tmp_path / "static-not-built",
@@ -283,6 +283,7 @@ def test_startup_readiness_refresh_failure_does_not_prevent_the_app_from_serving
         response = client.get("/api/v1/system/status")
 
     assert response.status_code == 200
+    assert not response.json()["display_sync"]["pending"]
     assert _messages(caplog, "app-platform: startup verify failed")
 
 
@@ -575,8 +576,9 @@ def test_startup_recovers_wifi_marks_and_preempted_apps_independently(
         adapters.wifi_profiles.raise_on_call = RuntimeError("profile backend unavailable")
 
     with TestClient(app):
-        assert events == ["wifi", "app"]
-        assert adapters.app_unit.start_calls == (["preempted"] if preempted else ["selected"])
+        attempts = 2 if failure == "app-restore" else 1
+        assert events == ["wifi", *(["app"] * attempts)]
+        assert adapters.app_unit.start_calls == (["preempted"] * attempts if preempted else ["selected"])
         assert adapters.state.read_preempted_app() == (record if failure == "app-restore" else None)
         assert len(pending) == (0 if failure == "wifi-start" else 1)
         for work in pending:

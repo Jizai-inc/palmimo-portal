@@ -6,7 +6,9 @@
  */
 import type { AppJobInfo } from './appJobInfo';
 import type { AppSourceInfo } from './appSourceInfo';
+import type { AppSummaryDisplayFirmware } from './appSummaryDisplayFirmware';
 import type { AppSummaryStatus } from './appSummaryStatus';
+import type { DisplayAssetsInfo } from './displayAssetsInfo';
 import type { PublicUpdateSourceInfo } from './publicUpdateSourceInfo';
 
 /**
@@ -21,6 +23,10 @@ export interface AppSummary {
   autostart: boolean;
   broken_reason: string | null;
   credential_rejected: boolean;
+  display_asset_names?: string[];
+  display_assets?: DisplayAssetsInfo | null;
+  display_firmware?: AppSummaryDisplayFirmware;
+  display_firmware_managed?: boolean;
   exit_code?: number | null;
   id: string;
   installed_at: number | null;

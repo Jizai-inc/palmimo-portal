@@ -1,25 +1,20 @@
-"""Precheck and orchestration for ``POST /apps/{id}/start`` and ``/stop`` (design doc 3.5).
-
-:func:`start_app` runs the numbered prechecks in order and stops at the
-first failure -- nothing is changed until step 6 (write the run dir), and
-any failure from there on removes it again (never leaves a secret-bearing
-``env`` file behind). Every failure raises a subclass of
-:class:`AppStartError` carrying the i18n ``code`` and any structured
-params ``api/apps.py`` needs for the response body, so that module holds
-no separate code-mapping table of its own.
-"""
+"""App starts hold apps.lock before run.lock; prechecks precede release and display maintenance."""
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from palmimo_portal.core.app_data import app_data_supported
 from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
+from palmimo_portal.core.display_firmware_activity import DisplayFirmwareActivity
+from palmimo_portal.core.display_reconcile import FailureKind
+from palmimo_portal.core.display_sync import DisplaySyncService
 from palmimo_portal.core.manifest import (
     Manifest,
     ManifestValidationError,
@@ -33,9 +28,12 @@ from palmimo_portal.ports import (
     AppsLockTimeoutError,
     AppsState,
     AppUnitPort,
+    DisplayBusyError,
+    DisplayFirmwareNeed,
     InvalidManifestSourceError,
     RunDirPort,
     RunLockTimeoutError,
+    StartOrigin,
     StateStore,
     UnitStatus,
 )
@@ -78,22 +76,38 @@ class AppBusyError(AppStartError):
         super().__init__("app_busy")
 
 
+class DisplayBusyStartError(AppStartError):
+    def __init__(self, reason: str | None = None) -> None:
+        super().__init__("display_busy", reason=reason)
+
+
+class DisplayFirmwareStartError(AppStartError):
+    def __init__(self, result: str, reason: str | None = None) -> None:
+        super().__init__("display_firmware_failed", result=result, reason=reason)
+
+
+class DisplaySyncStartError(AppStartError):
+    def __init__(self, reason: str | None = None) -> None:
+        super().__init__("display_sync_failed", reason=reason)
+
+
+class DisplayAssetsPendingError(AppStartError):
+    def __init__(self) -> None:
+        super().__init__("display_assets_pending")
+
+
+class DisplayAssetsUnavailableError(AppStartError):
+    def __init__(self, record: AppRecord, kind: FailureKind | None, reason: str | None) -> None:
+        super().__init__("display_assets_unavailable", kind=kind, reason=reason, source_type=record.source.type)
+
+
 class DisplayRecoveryPendingError(AppStartError):
     def __init__(self) -> None:
         super().__init__("display_recovery_pending")
 
 
 class AppJobInProgressStartError(AppStartError):
-    """Raised when any install/update/delete job is in flight, against any app.
-
-    Distinct from :class:`~palmimo_portal.ports.AppsLockTimeoutError` (design
-    doc 3.5): ``run.lock`` and ``apps.lock`` are independent axes, so a start
-    request can acquire ``run.lock`` freely while an unrelated app's job is
-    running -- this checks the *ledger*'s ``current_job_app`` instead. A
-    job's sync step runs untrusted build hooks as the same uid an app unit
-    runs as (design doc 3.10), so this must refuse every app's start, not
-    just the job's own target.
-    """
+    """Another app lifecycle job owns the app ledger."""
 
     def __init__(self) -> None:
         super().__init__("app_job_in_progress")
@@ -157,6 +171,10 @@ class StartDeps:
     now: Callable[[], float] = time.time
     before_start: Callable[[list[str]], None] = lambda devices: None
     wifi_setup_active: Callable[[], bool] = lambda: False
+    display_sync: DisplaySyncService | None = None
+    trigger_display_sync: Callable[[], None] = lambda: None
+    on_display_ensure: Callable[[], None] = lambda: None
+    firmware_activity: DisplayFirmwareActivity = field(default_factory=DisplayFirmwareActivity)
 
 
 def _layout_for(ctx: AppsJobContext, record: AppRecord) -> LayoutPaths:
@@ -173,14 +191,8 @@ def _other_active_app(deps: StartDeps, name: str, apps_state: AppsState) -> str 
     return None
 
 
-def start_app(deps: StartDeps, name: str, *, host: str) -> None:
-    """Run every design-doc-3.5 precheck for ``name`` and start it, in order, changing nothing on failure.
-
-    Raises:
-        AppNotFoundError: no app named ``name`` is installed.
-        AppStartError: one of steps 0-9 refused (see the module docstring
-            for the subclass-per-code shape).
-    """
+def start_app(deps: StartDeps, name: str, *, host: str, origin: StartOrigin = "api") -> None:
+    """Start under apps.lock then run.lock; precheck refusals leave state unchanged."""
     # Every path that takes both locks acquires apps.lock before run.lock. Holding both through
     # systemd start makes a job unable to begin after the prechecks but before the unit starts.
     apps_lock_cm = deps.state.lock_apps()
@@ -195,7 +207,7 @@ def start_app(deps: StartDeps, name: str, *, host: str) -> None:
         apps_lock_cm.__exit__(None, None, None)
         raise AppBusyError() from None
     try:
-        _start_app_locked(deps, name, host=host)
+        _start_app_locked(deps, name, host=host, origin=origin)
     finally:
         lock_cm.__exit__(None, None, None)
         apps_lock_cm.__exit__(None, None, None)
@@ -212,9 +224,12 @@ class _StartPlan:
     argv: list[str]
     layout: LayoutPaths
     devices: list[str]
+    need: DisplayFirmwareNeed = "none"
+    display_stage: bool = False
+    assets_json: str | None = None
 
 
-def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
+def _run_prechecks(deps: StartDeps, name: str, *, host: str, origin: StartOrigin = "api") -> _StartPlan:
     """Run design doc 3.5 steps 1-5, raising the same subclass :func:`start_app` would. Never writes anything."""
     apps_state = deps.state.read_apps_state()
     if name not in apps_state.apps:
@@ -281,6 +296,24 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
             env[request_name] = value
     env["PALMIMO_SERVICE_NAME"] = record.id
 
+    environment = deps.apps_job_ctx.app_environment
+    need = environment.read_display_firmware_need(layout.project / ".venv") if environment else "none"
+    display_stage = manages_display_firmware(need, manifest)
+    reconciler = deps.apps_job_ctx.display_reconcile
+    if display_stage and manifest.assets:
+        assets = reconciler.state_of(record.id) if reconciler is not None else None
+        if assets is None or assets.state != "verified":
+            if origin == "restore":
+                logger.warning(
+                    "app restore proceeding with %s display assets app=%s",
+                    assets.state if assets is not None else "pending",
+                    record.id,
+                )
+            elif assets is None or assets.state == "pending":
+                raise DisplayAssetsPendingError()
+            else:
+                raise DisplayAssetsUnavailableError(record, assets.kind, assets.reason)
+
     devices = sorted(manifest.devices)
     return _StartPlan(
         record=record,
@@ -290,6 +323,8 @@ def _run_prechecks(deps: StartDeps, name: str, *, host: str) -> _StartPlan:
         argv=argv,
         layout=layout,
         devices=devices,
+        need=need,
+        display_stage=display_stage,
     )
 
 
@@ -305,18 +340,14 @@ def _prepare_app_data(ctx: AppsJobContext, name: str, *, repair: bool) -> None:
 
 @dataclass(frozen=True)
 class PrecheckResult:
-    """The would-be outcome of :func:`start_app`'s prechecks, without starting anything.
-
-    Backs ``GET /apps/{id}/diagnostics``'s ``[precheck]`` section (design
-    doc 3.2): a support agent needs to see *why* a start would fail without
-    actually starting the app. ``code``/``names``/``running`` mirror
-    :class:`AppStartError`'s own shape 1:1.
-    """
+    """The read-only outcome of start prechecks for app diagnostics."""
 
     ok: bool
     code: str | None = None
     names: list[str] | None = None
     running: str | None = None
+    kind: str | None = None
+    reason: str | None = None
 
 
 def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
@@ -337,25 +368,151 @@ def precheck_report(deps: StartDeps, name: str, *, host: str) -> PrecheckResult:
             code=error.code,
             names=cast(list[str] | None, error.params.get("names")),
             running=cast(str | None, error.params.get("running")),
+            kind=cast(str | None, error.params.get("kind")),
+            reason=cast(str | None, error.params.get("reason")),
         )
     return PrecheckResult(ok=True)
 
 
-def _start_app_locked(deps: StartDeps, name: str, *, host: str) -> None:
-    plan = _run_prechecks(deps, name, host=host)
-    _prepare_app_data(deps.apps_job_ctx, name, repair=True)
-    deps.before_start(plan.devices)
-    device_specs = [spec for device in plan.devices for spec in DEVICE_ALLOW_SPECS[device]]
+def manages_display_firmware(need: DisplayFirmwareNeed | None, manifest: Manifest | None) -> bool:
+    return need in {"1", "2"} and manifest is not None and "motor_display" in manifest.devices
 
-    deps.run_dir.write(
-        name,
-        env=plan.env,
-        argv=plan.argv,
-        cwd=str(plan.layout.cwd),
-        project=str(plan.layout.project),
-        python=plan.record.requires_python,
-    )
+
+def _plan_start(deps: StartDeps, name: str, *, host: str, origin: StartOrigin) -> _StartPlan:
     try:
+        plan = _run_prechecks(deps, name, host=host, origin=origin)
+    except DisplayAssetsPendingError:
+        reconciler = deps.apps_job_ctx.display_reconcile
+        if reconciler is not None:
+            reconciler.request({name}, coalesce=True)
+        raise
+    assets = []
+    for asset_name, asset in plan.manifest.assets.items():
+        translations = {}
+        for locale, messages in plan.manifest.translations.items():
+            fields = {
+                "description": f"assets.{asset_name}",
+                **{f"params.{sid}": f"assets.{asset_name}.params.{sid}" for sid in asset.params},
+            }
+            translated = {key: messages[source] for key, source in fields.items() if source in messages}
+            if translated:
+                translations[locale] = translated
+        assets.append(
+            {
+                "id": f"{name}/{asset_name}",
+                "description": asset.description,
+                "tags": list(asset.tags),
+                "params": {sid: {"description": description} for sid, description in asset.params.items()},
+                "translations": translations,
+            }
+        )
+    _prepare_app_data(deps.apps_job_ctx, name, repair=True)
+    return replace(
+        plan,
+        assets_json=json.dumps({"schema": 1, "assets": assets}) if assets else None,
+    )
+
+
+def _no_step(step: str) -> None:
+    pass
+
+
+def _release_start(deps: StartDeps, plan: _StartPlan, origin: StartOrigin) -> None:
+    if origin == "api":
+        deps.before_start(plan.devices)
+
+
+def _start_app_locked(
+    deps: StartDeps, name: str, *, host: str, on_step: Callable[[str], None] = _no_step, origin: StartOrigin = "api"
+) -> str | None:
+    on_step("precheck")
+    plan = _plan_start(deps, name, host=host, origin=origin)
+    on_step("release")
+    _release_start(deps, plan, origin)
+    return _continue_start_locked(deps, plan, on_step=on_step, origin=origin)
+
+
+def _display_firmware(deps: StartDeps, plan: _StartPlan) -> tuple[bool, str | None]:
+    platform = deps.apps_job_ctx.platform
+    try:
+        if platform is None:
+            raise RuntimeError("display platform is unavailable")
+        platform.desire_display_firmware(1 if plan.need == "1" else 2, "app-start")
+        deps.on_display_ensure()
+        result = deps.firmware_activity.ensure(platform)
+    except DisplayBusyError as error:
+        raise DisplayBusyStartError(str(error)) from error
+    except Exception as error:
+        raise DisplayFirmwareStartError("failed", str(error)) from error
+    if result.result == "busy":
+        raise DisplayBusyStartError(result.reason)
+    if result.result in {"absent", "undeclared"}:
+        return True, result.result
+    if result.result not in {"updated", "current"}:
+        raise DisplayFirmwareStartError(result.result, result.reason)
+    return False, None
+
+
+def _sync_display_assets(deps: StartDeps, plan: _StartPlan) -> None:
+    platform = deps.apps_job_ctx.platform
+    try:
+        if platform is None:
+            raise RuntimeError("display platform is unavailable")
+        sync = deps.display_sync or DisplaySyncService(deps.state, platform)
+        result = sync.sync_locked(plan.record.id)
+    except Exception as error:
+        raise DisplaySyncStartError(str(error)) from error
+    if result.result == "busy":
+        raise DisplayBusyStartError(result.reason)
+    elif result.result == "failed":
+        raise DisplaySyncStartError(result.reason)
+
+
+def _continue_start_locked(
+    deps: StartDeps, plan: _StartPlan, *, on_step: Callable[[str], None] = _no_step, origin: StartOrigin
+) -> str | None:
+    name = plan.record.id
+    if origin == "resume" and deps.app_unit.status(name).active_state in RUNNING_ACTIVE_STATES:
+        on_step("launch")
+        return None
+    if plan.record.display_firmware != plan.need:
+        try:
+            deps.state.update_apps_state(
+                lambda state: replace(
+                    state, apps={**state.apps, name: replace(state.apps[name], display_firmware=plan.need)}
+                )
+            )
+        except OSError:
+            logger.warning("app display firmware record could not be written app=%s", name)
+    warning = None
+    skip_assets = False
+    try:
+        if plan.display_stage:
+            on_step("firmware")
+            skip_assets, warning = _display_firmware(deps, plan)
+        if plan.display_stage and plan.need == "2" and not skip_assets:
+            on_step("assets")
+            _sync_display_assets(deps, plan)
+    except (DisplayFirmwareStartError, DisplaySyncStartError) as error:
+        if origin != "restore":
+            raise
+        warning = error.code
+        logger.warning(
+            "app restore display maintenance failed app=%s code=%s params=%s", name, error.code, error.params
+        )
+    on_step("launch")
+    _prepare_app_data(deps.apps_job_ctx, name, repair=True)
+    device_specs = [spec for device in plan.devices for spec in DEVICE_ALLOW_SPECS[device]]
+    try:
+        deps.run_dir.write(
+            name,
+            env=plan.env,
+            argv=plan.argv,
+            cwd=str(plan.layout.cwd),
+            project=str(plan.layout.project),
+            python=plan.record.requires_python,
+            assets=plan.assets_json,
+        )
         deps.app_unit.set_device_allow(name, device_specs)
         logger.info(
             "app start requested name=%s argv=%s params=%s bindings=%s devices=%s",
@@ -369,10 +526,13 @@ def _start_app_locked(deps: StartDeps, name: str, *, host: str) -> None:
     except BaseException:
         deps.run_dir.remove(name)
         raise
+    return warning
 
 
-def stop_app(deps: StartDeps, name: str) -> None:
+def stop_app(deps: StartDeps, name: str, *, on_accepted: Callable[[], None] | None = None) -> None:
     """Stop ``name``'s unit and remove its run directory, under ``run.lock``.
+
+    The acceptance callback runs under run.lock after StopUnit succeeds.
 
     The run directory is removed even if ``StopUnit`` itself raises (a
     polkit refusal, a D-Bus outage) -- it carries the app's secrets-bearing
@@ -389,18 +549,23 @@ def stop_app(deps: StartDeps, name: str) -> None:
     except RunLockTimeoutError:
         raise AppBusyError() from None
     try:
-        _stop_app_locked(deps, name)
+        _stop_app_locked(deps, name, on_accepted=on_accepted)
     finally:
         lock_cm.__exit__(None, None, None)
+    pending = deps.display_sync.pending() if deps.display_sync is not None else deps.state.read_display_sync()
+    if pending is not None and pending.pending:
+        deps.trigger_display_sync()
 
 
-def _stop_app_locked(deps: StartDeps, name: str) -> None:
+def _stop_app_locked(deps: StartDeps, name: str, *, on_accepted: Callable[[], None] | None = None) -> None:
     if name not in deps.state.read_apps_state().apps:
         raise AppNotFoundError(name)
     logger.info("app stop requested name=%s", name)
     started = deps.now()
     try:
         deps.app_unit.stop(name)
+        if on_accepted is not None:
+            on_accepted()
     finally:
         deps.run_dir.remove(name)
     status = deps.app_unit.status(name)

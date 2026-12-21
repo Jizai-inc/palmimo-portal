@@ -38,6 +38,11 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from palmimo_portal.core import apps as apps_core
+from palmimo_portal.core.apps_assets import (
+    DisplayAssetConversionError,
+    DisplayAssetsRequireV2Error,
+    DisplayCapacityError,
+)
 from palmimo_portal.core.apps_jobs import (
     AppsJobContext,
     PreparedInstall,
@@ -51,6 +56,7 @@ from palmimo_portal.core.apps_jobs import (
 )
 from palmimo_portal.core.apps_start import RUNNING_ACTIVE_STATES, AppRunningError, derive_run_status
 from palmimo_portal.core.legacy_official import is_retired_official
+from palmimo_portal.core.manifest import ManifestSchemaUnsupportedError, ManifestValidationError
 from palmimo_portal.core.public_catalog import (
     PublicAppChangedError,
     PublicAppInstalledError,
@@ -70,6 +76,7 @@ from palmimo_portal.ports import (
     AppsLockTimeoutError,
     AppsState,
     AppUnitPort,
+    DisplayBusyError,
     GitCommandError,
     PolkitDeniedError,
     StateStore,
@@ -91,6 +98,14 @@ _ADAPTER_ERROR_CODE = "sync_unit_uncontained"
 
 
 def _job_error_code(error: Exception) -> str | None:
+    if isinstance(error, ManifestSchemaUnsupportedError):
+        return error.code
+    if isinstance(error, (DisplayAssetConversionError, DisplayAssetsRequireV2Error, DisplayCapacityError)):
+        return error.code
+    if isinstance(error, DisplayBusyError):
+        return "display_busy"
+    if isinstance(error, ManifestValidationError):
+        return "manifest_invalid"
     if isinstance(error, PublicAppUnavailableError):
         return "public_app_unavailable"
     if isinstance(error, GitCommandError):
@@ -123,6 +138,8 @@ def _merge_job_record(current: AppRecord | None, job_record: AppRecord) -> AppRe
         broken_reason=job_record.broken_reason,
         manifest=job_record.manifest,
         requires_python=job_record.requires_python,
+        display_firmware=job_record.display_firmware,
+        display_assets_digest=job_record.display_assets_digest,
     )
 
 
@@ -215,9 +232,15 @@ class AppsJobRunner:
             try:
                 latest = self._state.read_apps_state()
                 try:
-                    _new_state, record = commit_install(self._ctx, latest, prepared, started, on_step)
-                    self._write_own_record(name, record)
-                    self._finish_registration(name)
+                    _new_state, record = commit_install(
+                        self._ctx,
+                        latest,
+                        prepared,
+                        started,
+                        on_step,
+                        on_registered=lambda registered: self._write_own_record(name, registered),
+                    )
+                    self._finish_registration(name, record)
                     finished = record.last_job or job
                     result["job"] = finished
                     logger.info(
@@ -341,7 +364,7 @@ class AppsJobRunner:
                             name, updated, clear_credential_for_host_owner=not is_public_source(updated)
                         ),
                     )
-                    self._finish_registration(name)
+                    self._finish_registration(name, record)
                     result["job"] = record.last_job or job
                 except Exception as error:
                     logger.warning(
@@ -408,7 +431,9 @@ class AppsJobRunner:
                     return replace(new_state, current_job=replace(job, step="cleanup"), current_job_app=name)
 
                 self._state.update_apps_state(unregister)
-                leftovers = purge_app_files(self._ctx, name, on_step=lambda step: self._advance(name, step))
+                leftovers = purge_app_files(
+                    self._ctx, name, on_step=lambda step: self._advance(name, step), record=original_record
+                )
                 files_detached = True
                 if leftovers:
                     cleanup_error = "could not remove " + ", ".join(leftovers)
@@ -428,6 +453,8 @@ class AppsJobRunner:
                         last_orphan_job_app=name,
                     )
                 )
+                if self._ctx.display_reconcile is not None:
+                    self._ctx.display_reconcile.retry_capacity_failures()
                 result["job"] = done
             except Exception as error:
                 logger.warning(
@@ -464,13 +491,21 @@ class AppsJobRunner:
         self._spawn(run, lock_cm)
         return result.get("job", job)
 
-    def _finish_registration(self, name: str) -> None:
+    def _finish_registration(self, name: str, record: AppRecord) -> None:
         """Keep job polling in progress until the unit's failure state has been handled."""
         try:
             self._app_unit.reset_failed(name)
         except (AdapterUnavailableError, PolkitDeniedError) as error:
             logger.warning("apps: could not reset failed unit name=%s: %s", name, error)
-        self._state.update_apps_state(lambda final: AppsState(apps=final.apps))
+
+        def finish(final: AppsState) -> AppsState:
+            registered = replace(final.apps[name], last_job=record.last_job)
+            return AppsState(apps={**final.apps, name: registered})
+
+        try:
+            self._state.update_apps_state(finish)
+        except OSError as error:
+            raise OSError(f"The app is installed, but job completion could not be recorded. {error}") from error
 
     def _write_own_record(self, name: str, record: AppRecord, *, clear_credential_for_host_owner: bool = False) -> None:
         """Merge ``record`` into a freshly re-read ledger, rather than writing back the

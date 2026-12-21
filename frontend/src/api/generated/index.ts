@@ -1,6 +1,7 @@
 export * from './apps/apps';
 export * from './auth/auth';
 export * from './catalog/catalog';
+export * from './display-assets/display-assets';
 export * from './platform/platform';
 export * from './secrets/secrets';
 export * from './ssh-keys/ssh-keys';

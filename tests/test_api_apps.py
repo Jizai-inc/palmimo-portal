@@ -16,7 +16,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from itertools import islice
 from pathlib import Path
@@ -33,23 +33,23 @@ from palmimo_portal.adapters.state import JsonFileStateStore
 from palmimo_portal.api.apps import _read_upload_bounded
 from palmimo_portal.api.errors import PortalError
 from palmimo_portal.core.app_data import APP_DATA_PLATFORM_VERSION, sweep_app_data
+from palmimo_portal.core.manifest import manifest_snapshot, parse_manifest
 from palmimo_portal.core.periodic import run_git_check_sweep
 from palmimo_portal.ports import (
     AppJob,
     AppRecord,
     AppSource,
     AppsState,
+    DisplayFirmwareNeed,
     GitCommandError,
     UnitStatus,
     UpdateJob,
     UpdateState,
 )
-from palmimo_portal.settings import Settings
+from palmimo_portal.settings import DEFAULT_REQUIRED_PLATFORM_VERSION, Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
-from tests.conftest import login_session
+from tests.conftest import CSRF_HEADERS, login_session
 
-
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 #: `_install_zip()`'s default name is `zip`-namespaced (design doc 3.9); the
 #: git-sourced constants below install from `https://example.com/repo`
@@ -112,7 +112,12 @@ async def test_read_upload_bounded_streams_the_body_to_a_file_on_disk_instead_of
 
 
 @pytest.fixture
-def settings(tmp_path: Path) -> Settings:
+def required_platform_version() -> int:
+    return DEFAULT_REQUIRED_PLATFORM_VERSION
+
+
+@pytest.fixture
+def settings(tmp_path: Path, required_platform_version: int) -> Settings:
     # apps_run_in_thread=False: runs install/update/delete jobs inline, so
     # assertions below can inspect the result deterministically without
     # waiting on (or racing) a background thread -- see AppsJobRunner.
@@ -122,6 +127,7 @@ def settings(tmp_path: Path) -> Settings:
     (current / "install.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     return Settings(
         allowed_hosts=frozenset({"testserver"}),
+        portal_dir=tmp_path / "portal",
         static_dir=tmp_path / "static-not-built",
         apps_dir=tmp_path / "apps",
         uv_cache_dir=tmp_path / "uv-cache",
@@ -130,7 +136,10 @@ def settings(tmp_path: Path) -> Settings:
         secrets_dir=tmp_path / "secrets",
         run_dir=tmp_path / "run",
         platform_dir=platform_dir,
+        required_platform_version=required_platform_version,
         apps_run_in_thread=False,
+        start_run_in_thread=False,
+        startup_run_in_thread=False,
     )
 
 
@@ -165,6 +174,39 @@ def _install_zip(client: TestClient, name: str = "palmimo-teleop") -> httpx.Resp
     return client.post(
         "/api/v1/apps/install", files={"file": ("app.zip", _zip_bytes(name), "application/zip")}, headers=CSRF_HEADERS
     )
+
+
+@pytest.mark.parametrize("need", [None, "none", "1", "2"])
+@pytest.mark.parametrize("motor_display", [False, True])
+def test_app_list_and_detail_report_display_requirements(
+    client: TestClient, adapters: FakeAdapterBundle, need: DisplayFirmwareNeed | None, motor_display: bool
+) -> None:
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    state = adapters.state.read_apps_state()
+    source = 'schema = 2\nname = "palmimo-teleop"\ndescription = "d"\ncommand = ["run"]\n'
+    if motor_display:
+        source += 'devices = ["motor_display"]\n'
+    if need == "2":
+        source += (
+            '[assets.wave]\nfile = "wave.json"\ndescription = "Wave"\n'
+            '[assets.blink]\nfile = "blink.gif"\ndescription = "Blink"\n'
+        )
+    manifest = parse_manifest(source)
+    record = replace(state.apps[ZIP_TELEOP_ID], display_firmware=need, manifest=manifest_snapshot(manifest))
+    adapters.state.write_apps_state(replace(state, apps={ZIP_TELEOP_ID: record}))
+
+    listed = client.get("/api/v1/apps")
+    detail = client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}")
+
+    assert listed.status_code == detail.status_code == 200
+    for payload in (listed.json()["apps"][0], detail.json()):
+        assert payload["display_firmware"] == need
+        assert payload["display_firmware_managed"] is (motor_display and need in {"1", "2"})
+        assert payload["display_assets"] == (
+            {"state": "verified", "kind": None, "reason": None} if need == "2" else None
+        )
+        assert payload["display_asset_names"] == (["blink", "wave"] if need == "2" else [])
 
 
 def _zip_bytes_with_two_manifests() -> bytes:
@@ -268,6 +310,7 @@ def test_list_apps_shows_a_deleting_row_after_the_ledger_entry_is_removed(
                 "step": "cleanup",
                 "error": None,
                 "error_code": None,
+                "warning": None,
                 "started_at": 1,
                 "finished_at": None,
                 "lock_generated": False,
@@ -289,6 +332,10 @@ def test_list_apps_shows_a_deleting_row_after_the_ledger_entry_is_removed(
             "reason": None,
             "url": None,
             "missing_env": [],
+            "display_firmware": None,
+            "display_firmware_managed": False,
+            "display_assets": None,
+            "display_asset_names": [],
         }
     ]
 
@@ -978,7 +1025,8 @@ def test_start_returns_202_and_starts_the_unit_once_prechecks_pass(
     response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", headers=CSRF_HEADERS)
 
     assert response.status_code == 202
-    assert response.json() == {"status": "activating"}
+    assert response.json()["job"]["kind"] == "start"
+    assert response.json()["job"]["state"] == "done"
     assert adapters.app_unit.start_calls == [ZIP_TELEOP_ID]
 
 
@@ -1000,7 +1048,7 @@ def test_start_returns_409_app_running_naming_the_already_active_app(
     assert body["params"]["running"] == "zip.palmimo-other"
 
 
-def test_start_returns_503_polkit_denied_when_systemd_refuses(
+def test_start_job_records_polkit_denied_when_systemd_refuses(
     client: TestClient, adapters: FakeAdapterBundle, settings: Settings
 ) -> None:
     from palmimo_portal.ports import PolkitDeniedError
@@ -1012,13 +1060,12 @@ def test_start_returns_503_polkit_denied_when_systemd_refuses(
 
     response = client.post("/api/v1/apps/zip.palmimo-teleop/start", headers=CSRF_HEADERS)
 
-    # Distinguishing this from a generic 503 backend failure is the point of the code, not
-    # any wording it carries.
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "polkit_denied"
+    assert response.status_code == 202
+    assert response.json()["job"]["state"] == "failed"
+    assert response.json()["job"]["error_code"] == "polkit_denied"
 
 
-def test_start_returns_500_start_failed_with_journal_tail_on_unexpected_unit_error(
+def test_start_job_records_start_failed_with_journal_on_unexpected_unit_error(
     client: TestClient, adapters: FakeAdapterBundle, settings: Settings
 ) -> None:
     from palmimo_portal.ports import JournalEntry
@@ -1033,10 +1080,11 @@ def test_start_returns_500_start_failed_with_journal_tail_on_unexpected_unit_err
 
     response = client.post("/api/v1/apps/zip.palmimo-teleop/start", headers=CSRF_HEADERS)
 
-    assert response.status_code == 500
-    body = response.json()["error"]
-    assert body["code"] == "start_failed"
-    assert body["params"]["journal_tail"] == ["boom"]
+    assert response.status_code == 202
+    body = response.json()["job"]
+    assert body["state"] == "failed"
+    assert body["error_code"] == "start_failed"
+    assert "boom" in body["error"]
 
 
 def test_start_failed_journal_tail_masks_a_registered_secret_value(
@@ -1055,8 +1103,9 @@ def test_start_failed_journal_tail_masks_a_registered_secret_value(
 
     response = client.post("/api/v1/apps/zip.palmimo-teleop/start", headers=CSRF_HEADERS)
 
-    assert response.status_code == 500
-    [line] = response.json()["error"]["params"]["journal_tail"]
+    assert response.status_code == 202
+    assert response.json()["job"]["error_code"] == "start_failed"
+    line = response.json()["job"]["error"]
     assert "sk-supersecret" not in line
     assert "***" in line
 
@@ -1584,6 +1633,196 @@ def test_deprecated_autostart_enable_keeps_at_most_one_app_on(client: TestClient
     assert (apps["zip.app-a"].autostart, apps["zip.app-b"].autostart) == (False, True)
 
 
+@pytest.mark.usefixtures("directory_app_data")
+@pytest.mark.parametrize("data_becomes_unavailable", [False, True])
+def test_start_job_exposes_firmware_progress_and_blocks_power_until_finished(
+    client: TestClient,
+    app: FastAPI,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    data_becomes_unavailable: bool,
+) -> None:
+    from palmimo_portal.core.apps_start_job import StartJobRunner
+    from palmimo_portal.ports import DisplayFirmwareResult
+
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    _install_zip(client)
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    data.parent.mkdir()
+    record = adapters.state.read_apps_state().apps[ZIP_TELEOP_ID]
+    assert record.manifest is not None
+    record = replace(record, manifest={**record.manifest, "devices": ["motor_display"]})
+    adapters.state.write_apps_state(AppsState(apps={ZIP_TELEOP_ID: record}))
+    adapters.app_environment.display_firmware_need = "2"
+    entered, release = threading.Event(), threading.Event()
+
+    def ensure() -> DisplayFirmwareResult:
+        entered.set()
+        assert release.wait(5)
+        return DisplayFirmwareResult("absent")
+
+    monkeypatch.setattr(adapters.platform, "ensure_display_firmware", ensure)
+    runner = StartJobRunner(app.state.start_deps)
+    app.state.start_job_runner = runner
+    response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", headers=CSRF_HEADERS)
+    try:
+        assert response.status_code == 202
+        assert entered.wait(2)
+        assert data.is_dir()
+        if data_becomes_unavailable:
+            data.rmdir()
+            data.touch()
+        job_id = response.json()["job"]["id"]
+        job = client.get(f"/api/v1/apps/jobs/{job_id}").json()
+        assert job["kind"] == "start" and job["step"] == "firmware" and job["state"] == "running"
+        assert client.get("/api/v1/apps").json()["apps"][0]["status"] == "starting"
+        for operation in ("reboot", "shutdown"):
+            result = client.post(f"/api/v1/system/{operation}", headers=CSRF_HEADERS)
+            assert result.status_code == 409
+            assert result.json()["error"]["code"] == "platform_update_in_progress"
+        assert client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/stop", headers=CSRF_HEADERS).status_code == 409
+    finally:
+        release.set()
+        deadline = time.monotonic() + 3
+        while runner.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert not runner.is_alive()
+    job = client.get(f"/api/v1/apps/jobs/{job_id}").json()
+    if data_becomes_unavailable:
+        assert job["state"] == "failed" and job["error_code"] == "app_data_unavailable"
+        assert not adapters.app_unit.start_calls
+    else:
+        assert job["state"] == "done" and job["warning"] == "absent"
+        assert data.is_dir()
+    assert client.post("/api/v1/system/reboot", headers=CSRF_HEADERS).status_code == 200
+
+
+def test_start_refuses_data_repair_failure_before_releasing_display(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from palmimo_portal.core.apps_start_job import StartJobRunner
+
+    _join_app_data_sweep()
+    client = _authenticated_client(client, adapters)
+    _install_zip(client)
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    record = adapters.state.read_apps_state().apps[ZIP_TELEOP_ID]
+    assert record.manifest is not None
+    record = replace(record, manifest={**record.manifest, "devices": ["motor_display"]})
+    adapters.state.write_apps_state(AppsState(apps={ZIP_TELEOP_ID: record}))
+    adapters.app_environment.display_firmware_need = "1"
+    released: list[list[str]] = []
+    app.state.start_job_runner = StartJobRunner(
+        replace(app.state.start_deps, before_start=released.append), run_in_thread=False
+    )
+    firmware_requests = list(adapters.platform.desire_display_firmware_calls)
+    firmware_checks = adapters.platform.display_firmware_calls
+
+    def prepare(path: Path, *, repair: bool) -> None:
+        if repair:
+            raise PermissionError(errno.EPERM, "permission denied", path)
+
+    monkeypatch.setattr(app.state.apps_job_context.app_data_port, "prepare", prepare)
+    response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", headers=CSRF_HEADERS)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "app_data_unavailable"
+    assert not released
+    assert adapters.platform.desire_display_firmware_calls == firmware_requests
+    assert adapters.platform.display_firmware_calls == firmware_checks
+    assert not adapters.app_unit.start_calls
+    assert adapters.state.read_apps_state().apps[ZIP_TELEOP_ID].last_job == record.last_job
+
+
+@pytest.mark.parametrize("endpoint", ["preview", "install"])
+def test_unsupported_manifest_schema_is_reported_to_api_clients(
+    client: TestClient, adapters: FakeAdapterBundle, endpoint: str
+) -> None:
+    client = _authenticated_client(client, adapters)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("palmimo.toml", 'schema = 3\nname = "palmimo-teleop"\ndescription = "d"\ncommand = ["run"]\n')
+        archive.writestr("pyproject.toml", "[project]\nname='app'\nversion='0'\n")
+
+    response = client.post(
+        f"/api/v1/apps/{endpoint}", files={"file": ("app.zip", buffer.getvalue())}, headers=CSRF_HEADERS
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "manifest_schema_unsupported"
+
+
+def test_update_job_reports_unsupported_manifest_schema(client: TestClient, adapters: FakeAdapterBundle) -> None:
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    state = adapters.state.read_apps_state()
+    record = state.apps[ZIP_TELEOP_ID]
+    record = replace(
+        record, source=replace(record.source, type="git", url="https://example.com/repo", ref="main", ref_kind="branch")
+    )
+    adapters.state.write_apps_state(replace(state, apps={ZIP_TELEOP_ID: record}))
+
+    def seed(dest: Path, url: str, ref: str, ref_kind: str) -> None:
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "palmimo.toml").write_text('schema=3\nname="palmimo-teleop"\ndescription="d"\ncommand=["run"]\n')
+        (dest / "pyproject.toml").write_text("[project]\nname='app'\nversion='0'\n")
+
+    adapters.git.on_clone = seed
+    response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/update", headers=CSRF_HEADERS)
+
+    assert response.status_code == 202
+    assert response.json()["job"]["state"] == "failed"
+    assert response.json()["job"]["error_code"] == "manifest_schema_unsupported"
+
+
+@pytest.mark.parametrize("suffix", ["json", "png", "jpg", "gif"])
+@pytest.mark.parametrize("condition", ["valid", "missing", "symlink", "parent-symlink", "oversized", "undeclared"])
+def test_app_asset_source_serves_only_bounded_declared_regular_files(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, suffix: str, condition: str
+) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    state = adapters.state.read_apps_state()
+    manifest = parse_manifest(
+        'schema = 2\nname = "palmimo-teleop"\ndescription = "d"\ncommand = ["run"]\n'
+        f'[assets.wave]\nfile = "faces/wave.{suffix}"\ndescription = "Wave"\n'
+    )
+    record = replace(state.apps[ZIP_TELEOP_ID], manifest=manifest_snapshot(manifest))
+    adapters.state.write_apps_state(replace(state, apps={ZIP_TELEOP_ID: record}))
+    project = settings.apps_dir / ZIP_TELEOP_ID
+    faces = project / "faces"
+    faces.mkdir()
+    asset = faces / f"wave.{suffix}"
+    content = b'{"v":"test"}' if suffix == "json" else b"image"
+    outside = settings.apps_dir / f"outside.{suffix}"
+    outside.write_bytes(content)
+    if condition == "parent-symlink":
+        faces.rmdir()
+        faces.symlink_to(settings.apps_dir, target_is_directory=True)
+        (settings.apps_dir / asset.name).write_bytes(content)
+    elif condition == "symlink":
+        asset.symlink_to(outside)
+    elif condition != "missing":
+        asset.write_bytes(b"x" * (16 * 1024 * 1024 + 1) if condition == "oversized" else content)
+    app.state.apps_job_context.app_environment = AppEnvironment()
+    name = "unknown" if condition == "undeclared" else "wave"
+
+    response = client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}/assets/{name}/source")
+
+    assert response.status_code == (200 if condition == "valid" else 404)
+    if condition == "valid":
+        assert response.content == content
+        assert (
+            response.headers["content-type"]
+            == {"json": "application/json", "png": "image/png", "jpg": "image/jpeg", "gif": "image/gif"}[suffix]
+        )
+
+
 def _set_platform_version(adapters: FakeAdapterBundle, version: int) -> None:
     installed = adapters.platform.installed
     assert installed is not None
@@ -1591,6 +1830,7 @@ def _set_platform_version(adapters: FakeAdapterBundle, version: int) -> None:
 
 
 @pytest.mark.usefixtures("directory_app_data")
+@pytest.mark.parametrize("required_platform_version", [APP_DATA_PLATFORM_VERSION - 1])
 @pytest.mark.parametrize("initial", ["missing", "wrong_mode", "old_platform", "symlink", "wrong_owner", "file"])
 def test_start_prepares_app_data_on_supported_platforms(
     client: TestClient, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch, initial: str
@@ -1724,6 +1964,24 @@ def test_startup_sweeps_preserve_installed_apps_when_the_first_ledger_read_fails
     assert ZIP_TELEOP_ID in store.read_apps_state().apps
 
 
+@pytest.mark.usefixtures("directory_app_data")
+def test_asset_data_sweep_skips_registered_apps_without_locking(
+    app: FastAPI, client: TestClient, adapters: FakeAdapterBundle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _join_app_data_sweep()
+    _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    data = settings.app_data_dir / ZIP_TELEOP_ID
+    data.mkdir(parents=True)
+
+    def unexpected_lock() -> AbstractContextManager[None]:
+        pytest.fail("Registered app data must not acquire apps.lock")
+
+    monkeypatch.setattr(adapters.state, "lock_apps", unexpected_lock)
+    sweep_app_data(app.state.apps_job_context)
+    assert data.is_dir()
+
+
 def test_fake_reset_preserves_files_at_configured_app_data_paths(
     client: TestClient, adapters: FakeAdapterBundle, settings: Settings
 ) -> None:
@@ -1753,7 +2011,6 @@ def test_app_data_precheck_requires_a_writable_root_when_app_directory_is_missin
     client = _authenticated_client(client, adapters)
     assert _install_zip(client).json()["job"]["state"] == "done"
     _touch_venv(settings, ZIP_TELEOP_ID)
-    _set_platform_version(adapters, APP_DATA_PLATFORM_VERSION)
     if root != "missing":
         settings.app_data_dir.mkdir(mode=0o555 if root == "read_only" else 0o755)
     try:
@@ -1770,6 +2027,7 @@ def test_app_data_precheck_requires_a_writable_root_when_app_directory_is_missin
 
 @pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("operation", ["delete", "reset", "startup", "reinstall"])
+@pytest.mark.parametrize("required_platform_version", [APP_DATA_PLATFORM_VERSION - 1])
 @pytest.mark.parametrize("version, provisioned", [(14, True), (13, True), (13, False)])
 def test_app_data_cleanup_respects_platform_version(
     app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, operation: str, version: int, provisioned: bool
@@ -2062,7 +2320,6 @@ def test_reinstall_requires_stale_data_to_be_moved_out_of_the_app_data_root(
 ) -> None:
     _join_app_data_sweep()
     client = _authenticated_client(client, adapters)
-    _set_platform_version(adapters, 14)
     data = settings.app_data_dir / ZIP_TELEOP_ID
     data.mkdir(parents=True)
     if stage == "purge":
@@ -2470,7 +2727,6 @@ def test_app_data_cleanup_preserves_symlink_root_targets(
             _authenticated_client(client, adapters)
             if operation == "delete":
                 assert _install_zip(client).json()["job"]["state"] == "done"
-            _set_platform_version(adapters, 14)
             link_root()
             if operation == "reset":
                 response = client.post("/api/v1/apps/reset", headers=CSRF_HEADERS)
@@ -2557,7 +2813,6 @@ def test_start_does_not_prepare_app_data_through_a_symlink_root(
     _authenticated_client(client, adapters)
     assert _install_zip(client).json()["job"]["state"] == "done"
     _touch_venv(settings, ZIP_TELEOP_ID)
-    _set_platform_version(adapters, 14)
     external = tmp_path / "external"
     external.mkdir()
     settings.app_data_dir.symlink_to(external, target_is_directory=True)

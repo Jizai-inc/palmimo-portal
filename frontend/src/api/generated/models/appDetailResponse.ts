@@ -5,12 +5,14 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AppDetailResponseBindings } from './appDetailResponseBindings';
+import type { AppDetailResponseDisplayFirmware } from './appDetailResponseDisplayFirmware';
 import type { AppDetailResponseParams } from './appDetailResponseParams';
 import type { AppDetailResponseStatus } from './appDetailResponseStatus';
 import type { AppDetailResponseTranslations } from './appDetailResponseTranslations';
 import type { AppJobInfo } from './appJobInfo';
 import type { AppManifestInfo } from './appManifestInfo';
 import type { AppSourceInfo } from './appSourceInfo';
+import type { DisplayAssetsInfo } from './displayAssetsInfo';
 import type { EnvSpecInfo } from './envSpecInfo';
 import type { PublicUpdateSourceInfo } from './publicUpdateSourceInfo';
 
@@ -20,6 +22,10 @@ export interface AppDetailResponse {
   broken_reason: string | null;
   description: string;
   devices: string[];
+  display_asset_names?: string[];
+  display_assets?: DisplayAssetsInfo | null;
+  display_firmware?: AppDetailResponseDisplayFirmware;
+  display_firmware_managed?: boolean;
   env: EnvSpecInfo[];
   exit_code?: number | null;
   id: string;

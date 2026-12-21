@@ -235,6 +235,44 @@
             "title": "Devices",
             "type": "array"
           },
+          "display_asset_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Display Asset Names",
+            "type": "array"
+          },
+          "display_assets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisplayAssetsInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display_firmware": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1",
+                  "2",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Firmware"
+          },
+          "display_firmware_managed": {
+            "default": false,
+            "title": "Display Firmware Managed",
+            "type": "boolean"
+          },
           "env": {
             "items": {
               "$ref": "#/components/schemas/EnvSpecInfo"
@@ -539,6 +577,17 @@
               }
             ],
             "title": "Step"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
           }
         },
         "required": [
@@ -745,6 +794,44 @@
           },
           "credential_rejected": {
             "title": "Credential Rejected",
+            "type": "boolean"
+          },
+          "display_asset_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Display Asset Names",
+            "type": "array"
+          },
+          "display_assets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisplayAssetsInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display_firmware": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1",
+                  "2",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Firmware"
+          },
+          "display_firmware_managed": {
+            "default": false,
+            "title": "Display Firmware Managed",
             "type": "boolean"
           },
           "exit_code": {
@@ -1111,6 +1198,186 @@
         "title": "DefaultAppResponse",
         "type": "object"
       },
+      "DisplayAssetCapacity": {
+        "properties": {
+          "apps_no_longer_fit": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Apps No Longer Fit",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "short_by": {
+            "title": "Short By",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "short_by",
+          "apps_no_longer_fit"
+        ],
+        "title": "DisplayAssetCapacity",
+        "type": "object"
+      },
+      "DisplayAssetMessage": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "DisplayAssetMessage",
+        "type": "object"
+      },
+      "DisplayAssetPreviewResponse": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/DisplayAssetCapacity"
+          },
+          "crc32": {
+            "title": "Crc32",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "vector",
+              "image",
+              "gif"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "params_lost": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Params Lost",
+            "type": "array"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/DisplayAssetMessage"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "token",
+          "kind",
+          "bytes",
+          "crc32",
+          "warnings",
+          "params_lost",
+          "capacity"
+        ],
+        "title": "DisplayAssetPreviewResponse",
+        "type": "object"
+      },
+      "DisplayAssetPutRequest": {
+        "properties": {
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "DisplayAssetPutRequest",
+        "type": "object"
+      },
+      "DisplayAssetSavedResponse": {
+        "properties": {
+          "sync": {
+            "$ref": "#/components/schemas/DisplaySyncResult"
+          }
+        },
+        "required": [
+          "sync"
+        ],
+        "title": "DisplayAssetSavedResponse",
+        "type": "object"
+      },
+      "DisplayAssetsInfo": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "conversion",
+                  "missing",
+                  "capacity"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "verified",
+              "pending",
+              "unfixable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "kind",
+          "reason"
+        ],
+        "title": "DisplayAssetsInfo",
+        "type": "object"
+      },
       "DisplayFirmwareResult": {
         "properties": {
           "after": {
@@ -1163,6 +1430,7 @@
               "current",
               "absent",
               "undeclared",
+              "undesired",
               "skipped",
               "busy",
               "failed",
@@ -1197,6 +1465,7 @@
               "current",
               "absent",
               "undeclared",
+              "undesired",
               "skipped",
               "busy",
               "failed",
@@ -1210,6 +1479,132 @@
           "last_result"
         ],
         "title": "DisplayFirmwareState",
+        "type": "object"
+      },
+      "DisplayReconcileAppInfo": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DisplayReconcileAppInfo",
+        "type": "object"
+      },
+      "DisplayReconcileInfo": {
+        "properties": {
+          "failed_apps": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DisplayReconcileAppInfo"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Apps"
+          },
+          "failure_count": {
+            "default": 0,
+            "title": "Failure Count",
+            "type": "integer"
+          },
+          "running": {
+            "default": false,
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "title": "DisplayReconcileInfo",
+        "type": "object"
+      },
+      "DisplaySyncInfo": {
+        "properties": {
+          "pending": {
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pending",
+          "running",
+          "reason"
+        ],
+        "title": "DisplaySyncInfo",
+        "type": "object"
+      },
+      "DisplaySyncResult": {
+        "description": "put and deleted contain asset IDs in <owner>/<name> form.",
+        "properties": {
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "put": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Put",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "result": {
+            "enum": [
+              "synced",
+              "busy",
+              "skipped",
+              "failed"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "put",
+          "deleted",
+          "reason"
+        ],
+        "title": "DisplaySyncResult",
         "type": "object"
       },
       "EnvSpecInfo": {
@@ -1944,6 +2339,21 @@
             "default": false,
             "title": "Display Firmware Available",
             "type": "boolean"
+          },
+          "display_firmware_desired": {
+            "anyOf": [
+              {
+                "enum": [
+                  1,
+                  2
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Firmware Desired"
           },
           "installed_at": {
             "anyOf": [
@@ -2688,18 +3098,115 @@
         "title": "SsidRequest",
         "type": "object"
       },
-      "StartResponse": {
+      "StandardAssetInfo": {
         "properties": {
-          "status": {
-            "const": "activating",
-            "title": "Status",
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "default_bytes": {
+            "title": "Default Bytes",
+            "type": "integer"
+          },
+          "default_kind": {
+            "enum": [
+              "vector",
+              "image",
+              "gif"
+            ],
+            "title": "Default Kind",
             "type": "string"
+          },
+          "default_params": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Default Params",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "kind": {
+            "enum": [
+              "vector",
+              "image",
+              "gif"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "overridden": {
+            "title": "Overridden",
+            "type": "boolean"
+          },
+          "params": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Params",
+            "type": "array"
+          },
+          "translations": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Translations",
+            "type": "object"
           }
         },
         "required": [
-          "status"
+          "name",
+          "description",
+          "translations",
+          "overridden",
+          "kind",
+          "default_kind",
+          "bytes",
+          "default_bytes",
+          "params",
+          "default_params"
         ],
-        "title": "StartResponse",
+        "title": "StandardAssetInfo",
+        "type": "object"
+      },
+      "StandardAssetsResponse": {
+        "properties": {
+          "orphan_overrides": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Orphan Overrides",
+            "type": "array"
+          },
+          "standard": {
+            "items": {
+              "$ref": "#/components/schemas/StandardAssetInfo"
+            },
+            "title": "Standard",
+            "type": "array"
+          }
+        },
+        "required": [
+          "standard",
+          "orphan_overrides"
+        ],
+        "title": "StandardAssetsResponse",
         "type": "object"
       },
       "StatusResponse": {
@@ -2751,6 +3258,12 @@
           "disk_free_bytes": {
             "title": "Disk Free Bytes",
             "type": "integer"
+          },
+          "display_reconcile": {
+            "$ref": "#/components/schemas/DisplayReconcileInfo"
+          },
+          "display_sync": {
+            "$ref": "#/components/schemas/DisplaySyncInfo"
           },
           "hostname": {
             "title": "Hostname",
@@ -4284,6 +4797,57 @@
         ]
       }
     },
+    "/api/v1/apps/{name}/assets/{asset_name}/source": {
+      "get": {
+        "description": "Return a declared original up to 16 MiB, rejecting symlinks and missing sources with 404.",
+        "operationId": "get_app_asset_source_api_v1_apps__name__assets__asset_name__source_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_name",
+            "required": true,
+            "schema": {
+              "title": "Asset Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {},
+              "image/gif": {},
+              "image/jpeg": {},
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Asset Source",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/v1/apps/{name}/autostart": {
       "put": {
         "description": "Deprecated: use ``PUT /apps/default``. Enabling makes ``name`` the default app; disabling turns only its own flag off.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 ``app_broken`` when enabling a\n        broken app; 409 ``app_job_in_progress`` while an\n        install/update/delete job targets this app.",
@@ -4681,7 +5245,7 @@
     },
     "/api/v1/apps/{name}/start": {
       "post": {
-        "description": "Run the prechecks, prepare persistent app data if supported, and start ``name``.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 for every precheck refusal\n        (``app_busy``, ``display_recovery_pending``, ``app_running``, ``manifest_invalid``,\n        ``env_unbound``, ``params_missing``, ``params_invalid``,\n        ``venv_missing``, ``platform_not_ready``, ``app_data_unavailable``); 503 ``polkit_denied``\n        if systemd itself refuses the ``set-property``/``start`` verb;\n        500 ``start_failed`` (with a ``journal_tail``) for any other\n        error the unit start itself raises.",
+        "description": "Accept a start job after synchronous prechecks and display release.\n\nFailures after acceptance are recorded on the job.\n\nRaises:\n    PortalError: 404 ``app_not_found``; 409 for precheck refusals\n        (``app_busy``, ``app_job_in_progress``, ``display_recovery_pending``,\n        ``app_running``, ``manifest_invalid``, ``env_unbound``, ``params_missing``,\n        ``params_invalid``, ``venv_missing``, ``platform_not_ready``,\n        ``app_data_unavailable``, ``display_assets_pending``,\n        ``display_assets_unavailable``).",
         "operationId": "start_app_endpoint_api_v1_apps__name__start_post",
         "parameters": [
           {
@@ -4699,7 +5263,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StartResponse"
+                  "$ref": "#/components/schemas/AppJobAcceptedResponse"
                 }
               }
             },
@@ -5057,6 +5621,261 @@
         "summary": "Get Public Catalog",
         "tags": [
           "catalog"
+        ]
+      }
+    },
+    "/api/v1/display-assets/standard": {
+      "get": {
+        "description": "Include uncatalogued system assets and orphan overrides; translations are selected by the client.",
+        "operationId": "list_standard_assets_api_v1_display_assets_standard_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardAssetsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Standard Assets",
+        "tags": [
+          "display-assets"
+        ]
+      }
+    },
+    "/api/v1/display-assets/standard/{name}": {
+      "delete": {
+        "description": "Reset standard overrides, including names removed from the current bundle.",
+        "operationId": "delete_standard_asset_api_v1_display_assets_standard__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayAssetSavedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Standard Asset",
+        "tags": [
+          "display-assets"
+        ]
+      },
+      "put": {
+        "description": "Recheck capacity before saving; a busy sync leaves the override saved for a later retry.",
+        "operationId": "put_standard_asset_api_v1_display_assets_standard__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisplayAssetPutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayAssetSavedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Standard Asset",
+        "tags": [
+          "display-assets"
+        ]
+      }
+    },
+    "/api/v1/display-assets/standard/{name}/preview": {
+      "post": {
+        "description": "Accept up to 16 MiB; preview tokens are bound to the asset name and expire after ten minutes.",
+        "operationId": "preview_standard_asset_api_v1_display_assets_standard__name__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayAssetPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Standard Asset",
+        "tags": [
+          "display-assets"
+        ]
+      }
+    },
+    "/api/v1/display-assets/standard/{name}/source": {
+      "get": {
+        "description": "Read the selected original up to 16 MiB, without privileged tools or locks; missing originals return 404.",
+        "operationId": "get_standard_asset_source_api_v1_display_assets_standard__name__source_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "enum": [
+                "default",
+                "override"
+              ],
+              "title": "Variant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {},
+              "image/gif": {},
+              "image/jpeg": {},
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Standard Asset Source",
+        "tags": [
+          "display-assets"
+        ]
+      }
+    },
+    "/api/v1/display-assets/sync": {
+      "post": {
+        "description": "Wait for synchronization, up to the tool's 300-second budget.",
+        "operationId": "sync_display_assets_api_v1_display_assets_sync_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplaySyncResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Sync Display Assets",
+        "tags": [
+          "display-assets"
         ]
       }
     },

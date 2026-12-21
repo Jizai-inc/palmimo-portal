@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from palmimo_portal.adapters.static_asset import (
@@ -42,8 +42,15 @@ from palmimo_portal.adapters.static_asset import (
     verify_checksum,
 )
 from palmimo_portal.ports import (
+    DisplayAssetsStatus,
+    DisplayBusyError,
+    DisplayDesireResult,
     DisplayFirmwareResult,
+    DisplayFirmwareSelection,
     DisplayFirmwareState,
+    DisplayProtocol,
+    DisplaySyncResult,
+    DisplayToolError,
     PlatformBundleFetchError,
     PlatformCommandError,
     PlatformInstalled,
@@ -144,6 +151,109 @@ class SudoPlatformPort(PlatformPort):
     boot_id_path: Path = Path("/proc/sys/kernel/random/boot_id")
     display_firmware_tool: Path = Path("/usr/local/libexec/palmimo/palmimo-display-firmware")
     display_firmware_state_path: Path = Path("/var/lib/palmimo/display-firmware/state.json")
+
+    display_firmware_selection_path: Path = Path("/var/lib/palmimo/display-firmware/desired.json")
+
+    def read_display_firmware_selection(self) -> DisplayFirmwareSelection | None:
+        try:
+            payload = json.loads(self.display_firmware_selection_path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(payload, dict)
+                or type(payload.get("schema")) is not int
+                or payload["schema"] != 1
+                or type(payload.get("protocol")) is not int
+                or payload["protocol"] not in (1, 2)
+                or payload.get("by") not in ("app-start", "initial")
+            ):
+                return None
+            return DisplayFirmwareSelection(payload["protocol"], payload["by"])
+        except (OSError, ValueError):
+            return None
+
+    def desire_display_firmware(
+        self, protocol: DisplayProtocol, by: Literal["app-start", "initial"]
+    ) -> DisplayDesireResult:
+        payload = self._display_command(["desire", str(protocol), "--by", by], timeout=10)
+        if (
+            type(payload.get("protocol")) is not int
+            or payload["protocol"] not in (1, 2)
+            or type(payload.get("changed")) is not bool
+        ):
+            raise PlatformCommandError("display_firmware", "invalid desire result")
+        return DisplayDesireResult(payload["protocol"], payload["changed"])
+
+    def sync_display_assets(self, app_id: str | None) -> DisplaySyncResult:
+        arguments = ["assets", "sync"]
+        if app_id is not None:
+            arguments += ["--app", app_id]
+        payload = self._display_command(arguments, timeout=300, sync=True)
+        try:
+            return DisplaySyncResult.from_payload(payload)
+        except ValueError as error:
+            raise PlatformCommandError("display_assets", str(error)) from error
+
+    def replace_display_assets(self, app_id: str, directory: Path) -> str:
+        payload = self._display_save(["assets", "replace"], app_id, str(directory))
+        digest = payload.get("digest")
+        if not isinstance(digest, str) or not digest:
+            raise PlatformCommandError("display_assets", "invalid replacement digest")
+        return digest
+
+    def uninstall_display_assets(self, app_id: str) -> None:
+        self._display_save(["assets", "uninstall"], app_id)
+
+    def override_display_asset(self, name: str, bin_path: Path | None) -> None:
+        arguments = [name, str(bin_path)] if bin_path is not None else ["--reset", name]
+        self._display_save(["assets", "override", *arguments])
+
+    def display_assets_status(self) -> DisplayAssetsStatus:
+        payload = self._display_command(["assets", "status"], timeout=150)
+        try:
+            return DisplayAssetsStatus.from_payload(payload)
+        except ValueError as error:
+            raise PlatformCommandError("display_assets", str(error)) from error
+
+    def _display_save(self, arguments: list[str], *operands: str) -> dict[str, Any]:
+        payload = self._display_command(arguments, timeout=150, operands=operands)
+        if payload.get("ok") is not True:
+            raise PlatformCommandError("display_assets", "invalid save result")
+        return payload
+
+    def _display_command(
+        self, arguments: list[str], *, timeout: int, sync: bool = False, operands: tuple[str, ...] = ()
+    ) -> dict[str, Any]:
+        command = [str(self.display_firmware_tool), *arguments, "--json"]
+        if operands:
+            command.extend(("--", *operands))
+        process = self._run(
+            "display_assets",
+            command,
+            command_timeout=timeout,
+            subprocess_timeout=timeout + 60,
+            success_codes=(0, 1, 75),
+        )
+        try:
+            if len(process.stdout.strip().splitlines()) != 1:
+                raise ValueError("expected one JSON line")
+            payload = json.loads(process.stdout)
+            if not isinstance(payload, dict):
+                raise ValueError("expected JSON object")
+        except (ValueError, TypeError) as error:
+            tail = (process.stderr or "").strip()[-500:]
+            detail = f"invalid tool output: {error}"
+            raise PlatformCommandError("display_assets", f"{detail}; {tail}" if tail else detail) from error
+        if not sync:
+            reason = payload.get("reason")
+            if process.returncode == 75:
+                raise DisplayBusyError(reason)
+            if process.returncode == 1 or payload.get("ok") is False:
+                shortage = payload.get("short_by")
+                if not isinstance(reason, str) or (
+                    shortage is not None and (type(shortage) is not int or shortage < 0)
+                ):
+                    raise PlatformCommandError("display_assets", "invalid tool failure")
+                raise DisplayToolError(reason, shortage)
+        return payload
 
     def read_boot_id(self) -> str | None:
         try:
@@ -254,8 +364,8 @@ class SudoPlatformPort(PlatformPort):
         # subprocess-level timeout below, which exists only to catch `timeout`/`sudo` itself hanging.
         full_argv = [self.sudo_bin, "-n", "timeout", "-k", "5", str(int(command_timeout)), *argv]
         options: dict[str, Any] = {"capture_output": True, "text": True, "timeout": subprocess_timeout}
-        if step == "display_firmware":
-            options["on_stderr"] = lambda line: logger.info("display-firmware: %s", line)
+        if step in {"display_firmware", "display_assets"}:
+            options["on_stderr"] = lambda line: logger.info("%s: %s", step.replace("_", "-"), line)
         try:
             result = self.runner(full_argv, **options)  # type: ignore[operator]
         except subprocess.TimeoutExpired as error:

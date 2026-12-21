@@ -10,6 +10,7 @@ from palmimo_portal.api.apps import ManifestPreviewResponse
 from palmimo_portal.core.app_translations import parse_translations
 from palmimo_portal.core.apps_jobs import _read_manifest
 from palmimo_portal.core.manifest import manifest_snapshot, parse_manifest, resolve_command
+from palmimo_portal.ports import InvalidManifestSourceError
 
 
 MANIFEST = 'schema=1\nname="sample"\ndescription="Original"\ncommand=["run", "{port}"]\n[params.port]\ntype="int"\ndefault=8000\ndescription="Port"\n'
@@ -98,3 +99,14 @@ def test_asset_translations_remain_display_only_after_include_expansion(tmp_path
 def test_translation_parser_accepts_bounded_tag_keys(tag: str, valid: bool) -> None:
     key = f"tags.{tag}"
     assert parse_translations({"ja": {key: "Translated"}}) == {"ja": {key: "Translated"} if valid else {}}
+
+
+def test_manifest_symlink_is_rejected(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    target = tmp_path / "other.toml"
+    target.write_text(MANIFEST)
+    (project / "palmimo.toml").symlink_to(target)
+
+    with pytest.raises(InvalidManifestSourceError, match=r"palmimo\.toml not found"):
+        _read_manifest(project, app_environment=AppEnvironment(), source_root=project)

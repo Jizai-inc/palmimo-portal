@@ -618,10 +618,13 @@ def test_asset_sources_require_session_header_even_with_cookie(client: TestClien
 @pytest.fixture
 def disk_previews(
     app: FastAPI, adapters: FakeAdapterBundle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> DisplayAssetPreviews:
+) -> Iterator[DisplayAssetPreviews]:
     store = DisplayAssetPreviews(tmp_path / "previews", adapters.asset_converter, adapters.clock.monotonic)
     monkeypatch.setattr(app.state, "adapters", replace(app.state.adapters, display_previews=store))
-    return store
+    try:
+        yield store
+    finally:
+        store.shutdown()
 
 
 @pytest.mark.parametrize("name", ["happy", "retired"])

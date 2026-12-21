@@ -12,7 +12,6 @@ import contextlib
 import hashlib
 import io
 import json
-import os
 import secrets
 import shutil
 import threading
@@ -24,9 +23,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
-from palmimo_portal.core.apps_assets import DisplayAssetConversionError, MissingDisplayAssetError
+from palmimo_portal.core.apps_assets import DisplayAssetConversionError
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
-from palmimo_portal.core.manifest import ManifestValidationError, validate_asset_path
 from palmimo_portal.core.platform_update import IDLE_PLATFORM_STATE
 from palmimo_portal.core.secrets import normalize_host_owner, validate_secret_name, validate_secret_value
 from palmimo_portal.core.sshkey import fingerprint_key, parse_authorized_key
@@ -41,7 +39,6 @@ from palmimo_portal.core.telemetry_files import (
 from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
-    DISPLAY_ASSET_SOURCE_MAX_BYTES,
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     IDENTITY_UNAVAILABLE,
     PREVIEW_MAX_BYTES,
@@ -70,6 +67,7 @@ from palmimo_portal.ports import (
     DisplayAssetPreview,
     DisplayAssetPreviewsPort,
     DisplayAssetsStatus,
+    DisplayBusyError,
     DisplayDesireResult,
     DisplayFirmwareNeed,
     DisplayFirmwareResult,
@@ -778,40 +776,34 @@ class FakePlatformPort(PlatformPort):
 
 @dataclass
 class FakeAppEnvironmentPort(AppEnvironmentPort):
+    files: AppEnvironmentPort
     display_firmware_need: DisplayFirmwareNeed = "none"
     needs: dict[Path, DisplayFirmwareNeed] = field(default_factory=dict)
     calls: list[Path] = field(default_factory=list)
     asset_sources: dict[tuple[Path, str], tuple[bytes, str]] = field(default_factory=dict)
 
+    def check_project_directory(self, path: Path, *, root: Path) -> None:
+        self.files.check_project_directory(path, root=root)
+
+    def read_project_file(self, path: Path, *, root: Path, limit: int | None = None) -> bytes:
+        return self.files.read_project_file(path, root=root, limit=limit)
+
     def read_project_asset(
         self, project_dir: Path, path: str, limit: int, *, root: Path | None = None, max_size: int | None = None
     ) -> bytes:
-        try:
-            file = project_dir / validate_asset_path(path)
-            current = project_dir if root is None else root
-            for part in file.relative_to(current).parts:
-                current /= part
-                if current.is_symlink():
-                    raise ValueError("asset paths cannot follow symlinks")
-            if not file.is_file():
-                raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"])
-            with file.open("rb") as stream:
-                if max_size is not None and os.fstat(stream.fileno()).st_size > max_size:
-                    raise ValueError("file exceeds size limit")
-                return stream.read(limit)
-        except ValueError as error:
-            raise ManifestValidationError([f"invalid asset source {path!r}: {error}"]) from error
+        return self.files.read_project_asset(project_dir, path, limit, root=root, max_size=max_size)
 
     def copy_project_asset(self, project_dir: Path, path: str, target: Path, *, root: Path | None = None) -> None:
-        data = self.read_project_asset(
-            project_dir, path, DISPLAY_ASSET_SOURCE_MAX_BYTES, root=root, max_size=DISPLAY_ASSET_SOURCE_MAX_BYTES
-        )
-        target.write_bytes(data)
+        self.files.copy_project_asset(project_dir, path, target, root=root)
 
     def read_asset_source(self, project_dir: Path, path: str, *, root: Path | None = None) -> tuple[bytes, str] | None:
         return self.asset_sources.get((project_dir, path))
 
-    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
+    def read_display_firmware_need(
+        self, venv: Path, *, strict: bool = False, root: Path | None = None, require_venv: bool = False
+    ) -> DisplayFirmwareNeed:
+        if require_venv:
+            self.files.check_project_directory(venv, root=venv if root is None else root)
         self.calls.append(venv)
         return self.needs.get(venv, self.display_firmware_need)
 
@@ -854,7 +846,22 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
     _leased: dict[str, int] = field(default_factory=dict, init=False)
     _lock: threading.Condition = field(default_factory=threading.Condition, init=False)
 
+    _conversion_slots: threading.BoundedSemaphore = field(
+        default_factory=lambda: threading.BoundedSemaphore(2), init=False
+    )
+
+    def shutdown(self) -> None:
+        pass
+
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
+        if not self._conversion_slots.acquire(blocking=False):
+            raise DisplayBusyError()
+        try:
+            return self._create(name, content, suffix)
+        finally:
+            self._conversion_slots.release()
+
+    def _create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
         token = secrets.token_hex(16)
         path = Path("display-previews") / f"{token}.bin"
         source = path.with_suffix(suffix.lower())

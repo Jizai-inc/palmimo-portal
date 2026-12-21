@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from palmimo_portal.adapters.display_assets import AppEnvironment
 from palmimo_portal.core.apps_job_runner import AppsJobRunner
 from palmimo_portal.core.apps_jobs import AppsJobContext, prepare_install_zip
 from palmimo_portal.core.periodic import PeriodicScheduler, PeriodicTask, run_git_check_sweep
@@ -38,6 +39,7 @@ def _zip_bytes(name: str) -> bytes:
 
 def _ctx(tmp_path: Path, git: FakeGitPort, secrets: FakeSecretsStore | None = None) -> AppsJobContext:
     return AppsJobContext(
+        app_environment=AppEnvironment(),
         apps_dir=tmp_path / "apps",
         uv_cache_dir=tmp_path / "uv-cache",
         git=git,

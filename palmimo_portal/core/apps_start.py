@@ -317,8 +317,10 @@ def _run_prechecks(
             env[request_name] = value
     env["PALMIMO_SERVICE_NAME"] = record.id
 
-    environment = deps.apps_job_ctx.app_environment
-    need = environment.read_display_firmware_need(layout.project / ".venv") if environment else "none"
+    ctx = deps.apps_job_ctx
+    environment = ctx.app_environment
+    venv = ctx.app_dir(record.id) / (record.source.subdir or "") / ".venv"
+    need = environment.read_display_firmware_need(venv, root=ctx.apps_dir) if environment else "none"
     display_stage = manages_display_firmware(need, manifest)
     if display_stage and origin == "api" and not confirm_display_firmware_switch:
         platform = deps.apps_job_ctx.platform

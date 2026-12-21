@@ -1872,6 +1872,8 @@ class DisplayAssetPreview:
 
 
 class DisplayAssetPreviewsPort(Protocol):
+    def shutdown(self) -> None: ...
+
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview: ...
 
     def open(self, name: str, token: str) -> AbstractContextManager[DisplayAssetPreview | None]:
@@ -1903,6 +1905,10 @@ class DisplaySyncPort(Protocol):
 
 
 class AppEnvironmentPort(Protocol):
+    def check_project_directory(self, path: Path, *, root: Path) -> None: ...
+
+    def read_project_file(self, path: Path, *, root: Path, limit: int | None = None) -> bytes: ...
+
     def read_project_asset(
         self, project_dir: Path, path: str, limit: int, *, root: Path | None = None, max_size: int | None = None
     ) -> bytes:
@@ -1915,7 +1921,9 @@ class AppEnvironmentPort(Protocol):
         self, project_dir: Path, path: str, *, root: Path | None = None
     ) -> tuple[bytes, str] | None: ...
 
-    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
+    def read_display_firmware_need(
+        self, venv: Path, *, strict: bool = False, root: Path | None = None, require_venv: bool = False
+    ) -> DisplayFirmwareNeed:
         """Strict mode propagates transient I/O errors. Invalid declarations fall back to protocol 1."""
         ...
 

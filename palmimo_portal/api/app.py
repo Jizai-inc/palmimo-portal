@@ -57,7 +57,7 @@ from palmimo_portal.api import telemetry as telemetry_api
 from palmimo_portal.api import update as update_api
 from palmimo_portal.api import wifi as wifi_api
 from palmimo_portal.core.app_data import sweep_app_data
-from palmimo_portal.core.apps import finalize_apps_state
+from palmimo_portal.core.apps import finalize_apps_state, validate_git_subdir_shape
 from palmimo_portal.core.apps_job_runner import AppsJobRunner, retain_apps_lock_until_exit
 from palmimo_portal.core.apps_jobs import (
     AppsJobContext,
@@ -67,7 +67,6 @@ from palmimo_portal.core.apps_jobs import (
     recover_interrupted_update_swap,
     sweep_orphan_app_dirs,
 )
-from palmimo_portal.core.apps_layout import resolve_layout
 from palmimo_portal.core.apps_start import (
     RUNNING_ACTIVE_STATES,
     AppStartError,
@@ -625,6 +624,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             startup_stop.set()
             app.state.startup_recovery_complete.clear()
         app.state.deferred_startup.cancel(stopping=True)
+        adapters.display_previews.shutdown()
         try:
             try:
                 await anyio.to_thread.run_sync(app.state.wifi_setup.shutdown)
@@ -671,17 +671,20 @@ def _refresh_platform_readiness(app: FastAPI) -> None:
 
 def _backfill_display_requirements(app: FastAPI) -> None:
     deps: StartDeps = app.state.start_deps
-    environment = deps.apps_job_ctx.app_environment
+    ctx = deps.apps_job_ctx
+    environment = ctx.app_environment
     if environment is None:
         return
     for name, record in deps.state.read_apps_state().apps.items():
         if record.display_firmware is not None:
             continue
         try:
-            layout = resolve_layout(deps.apps_job_ctx.app_dir(record.id), record.source.subdir)
-            if not (layout.project / ".venv").is_dir():
+            subdir = validate_git_subdir_shape(record.source.subdir)
+            venv = ctx.app_dir(record.id) / (subdir or "") / ".venv"
+            try:
+                need = environment.read_display_firmware_need(venv, root=ctx.apps_dir, require_venv=True)
+            except (FileNotFoundError, NotADirectoryError):
                 continue
-            need = environment.read_display_firmware_need(layout.project / ".venv")
 
             def update(state: AppsState, name: str = name, need: DisplayFirmwareNeed = need) -> AppsState:
                 return replace(state, apps={**state.apps, name: replace(state.apps[name], display_firmware=need)})

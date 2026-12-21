@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from palmimo_portal.adapters.display_assets import AppEnvironment
 from palmimo_portal.core import apps_jobs
 from palmimo_portal.core.apps_jobs import (
     AppsJobContext,
@@ -95,6 +96,7 @@ def harness(tmp_path: Path) -> Harness:
     git, uv, disk, secrets = FakeGitPort(), FakeUvPort(), FakeDiskPort(), FakeSecretsStore()
     sync_unit, journal = FakeSyncUnitPort(), FakeJournalPort()
     ctx = AppsJobContext(
+        app_environment=AppEnvironment(),
         apps_dir=tmp_path / "apps",
         uv_cache_dir=tmp_path / "uv-cache",
         git=git,

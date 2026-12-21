@@ -11,6 +11,7 @@ import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
@@ -45,6 +46,8 @@ def _open_component(part: str, flags: int, parent: int) -> int:
     try:
         return os.open(part, flags | os.O_NOFOLLOW, dir_fd=parent)
     except OSError as error:
+        if error.errno == errno.ELOOP and flags & os.O_DIRECTORY:
+            raise _SymlinkDirectoryError(error.errno, error.strerror, part) from error
         if error.errno in {errno.ENOTDIR, errno.ENXIO, errno.ENODEV, errno.EOPNOTSUPP}:
             try:
                 mode = os.stat(part, dir_fd=parent, follow_symlinks=False).st_mode
@@ -58,45 +61,93 @@ def _open_component(part: str, flags: int, parent: int) -> int:
 
 
 @contextmanager
-def _open_regular(path: Path, *, root: Path | None = None) -> Iterator[BinaryIO]:
-    """Allow symlinks above root, rejecting them in every descendant component."""
-    if root is None:
-        absolute = path.absolute()
-        root = Path(absolute.anchor)
-        parts = absolute.relative_to(root).parts
-    else:
-        parts = path.relative_to(root).parts
-        root = root.resolve()
-    if not parts or ".." in parts:
-        raise ValueError("expected a file path within the root")
-    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def _walk_directories(parent: int, parts: tuple[str, ...]) -> Iterator[int]:
+    descriptor = os.dup(parent)
     try:
-        for part in parts[:-1]:
+        for part in parts:
             child = _open_component(part, os.O_RDONLY | os.O_DIRECTORY, descriptor)
             os.close(descriptor)
             descriptor = child
-        file = _open_component(parts[-1], os.O_RDONLY | os.O_NONBLOCK, descriptor)
-        try:
-            if not stat.S_ISREG(os.fstat(file).st_mode):
-                raise _NonRegularFileError("expected a regular file")
-            with os.fdopen(file, "rb", closefd=False) as stream:
-                yield stream
-        finally:
-            os.close(file)
+        yield descriptor
     finally:
         os.close(descriptor)
 
 
+@contextmanager
+def _open_directory(path: Path, *, root: Path | None = None) -> Iterator[int]:
+    """Allow symlinks above root, rejecting them in every descendant component."""
+    if root is None:
+        path = path.absolute()
+        root = Path(path.anchor)
+    parts = path.relative_to(root).parts
+    if ".." in parts:
+        raise ValueError("expected a path within the root")
+    descriptor = os.open(root.resolve(), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        with _walk_directories(descriptor, parts) as directory:
+            yield directory
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def _open_regular_at(parent: int, name: str) -> Iterator[BinaryIO]:
+    file = _open_component(name, os.O_RDONLY | os.O_NONBLOCK, parent)
+    try:
+        if not stat.S_ISREG(os.fstat(file).st_mode):
+            raise _NonRegularFileError("expected a regular file")
+        with os.fdopen(file, "rb", closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(file)
+
+
+@contextmanager
+def _open_regular(path: Path, *, root: Path | None = None) -> Iterator[BinaryIO]:
+    if path.name in {"", ".."}:
+        raise ValueError("expected a file path within the root")
+    with _open_directory(path.parent, root=root) as parent, _open_regular_at(parent, path.name) as stream:
+        yield stream
+
+
+def _read_bounded(stream: BinaryIO, limit: int | None) -> bytes:
+    data = stream.read() if limit is None else stream.read(limit + 1)
+    if limit is not None and len(data) > limit:
+        raise ValueError("file exceeds size limit")
+    return data
+
+
+def _read_regular_at(parent: int, name: str, limit: int | None = None) -> bytes:
+    with _open_regular_at(parent, name) as stream:
+        return _read_bounded(stream, limit)
+
+
 def _read_regular(path: Path, limit: int | None = None, *, root: Path | None = None) -> bytes:
     with _open_regular(path, root=root) as stream:
-        data = stream.read() if limit is None else stream.read(limit + 1)
-        if limit is not None and len(data) > limit:
-            raise ValueError("file exceeds size limit")
-        return data
+        return _read_bounded(stream, limit)
 
 
 @dataclass
 class AppEnvironment:
+    def check_project_directory(self, path: Path, *, root: Path) -> None:
+        with _open_directory(path, root=root):
+            pass
+
+    def read_project_file(self, path: Path, *, root: Path, limit: int | None = None) -> bytes:
+        try:
+            with _open_regular(path, root=root) as stream:
+                return stream.read() if limit is None else stream.read(limit)
+        except _NonRegularFileError as error:
+            raise FileNotFoundError(path) from error
+        except _SymlinkDirectoryError as error:
+            raise ManifestValidationError(
+                [f"invalid project path for {path.name!r}: asset paths cannot follow symlinks"]
+            ) from error
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise FileNotFoundError(path) from error
+            raise
+
     def read_project_asset(
         self, project_dir: Path, path: str, limit: int, *, root: Path | None = None, max_size: int | None = None
     ) -> bytes:
@@ -136,35 +187,29 @@ class AppEnvironment:
         except (OSError, ValueError, ManifestValidationError):
             return None
 
-    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
+    def read_display_firmware_need(
+        self, venv: Path, *, strict: bool = False, root: Path | None = None, require_venv: bool = False
+    ) -> DisplayFirmwareNeed:
+        opened = False
         try:
-            if strict:
-                venv.stat()
-                distributions: list[Path] = []
-                lib = venv / "lib"
-                for python in _children(lib):
-                    if python.name.startswith("python3."):
-                        distributions.extend(
-                            entry
-                            for entry in _children(python / "site-packages")
-                            if entry.match("palmimo_sdk-*.dist-info")
-                        )
-            else:
-                distributions = list(venv.glob("lib/python3.*/site-packages/palmimo_sdk-*.dist-info"))
-            if not distributions:
-                return "none"
-            if len(distributions) != 1:
-                raise ValueError("multiple SDK distributions")
-            distribution = distributions[0]
-            rows = csv.reader(_read_regular(distribution / "RECORD", root=venv).decode("utf-8").splitlines())
-            declarations = sum(bool(row) and row[0] == "palmimo_sdk/display_firmware.json" for row in rows)
-            if declarations == 0:
-                return "1"
-            if declarations != 1:
-                raise ValueError("firmware declaration must appear exactly once in RECORD")
-            payload = json.loads(
-                _read_regular(distribution.parent / "palmimo_sdk/display_firmware.json", 4096, root=venv)
-            )
+            with _open_directory(venv, root=venv if root is None else root) as directory:
+                opened = True
+                distributions = _sdk_distributions(directory)
+                if not distributions:
+                    return "none"
+                if len(distributions) != 1:
+                    raise ValueError("multiple SDK distributions")
+                python, distribution = distributions[0]
+                with _walk_directories(directory, ("lib", python, "site-packages")) as site:
+                    with _walk_directories(site, (distribution,)) as info:
+                        rows = csv.reader(_read_regular_at(info, "RECORD").decode("utf-8").splitlines())
+                        declarations = sum(bool(row) and row[0] == "palmimo_sdk/display_firmware.json" for row in rows)
+                    if declarations == 0:
+                        return "1"
+                    if declarations != 1:
+                        raise ValueError("firmware declaration must appear exactly once in RECORD")
+                    with _walk_directories(site, ("palmimo_sdk",)) as package:
+                        payload = json.loads(_read_regular_at(package, "display_firmware.json", 4096))
             if (
                 isinstance(payload, dict)
                 and type(payload.get("schema")) is int
@@ -175,17 +220,34 @@ class AppEnvironment:
                 return "2" if payload["protocol"] == 2 else "1"
             raise ValueError("invalid firmware declaration schema or protocol")
         except (OSError, ValueError, csv.Error) as error:
+            if not opened and isinstance(error, FileNotFoundError):
+                if require_venv:
+                    raise
+                if not strict:
+                    return "none"
             logger.warning("display firmware declaration unreadable venv=%s reason=%s", venv, error)
             if strict and isinstance(error, OSError) and not isinstance(error, (FileNotFoundError, NotADirectoryError)):
                 raise
             return "1"
 
 
-def _children(directory: Path) -> list[Path]:
+def _sdk_distributions(venv: int) -> list[tuple[str, str]]:
+    distributions: list[tuple[str, str]] = []
     try:
-        return list(directory.iterdir())
+        with _walk_directories(venv, ("lib",)) as lib:
+            for python in os.listdir(lib):
+                if not python.startswith("python3."):
+                    continue
+                try:
+                    with _walk_directories(lib, (python, "site-packages")) as site:
+                        distributions.extend(
+                            (python, name) for name in os.listdir(site) if fnmatchcase(name, "palmimo_sdk-*.dist-info")
+                        )
+                except FileNotFoundError:
+                    continue
     except FileNotFoundError:
-        return []
+        pass
+    return distributions
 
 
 @dataclass

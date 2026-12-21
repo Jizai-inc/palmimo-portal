@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from palmimo_portal.core.apps import resolve_subdir
+from palmimo_portal.core.apps import validate_git_subdir_shape
 from palmimo_portal.core.apps_assets import (
     DisplayAssetConversionError,
     DisplayAssetsRequireV2Error,
@@ -466,9 +466,11 @@ class DisplayReconciler:
         tree = ctx.app_dir(app_id)
         if tree.is_symlink():
             raise MissingDisplayAssetError(["installed app tree is a symlink"])
-        if not resolve_subdir(tree, record.source.subdir).is_dir():
-            raise MissingDisplayAssetError(["installed project is missing"])
-        project = tree / (record.source.subdir or "")
+        project = tree / (validate_git_subdir_shape(record.source.subdir) or "")
+        try:
+            ctx.project_environment.check_project_directory(project, root=ctx.apps_dir)
+        except (FileNotFoundError, NotADirectoryError, ValueError) as error:
+            raise MissingDisplayAssetError(["installed project is missing"]) from error
         manifest = manifest_from_snapshot(record.manifest)
         return prepare_display_assets(
             ctx,

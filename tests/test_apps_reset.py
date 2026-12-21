@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from palmimo_portal.adapters.display_assets import AppEnvironment
 from palmimo_portal.core import apps_jobs
 from palmimo_portal.core.apps_jobs import AppsJobContext
 from palmimo_portal.core.apps_reset import ResetStopError, reset_platform
@@ -38,6 +39,7 @@ def ctx(tmp_path: Path) -> AppsJobContext:
     uv_cache_dir = tmp_path / "uv-cache"
     uv_cache_dir.mkdir()
     return AppsJobContext(
+        app_environment=AppEnvironment(),
         apps_dir=apps_dir,
         uv_cache_dir=uv_cache_dir,
         git=FakeGitPort(),

@@ -49,7 +49,11 @@ class DisplayAssetPreviews:
     monotonic: Callable[[], float] = time.monotonic
     initialize: bool = True
     _entries: dict[str, _PreviewEntry] = field(default_factory=dict, init=False)
-    _pending_cleanup: dict[Path, int] = field(default_factory=dict, init=False)
+    _pending_cleanup: dict[str, dict[Path, int]] = field(default_factory=dict, init=False)
+    _reservations: set[str] = field(default_factory=set, init=False)
+    _timer: threading.Timer | None = field(default=None, init=False)
+    _timer_deadline: float | None = field(default=None, init=False)
+    _closed: bool = field(default=False, init=False)
     _lock: threading.Condition = field(default_factory=threading.Condition, init=False)
     _conversion_slots: threading.BoundedSemaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(2), init=False
@@ -81,6 +85,59 @@ class DisplayAssetPreviews:
                     path.unlink()
         self._initialized = True
 
+    def shutdown(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._schedule_sweep()
+            self._lock.notify_all()
+
+    def _schedule_sweep(self) -> None:
+        deadline = None
+        if not self._closed:
+            deadline = min(
+                (entry.deadline for token, entry in self._entries.items() if token not in self._leased),
+                default=None,
+            )
+        if deadline == self._timer_deadline:
+            return
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = None
+        self._timer_deadline = deadline
+        if deadline is None:
+            return
+
+        def sweep() -> None:
+            with self._lock:
+                if self._timer is not timer:
+                    return
+                self._timer = None
+                self._timer_deadline = None
+                self._sweep(self.monotonic())
+                self._schedule_sweep()
+
+        timer = threading.Timer(max(0.0, deadline - self.monotonic()), sweep)
+        timer.daemon = True
+        self._timer = timer
+        timer.start()
+
+    def _reserve(self, token: str, source_size: int) -> None:
+        with self._lock:
+            self._prepare()
+            self._sweep(self.monotonic())
+            try:
+                if self._closed or (self._pending_cleanup and source_size > self._available_bytes()):
+                    raise DisplayBusyError()
+                # A conversion can leave files behind even when no token is published.
+                while len(self._entries) + len(self._pending_cleanup) + len(self._reservations) >= PREVIEW_MAX_COUNT:
+                    oldest = next((token for token in self._entries if token not in self._leased), None)
+                    if oldest is None:
+                        raise DisplayBusyError()
+                    self._delete(oldest)
+                self._reservations.add(token)
+            finally:
+                self._schedule_sweep()
+
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
         suffix = suffix.lower()
         if suffix not in DISPLAY_ASSET_SOURCE_MEDIA_TYPES:
@@ -93,14 +150,10 @@ class DisplayAssetPreviews:
             self._conversion_slots.release()
 
     def _create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
-        with self._lock:
-            self._prepare()
-            self._sweep(self.monotonic())
-            if self._pending_cleanup and len(content) > self._available_bytes():
-                raise DisplayBusyError()
         token = secrets.token_hex(16)
         destination = self.directory / f"{token}.bin"
         original = self.directory / f"{token}{suffix}"
+        self._reserve(token, len(content))
         try:
             with TemporaryDirectory(dir=self.directory) as work:
                 source = Path(work) / f"source{suffix}"
@@ -120,29 +173,33 @@ class DisplayAssetPreviews:
                     self._entries[token] = _PreviewEntry(
                         preview, self.monotonic() + PREVIEW_TTL_SECONDS, converted_size, source_size
                     )
+                    self._reservations.remove(token)
+                    self._schedule_sweep()
             else:
-                with self._lock:
-                    self._unlink(destination)
-                    self._unlink(original)
+                self._discard_unpublished(token, destination, original)
             return preview
         except BaseException:
-            with self._lock:
-                self._unlink(destination)
-                self._unlink(original)
+            self._discard_unpublished(token, destination, original)
             raise
 
+    def _discard_unpublished(self, token: str, destination: Path, original: Path) -> None:
+        with self._lock:
+            self._entries.pop(token, None)
+            self._reservations.discard(token)
+            self._unlink(token, destination)
+            self._unlink(token, original)
+            self._schedule_sweep()
+
     def _available_bytes(self) -> int:
-        return PREVIEW_MAX_BYTES - sum(self._pending_cleanup.values())
+        return PREVIEW_MAX_BYTES - sum(sum(files.values()) for files in self._pending_cleanup.values())
 
     def _make_room(self, size: int) -> None:
         self._sweep(self.monotonic())
         while True:
             available = self._available_bytes()
-            if size > available:
+            if self._closed or size > available:
                 raise DisplayBusyError()
-            if len(self._entries) < PREVIEW_MAX_COUNT and (
-                size + sum(entry.size for entry in self._entries.values()) <= available
-            ):
+            if size + sum(entry.size for entry in self._entries.values()) <= available:
                 return
             oldest = next((token for token in self._entries if token not in self._leased), None)
             if oldest is None:
@@ -151,8 +208,9 @@ class DisplayAssetPreviews:
                 self._delete(oldest)
 
     def _sweep(self, now: float) -> None:
-        for path, size in tuple(self._pending_cleanup.items()):
-            self._unlink(path, size)
+        for token, files in tuple(self._pending_cleanup.items()):
+            for path, size in tuple(files.items()):
+                self._unlink(token, path, size)
         for token, entry in tuple(self._entries.items()):
             if now >= entry.deadline:
                 self._delete(token)
@@ -229,6 +287,7 @@ class DisplayAssetPreviews:
             preview = self._read(name, token, now)
             if preview is not None:
                 self._leased[token] = self._leased.get(token, 0) + 1
+            self._schedule_sweep()
         try:
             yield preview
         finally:
@@ -240,20 +299,22 @@ class DisplayAssetPreviews:
                         self._lock.notify_all()
                         if self.monotonic() >= self._entries[token].deadline:
                             self._delete(token)
+                        self._schedule_sweep()
 
     def delete(self, token: str) -> None:
         with self._lock:
             self._delete(token)
+            self._schedule_sweep()
 
     def _delete(self, token: str) -> None:
         if token in self._leased:
             return
         entry = self._entries.pop(token, None)
         if entry is not None:
-            self._unlink(entry.preview.path, entry.converted_size)
-            self._unlink(entry.preview.source_path, entry.source_size)
+            self._unlink(token, entry.preview.path, entry.converted_size)
+            self._unlink(token, entry.preview.source_path, entry.source_size)
 
-    def _unlink(self, path: Path, size: int | None = None) -> None:
+    def _unlink(self, token: str, path: Path, size: int | None = None) -> None:
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -262,7 +323,11 @@ class DisplayAssetPreviews:
                     size = path.stat().st_size
                 except OSError:
                     size = PREVIEW_MAX_BYTES
-            self._pending_cleanup[path] = size
+            self._pending_cleanup.setdefault(token, {})[path] = size
             logger.exception("could not remove preview file %s", path)
         else:
-            self._pending_cleanup.pop(path, None)
+            files = self._pending_cleanup.get(token)
+            if files is not None:
+                files.pop(path, None)
+                if not files:
+                    del self._pending_cleanup[token]

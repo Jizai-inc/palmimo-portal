@@ -1393,27 +1393,18 @@ def test_reconcile_leaves_unreadable_inputs_pending(
     source = ctx.app_dir(APP_ID) / "welcome.json"
     venv = ctx.app_dir(APP_ID) / ".venv"
     original_open = os.open
-    original_stat = Path.stat
 
     def open_asset(path: str | Path, flags: int, *args: Any, **kwargs: Any) -> int:
-        if path == source.name and kwargs.get("dir_fd") is not None:
+        if path == (source.name if unreadable == "source" else venv.name) and kwargs.get("dir_fd") is not None:
             raise OSError(errno.EIO, "read error")
         return original_open(path, flags, *args, **kwargs)
 
     environment = AppEnvironment()
+    monkeypatch.setattr(os, "open", open_asset)
     if unreadable == "source":
-        monkeypatch.setattr(os, "open", open_asset)
         monkeypatch.setattr(
             environment, "read_display_firmware_need", adapters.app_environment.read_display_firmware_need
         )
-    else:
-
-        def stat(path: Path, **kwargs: Any) -> Any:
-            if path == venv:
-                raise OSError(errno.EIO, "venv read error")
-            return original_stat(path, **kwargs)
-
-        monkeypatch.setattr(Path, "stat", stat)
     ctx = replace(ctx, app_environment=environment)
     reconciler = asset_app.state.display_reconcile
     reconciler.reconcile(ctx, {APP_ID})
@@ -1737,3 +1728,61 @@ def test_git_project_symlink_created_during_sync_is_rejected_before_asset_conver
         assert adapters.state.read_apps_state().apps[app_id].source == before.source
     else:
         assert not adapters.state.read_apps_state().apps
+
+
+def test_git_install_rejects_a_pyproject_symlink(env: AssetEnv) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+    from palmimo_portal.ports import InvalidManifestSourceError
+
+    ctx, adapters, _ = env
+
+    def seed(dest: Path, url: str, ref: str, ref_kind: str) -> None:
+        dest.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
+            zipped.extractall(dest)
+        pyproject = dest / "pyproject.toml"
+        pyproject.rename(dest / "other.toml")
+        pyproject.symlink_to("other.toml")
+
+    adapters.git.on_clone = seed
+    ctx = replace(ctx, app_environment=AppEnvironment())
+    with pytest.raises(InvalidManifestSourceError, match=r"pyproject\.toml not found"):
+        prepare_install_git(ctx, url="https://example.com/repo", ref="main", ref_kind="branch")
+
+
+def test_reconcile_does_not_use_a_venv_symlink(asset_app: FastAPI, env: AssetEnv, tmp_path: Path) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    outside = tmp_path / "other-venv"
+    site = outside / "lib/python3.12/site-packages"
+    dist = site / "palmimo_sdk-2.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "RECORD").write_text("palmimo_sdk/display_firmware.json,,\n")
+    package = site / "palmimo_sdk"
+    package.mkdir()
+    (package / "display_firmware.json").write_text('{"schema":1,"protocol":2}')
+    (ctx.app_dir(APP_ID) / ".venv").symlink_to(outside, target_is_directory=True)
+
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(replace(ctx, app_environment=AppEnvironment()), {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "unfixable"
+    assert APP_ID not in adapters.platform.display_assets.apps
+
+
+def test_manifest_snapshot_ignores_translations_through_a_project_symlink(env: AssetEnv, tmp_path: Path) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+    from palmimo_portal.core.apps_jobs import read_manifest_for_app
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    record = adapters.state.read_apps_state().apps[APP_ID]
+    tree = ctx.app_dir(APP_ID)
+    moved = tmp_path / "other-tree"
+    tree.rename(moved)
+    (moved / "palmimo.toml.i18n.json").write_text('{"schema":1,"translations":{"ja":{"description":"Other"}}}')
+    tree.symlink_to(moved, target_is_directory=True)
+
+    assert read_manifest_for_app(replace(ctx, app_environment=AppEnvironment()), record).translations == {}

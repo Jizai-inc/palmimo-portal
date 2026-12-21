@@ -66,7 +66,9 @@ def prepare_display_assets(
 ) -> Iterator[tuple[DisplayFirmwareNeed | None, Path | None]]:
     """A supplied status lets callers preflight capacity from a snapshot."""
     need = (
-        ctx.app_environment.read_display_firmware_need(project_dir / ".venv", strict=strict_environment)
+        ctx.app_environment.read_display_firmware_need(
+            project_dir / ".venv", strict=strict_environment, root=source_root
+        )
         if ctx.app_environment
         else None
     )

@@ -156,14 +156,15 @@ def test_restart_removes_legacy_preview_files_without_deleting_originals(tmp_pat
     assert store.read_original("happy") == (b"saved", "application/json")
 
 
-def test_preview_allows_only_two_concurrent_conversions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("backend", ["disk", "fake"])
+def test_preview_allows_only_two_concurrent_conversions(tmp_path: Path, backend: str) -> None:
     both_entered = threading.Event()
     release = threading.Event()
     lock = threading.Lock()
     active = peak = 0
 
     class Converter(FakeDisplayAssetConverterPort):
-        def convert(self, src: Path, dst: Path) -> DisplayAssetConversion:
+        def convert_in_memory(self, src: Path, dst: Path) -> DisplayAssetConversion:
             nonlocal active, peak
             with lock:
                 active += 1
@@ -174,12 +175,17 @@ def test_preview_allows_only_two_concurrent_conversions(tmp_path: Path) -> None:
             try:
                 if wait:
                     assert release.wait(5)
-                return super().convert(src, dst)
+                return super().convert_in_memory(src, dst)
             finally:
                 with lock:
                     active -= 1
 
-    store = DisplayAssetPreviews(tmp_path / "previews", Converter())
+    converter = Converter()
+    store = (
+        DisplayAssetPreviews(tmp_path / "previews", converter)
+        if backend == "disk"
+        else FakeDisplayAssetPreviews(converter, FakeClockPort().monotonic)
+    )
     with ThreadPoolExecutor(max_workers=3) as pool:
         first = [pool.submit(store.create, "happy", b"source", ".json") for _ in range(2)]
         try:
@@ -252,3 +258,45 @@ def test_preview_budget_counts_failed_unlinks_until_cleanup_succeeds(
     assert not leftover.exists()
     with store.open("happy", expired.token) as opened:
         assert opened is None
+
+
+def test_preview_files_expire_without_another_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    removed = threading.Event()
+    unlink = Path.unlink
+
+    def observe_unlink(path: Path, missing_ok: bool = False) -> None:
+        unlink(path, missing_ok=missing_ok)
+        if path.suffix == ".json":
+            removed.set()
+
+    monkeypatch.setattr("palmimo_portal.adapters.display_previews.PREVIEW_TTL_SECONDS", 0.02)
+    monkeypatch.setattr(Path, "unlink", observe_unlink)
+    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort())
+    preview = store.create("happy", b"source", ".json")
+
+    assert removed.wait(1)
+    assert not preview.path.exists()
+    assert not preview.source_path.exists()
+
+
+def test_preview_count_includes_failed_cleanup_until_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = DisplayAssetPreviews(tmp_path / "previews", FakeDisplayAssetConverterPort(content=b"output"))
+    previews = [store.create("happy", b"source", ".json") for _ in range(8)]
+    paths = {path for preview in previews for path in (preview.path, preview.source_path)}
+    unlink = Path.unlink
+
+    def fail_old_files(path: Path, missing_ok: bool = False) -> None:
+        if path in paths:
+            raise PermissionError("preview cannot be removed")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", fail_old_files)
+        for preview in previews:
+            store.delete(preview.token)
+        with pytest.raises(DisplayBusyError):
+            store.create("happy", b"new", ".json")
+        assert set(store.directory.iterdir()) == paths
+
+    assert store.create("happy", b"new", ".json").conversion.ok
+    assert not any(path.exists() for path in paths)

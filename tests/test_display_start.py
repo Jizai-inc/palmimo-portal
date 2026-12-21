@@ -83,7 +83,7 @@ def test_start_runs_only_required_display_stages(
         assert record.manifest is not None
         record = replace(record, manifest={**record.manifest, "devices": []})
         adapters.state.write_apps_state(AppsState(apps={APP_ID: record}))
-    start_app(deps, APP_ID, host="robot")
+    start_app(deps, APP_ID, host="robot", confirm_display_firmware_switch=device and need in {"1", "2"})
     assert adapters.platform.display_firmware_calls == firmware
     assert adapters.platform.sync_display_assets_calls == sync
     assert len(adapters.platform.desire_display_firmware_calls) == firmware
@@ -112,10 +112,10 @@ def test_start_handles_firmware_results(
     )
     if code:
         with pytest.raises(AppStartError) as caught:
-            start_app(deps, APP_ID, host="robot")
+            start_app(deps, APP_ID, host="robot", confirm_display_firmware_switch=True)
         assert caught.value.code == code
     else:
-        start_app(deps, APP_ID, host="robot")
+        start_app(deps, APP_ID, host="robot", confirm_display_firmware_switch=True)
     assert (APP_ID in adapters.app_unit.start_calls) == launch
     assert bool(adapters.platform.sync_display_assets_calls) == (outcome in {"updated", "current"})
 
@@ -135,10 +135,10 @@ def test_start_sync_records_pending_for_busy_or_destructive_failure(
     )
     if outcome in {"busy", "failed"}:
         with pytest.raises(AppStartError) as caught:
-            start_app(deps, APP_ID, host="robot")
+            start_app(deps, APP_ID, host="robot", confirm_display_firmware_switch=True)
         assert caught.value.code == ("display_busy" if outcome == "busy" else "display_sync_failed")
     else:
-        start_app(deps, APP_ID, host="robot")
+        start_app(deps, APP_ID, host="robot", confirm_display_firmware_switch=True)
     expected = (
         None
         if outcome == "synced"
@@ -161,7 +161,12 @@ def test_start_releases_display_before_desire_and_writes_asset_vocabulary(
         return original(protocol, by)
 
     monkeypatch.setattr(adapters.platform, "desire_display_firmware", desire)
-    start_app(replace(deps, before_start=lambda devices: events.append("release")), APP_ID, host="robot")
+    start_app(
+        replace(deps, before_start=lambda devices: events.append("release")),
+        APP_ID,
+        host="robot",
+        confirm_display_firmware_switch=True,
+    )
     assert events == ["release", "desire"]
     assert json.loads(adapters.run_dir.written[APP_ID]["assets"]) == {
         "schema": 1,
@@ -205,7 +210,7 @@ def test_start_job_records_terminal_result_and_releases_locks(
     deps, adapters = env
     adapters.platform.display_firmware_result = DisplayFirmwareResult.from_payload({"result": outcome})
     runner = StartJobRunner(deps, run_in_thread=False)
-    job = runner.start(APP_ID, host="robot", origin="api")
+    job = runner.start(APP_ID, host="robot", origin="api", confirm_display_firmware_switch=True)
     state = adapters.state.read_apps_state()
     assert state.current_job is None
     assert state.current_job_app is None
@@ -232,7 +237,10 @@ def test_start_job_releases_before_recording_only_for_api(
         events.append("release")
 
     runner = StartJobRunner(replace(deps, before_start=release), run_in_thread=False)
-    assert runner.start(APP_ID, host="robot", origin=origin).state == "done"
+    assert (
+        runner.start(APP_ID, host="robot", origin=origin, confirm_display_firmware_switch=origin == "api").state
+        == "done"
+    )
     assert events == (["release"] if origin == "api" else [])
 
 
@@ -256,7 +264,7 @@ def test_start_job_holds_both_locks_and_rejects_stop_during_firmware(
 
     monkeypatch.setattr(adapters.platform, "ensure_display_firmware", ensure)
     runner = StartJobRunner(deps)
-    job = runner.start(APP_ID, host="robot", origin="api")
+    job = runner.start(APP_ID, host="robot", origin="api", confirm_display_firmware_switch=True)
     try:
         assert entered.wait(2)
         assert job.state == "running" and job.step == "firmware"
@@ -328,7 +336,7 @@ def test_dead_start_runner_does_not_block_power_after_terminal_write_failure(
     monkeypatch.setattr(adapters.state, "update_apps_state", update)
     adapters.platform.display_firmware_result = DisplayFirmwareResult("failed")
     runner = StartJobRunner(deps, run_in_thread=False)
-    assert runner.start(APP_ID, host="robot", origin="api").state == "failed"
+    assert runner.start(APP_ID, host="robot", origin="api", confirm_display_firmware_switch=True).state == "failed"
     assert not runner.is_alive()
     job = adapters.state.read_apps_state().current_job
     assert job is not None and job.step == "firmware"
@@ -352,7 +360,7 @@ def test_start_job_release_refusal_is_synchronous_and_leaves_no_job(env: tuple[S
 
     runner = StartJobRunner(replace(deps, before_start=release), run_in_thread=False)
     with pytest.raises(AppBusyError):
-        runner.start(APP_ID, host="robot", origin="api")
+        runner.start(APP_ID, host="robot", origin="api", confirm_display_firmware_switch=True)
     assert adapters.state.read_apps_state().current_job is None
     assert not adapters.platform.desire_display_firmware_calls
     assert not runner.is_alive()
@@ -375,7 +383,7 @@ def test_start_job_thread_creation_failure_records_failure_and_releases_locks(
     monkeypatch.setattr(threading.Thread, "start", spawn_failed)
     runner = StartJobRunner(deps)
     with pytest.raises(RuntimeError):
-        runner.start(APP_ID, host="robot", origin="api")
+        runner.start(APP_ID, host="robot", origin="api", confirm_display_firmware_switch=True)
     state = adapters.state.read_apps_state()
     assert state.current_job is None
     last_job = state.apps[APP_ID].last_job
@@ -398,7 +406,7 @@ def test_start_launch_write_failure_removes_partial_run_directory(
 
     monkeypatch.setattr(adapters.run_dir, "write", write)
     with pytest.raises(OSError):
-        start_app(deps, APP_ID, host="robot")
+        start_app(deps, APP_ID, host="robot", confirm_display_firmware_switch=True)
     assert APP_ID not in adapters.run_dir.written
     assert not adapters.app_unit.start_calls
 
@@ -416,7 +424,9 @@ def test_start_job_records_safe_failure_when_secret_collection_is_unavailable(
         raise OSError("secret metadata unavailable")
 
     monkeypatch.setattr(adapters.secrets, "list_secrets", unavailable)
-    job = StartJobRunner(deps, run_in_thread=False).start(APP_ID, host="robot", origin="api")
+    job = StartJobRunner(deps, run_in_thread=False).start(
+        APP_ID, host="robot", origin="api", confirm_display_firmware_switch=True
+    )
     assert job.state == "failed" and job.error_code == "start_failed"
     assert job.error == "start_failed"
     assert adapters.state.read_apps_state().current_job is None
@@ -459,7 +469,7 @@ def test_start_metadata_write_failure_does_not_prevent_launch(
         raise OSError("ledger write temporarily unavailable")
 
     monkeypatch.setattr(adapters.state, "update_apps_state", unavailable)
-    start_app(deps, APP_ID, host="robot", origin=origin)
+    start_app(deps, APP_ID, host="robot", origin=origin, confirm_display_firmware_switch=origin == "api")
     assert adapters.app_unit.start_calls == [APP_ID]
     assert adapters.platform.display_firmware_calls == 1
     assert adapters.platform.sync_display_assets_calls == [APP_ID]
@@ -485,12 +495,12 @@ def test_start_sync_record_write_failure_preserves_sync_outcome(
     monkeypatch.setattr(adapters.state, "write_display_sync", unavailable)
     if outcome == "busy":
         with pytest.raises(AppStartError) as caught:
-            start_app(deps, APP_ID, host="robot", origin=origin)
+            start_app(deps, APP_ID, host="robot", origin=origin, confirm_display_firmware_switch=origin == "api")
         assert caught.value.code == "display_busy"
         assert caught.value.params["reason"] == "app owns display"
         assert not adapters.app_unit.start_calls
     else:
-        start_app(deps, APP_ID, host="robot", origin=origin)
+        start_app(deps, APP_ID, host="robot", origin=origin, confirm_display_firmware_switch=origin == "api")
         assert adapters.app_unit.start_calls == [APP_ID]
     assert adapters.state.read_display_sync() == pending
 
@@ -548,7 +558,9 @@ def test_start_job_record_write_failure_still_records_done(
             raise OSError("pending state unavailable")
 
         monkeypatch.setattr(adapters.state, "write_display_sync", unavailable)
-    job = StartJobRunner(deps, run_in_thread=False).start(APP_ID, host="robot", origin="api")
+    job = StartJobRunner(deps, run_in_thread=False).start(
+        APP_ID, host="robot", origin="api", confirm_display_firmware_switch=True
+    )
     state = adapters.state.read_apps_state()
     assert job.state == "done" and job.warning is None
     assert state.current_job is None and state.apps[APP_ID].last_job == job

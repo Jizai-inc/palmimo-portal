@@ -8,8 +8,9 @@ import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from palmimo_portal.adapters.display_assets import AppEnvironment
 from palmimo_portal.api.app import create_app
-from palmimo_portal.ports import AppJob, AppRecord, AppSource, DisplayFirmwareResult, PreemptedApp
+from palmimo_portal.ports import AppJob, AppRecord, AppSource, AppsState, DisplayFirmwareResult, PreemptedApp
 from palmimo_portal.settings import Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle, FakeAppDataPort
 from tests.conftest import CSRF_HEADERS, login_session
@@ -47,17 +48,25 @@ def install(app: FastAPI, name: str, *, auto: bool = False, display: bool = True
 
 
 @pytest.mark.parametrize(
-    ("saved", "current", "expected"),
-    [("a", "a", "resume"), ("a", "b", "auto"), (None, "a", "auto"), ("a", None, "auto"), (None, None, "auto")],
+    ("saved", "current", "step", "expected"),
+    [
+        ("a", "a", "firmware", "resume"),
+        ("a", "a", "assets", "resume"),
+        ("a", "a", "launch", "auto"),
+        ("a", "b", "firmware", "auto"),
+        (None, "a", "firmware", "auto"),
+        ("a", None, "firmware", "auto"),
+        (None, None, "firmware", "auto"),
+    ],
 )
-def test_startup_resumes_only_same_known_boot_and_suppresses_autostart(
-    startup_app: FastAPI, saved: str | None, current: str | None, expected: str
+def test_startup_resumes_prelaunch_starts_only_on_same_known_boot(
+    startup_app: FastAPI, saved: str | None, current: str | None, step: str, expected: str
 ) -> None:
     install(startup_app, "resume")
     install(startup_app, "auto", auto=True)
     adapters: FakeAdapterBundle = startup_app.state.adapters
     adapters.platform.boot_id = current
-    job = AppJob("interrupted", "start", "running", "firmware", None, 0, None, boot_id=saved)
+    job = AppJob("interrupted", "start", "running", step, None, 0, None, boot_id=saved)
     adapters.state.update_apps_state(lambda state: replace(state, current_job=job, current_job_app="resume"))
     with TestClient(startup_app):
         assert adapters.app_unit.start_calls == [expected]
@@ -69,7 +78,30 @@ def test_startup_resumes_only_same_known_boot_and_suppresses_autostart(
         if expected != "resume":
             interrupted = state.apps["resume"].last_job
             assert interrupted is not None
-            assert interrupted.error == "interrupted"
+            assert interrupted.state == "failed" and interrupted.error == "interrupted"
+
+
+@pytest.mark.parametrize(("failed_step", "expected"), [("assets", "done"), ("launch", "failed")])
+def test_autostart_requires_launch_progress_write_only(
+    startup_app: FastAPI, monkeypatch: pytest.MonkeyPatch, failed_step: str, expected: str
+) -> None:
+    install(startup_app, "auto", auto=True)
+    adapters: FakeAdapterBundle = startup_app.state.adapters
+    original_write = adapters.state.write_apps_state
+
+    def write(state: AppsState) -> None:
+        job = state.current_job
+        if job is not None and job.kind == "start" and job.state == "running" and job.step == failed_step:
+            raise OSError("ledger unavailable")
+        original_write(state)
+
+    monkeypatch.setattr(adapters.state, "write_apps_state", write)
+    with TestClient(startup_app):
+        assert adapters.app_unit.start_calls == (["auto"] if expected == "done" else [])
+        state = adapters.state.read_apps_state()
+        assert state.current_job is None
+        last_job = state.apps["auto"].last_job
+        assert last_job is not None and last_job.state == expected
 
 
 def test_startup_backfills_only_unknown_requirements_with_existing_venvs(startup_app: FastAPI) -> None:
@@ -87,6 +119,42 @@ def test_startup_backfills_only_unknown_requirements_with_existing_venvs(startup
         assert apps["unknown"].display_firmware == "2"
         assert apps["known"].display_firmware == "1"
         assert apps["missing"].display_firmware is None
+
+
+@pytest.mark.parametrize("blocked", ["venv", "project_component"])
+def test_startup_backfill_waits_until_a_venv_directory_can_be_opened(startup_app: FastAPI, blocked: str) -> None:
+    install(startup_app, "blocked")
+    adapters: FakeAdapterBundle = startup_app.state.adapters
+    ctx = startup_app.state.apps_job_context
+    ctx.app_environment = AppEnvironment()
+    project = ctx.app_dir("blocked")
+    shutil.rmtree(project / ".venv")
+    if blocked == "project_component":
+        obstruction = project / "nested"
+        project = obstruction / "project"
+        state = adapters.state.read_apps_state()
+        record = state.apps["blocked"]
+        adapters.state.write_apps_state(
+            replace(state, apps={"blocked": replace(record, source=replace(record.source, subdir="nested/project"))})
+        )
+    else:
+        obstruction = project / ".venv"
+    obstruction.write_bytes(b"file")
+
+    with TestClient(startup_app):
+        assert adapters.state.read_apps_state().apps["blocked"].display_firmware is None
+
+    obstruction.unlink()
+    site = project / ".venv/lib/python3.12/site-packages"
+    dist = site / "palmimo_sdk-2.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "RECORD").write_text("palmimo_sdk/display_firmware.json,,\n")
+    package = site / "palmimo_sdk"
+    package.mkdir()
+    (package / "display_firmware.json").write_text('{"schema":1,"protocol":2}')
+
+    with TestClient(startup_app):
+        assert adapters.state.read_apps_state().apps["blocked"].display_firmware == "2"
 
 
 def test_startup_retries_orphan_app_data_after_apps_lock_is_released(startup_app: FastAPI) -> None:

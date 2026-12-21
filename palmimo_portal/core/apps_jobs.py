@@ -47,13 +47,16 @@ from palmimo_portal.core import apps as apps_core
 from palmimo_portal.core.app_data import app_data_supported, remove_app_data
 from palmimo_portal.core.app_translations import MAX_TRANSLATIONS_BYTES, parse_translation_file
 from palmimo_portal.core.apps import (
+    InvalidGitSourceError,
     app_namespace,
     host_owner_from_url,
     resolve_subdir,
     suggest_app_name,
+    validate_git_subdir_shape,
 )
-from palmimo_portal.core.apps_assets import ASSETS_LOCK_TIMEOUT_SECONDS, asset_source_path, prepare_display_assets
+from palmimo_portal.core.apps_assets import ASSETS_LOCK_TIMEOUT_SECONDS, prepare_display_assets
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
+from palmimo_portal.core.apps_start_state import StartJobState
 from palmimo_portal.core.apps_zip import UPLOAD_MAX_BYTES, extract_zip_to_staging
 from palmimo_portal.core.legacy_official import is_retired_official
 from palmimo_portal.core.manifest import (
@@ -74,6 +77,7 @@ from palmimo_portal.core.public_catalog import (
 )
 from palmimo_portal.core.secrets import mask_authorization_lines
 from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MAX_BYTES,
     AppDataPort,
     AppEnvironmentPort,
     AppExistsError,
@@ -173,6 +177,12 @@ class AppsJobContext:
     run_dir_root: Path = DEFAULT_RUN_DIR
     app_data_roots_valid: bool = True
     display_reconcile: DisplayReconciler | None = None
+    start_jobs: StartJobState = field(default_factory=StartJobState)
+
+    @property
+    def project_environment(self) -> AppEnvironmentPort:
+        assert self.app_environment is not None
+        return self.app_environment
 
     @property
     def app_data_port(self) -> AppDataPort:
@@ -429,41 +439,47 @@ def _check_disk_space(ctx: AppsJobContext, extra_bytes: int) -> None:
         raise DiskFullError(f"{free} bytes free, need at least {required} bytes")
 
 
-def _read_manifest(project_dir: Path, manifest_filename: str = DEFAULT_MANIFEST_FILENAME) -> Manifest:
-    manifest_path = project_dir / manifest_filename
-    if not manifest_path.is_file():
-        raise InvalidManifestSourceError(f"{manifest_filename} not found in {project_dir}")
+def _read_manifest(
+    project_dir: Path,
+    manifest_filename: str = DEFAULT_MANIFEST_FILENAME,
+    *,
+    app_environment: AppEnvironmentPort,
+    source_root: Path | None = None,
+) -> Manifest:
+    root = project_dir if source_root is None else source_root
+    content = _read_required_project_file(project_dir, manifest_filename, app_environment, root)
 
     def read_include(path: str) -> str:
         try:
-            with asset_source_path(project_dir, path).open("rb") as stream:
-                content = stream.read(65_537)
+            content = app_environment.read_project_asset(project_dir, path, 65_537, root=root)
             if len(content) > 65_536:
                 raise ValueError("asset include exceeds 64 KiB")
             return content.decode("utf-8")
         except (OSError, ValueError) as error:
             raise ManifestValidationError([f"invalid asset include: {error}"]) from error
 
-    manifest = parse_manifest(manifest_path.read_text(encoding="utf-8"), read_include=read_include)
+    manifest = parse_manifest(content.decode("utf-8"), read_include=read_include)
     for asset in manifest.assets.values():
         try:
-            asset_source_path(project_dir, asset.file)
+            app_environment.read_project_asset(
+                project_dir, asset.file, 0, root=root, max_size=DISPLAY_ASSET_SOURCE_MAX_BYTES
+            )
         except OSError as error:
             raise ManifestValidationError([f"invalid asset source {asset.file!r}: {error}"]) from error
-    return replace(manifest, translations=_read_translations(project_dir, manifest_filename))
+    return replace(manifest, translations=_read_translations(project_dir, manifest_filename, app_environment, root))
 
 
-def _read_translations(project_dir: Path, manifest_filename: str) -> dict[str, dict[str, str]]:
-    translation_path = project_dir / f"{manifest_filename}.i18n.json"
+def _read_translations(
+    project_dir: Path, manifest_filename: str, environment: AppEnvironmentPort, root: Path
+) -> dict[str, dict[str, str]]:
     try:
-        if translation_path.is_symlink() or not translation_path.is_file():
-            return {}
-        with translation_path.open("rb") as stream:
-            content = stream.read(MAX_TRANSLATIONS_BYTES + 1)
+        content = environment.read_project_file(
+            project_dir / f"{manifest_filename}.i18n.json", root=root, limit=MAX_TRANSLATIONS_BYTES + 1
+        )
         if len(content) > MAX_TRANSLATIONS_BYTES:
             return {}
         return parse_translation_file(content.decode("utf-8"))
-    except (OSError, UnicodeError):
+    except (OSError, ValueError, ManifestValidationError):
         return {}
 
 
@@ -489,15 +505,24 @@ def _stored_manifest(resolved_manifest_filename: str) -> str | None:
     return None if resolved_manifest_filename == DEFAULT_MANIFEST_FILENAME else resolved_manifest_filename
 
 
-def _check_pyproject(project_dir: Path) -> None:
-    if not (project_dir / _PYPROJECT_FILENAME).is_file():
-        raise InvalidManifestSourceError(f"{_PYPROJECT_FILENAME} not found in {project_dir}")
-
-
-def _read_requires_python(project_dir: Path) -> str | None:
+def _read_required_project_file(
+    project_dir: Path, filename: str, environment: AppEnvironmentPort, root: Path, *, limit: int | None = None
+) -> bytes:
     try:
-        data = tomllib.loads((project_dir / _PYPROJECT_FILENAME).read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+        return environment.read_project_file(project_dir / filename, root=root, limit=limit)
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise InvalidManifestSourceError(f"{filename} not found in {project_dir}") from error
+
+
+def _check_pyproject(ctx: AppsJobContext, project_dir: Path) -> None:
+    _read_required_project_file(project_dir, _PYPROJECT_FILENAME, ctx.project_environment, ctx.staging_dir, limit=0)
+
+
+def _read_requires_python(ctx: AppsJobContext, project_dir: Path) -> str | None:
+    try:
+        content = ctx.project_environment.read_project_file(project_dir / _PYPROJECT_FILENAME, root=ctx.staging_dir)
+        data = tomllib.loads(content.decode("utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, ManifestValidationError):
         return None
     project = data.get("project")
     if not isinstance(project, dict):
@@ -708,16 +733,30 @@ def _purge_with_sync(ctx: AppsJobContext, path: Path) -> str:
 
 def read_manifest_for_app(ctx: AppsJobContext, record: AppRecord) -> Manifest:
     """Return the validated manifest captured when this app was installed or updated."""
-    if record.manifest is not None:
-        manifest = manifest_from_snapshot(record.manifest)
-        try:
-            project_dir = resolve_subdir(ctx.app_dir(record.id), record.source.subdir)
-        except InvalidManifestSourceError:
+    tree = ctx.app_dir(record.id)
+    manifest = manifest_from_snapshot(record.manifest) if record.manifest is not None else None
+    try:
+        subdir = validate_git_subdir_shape(record.source.subdir)
+    except InvalidGitSourceError as error:
+        if manifest is not None:
             return manifest
-        return replace(manifest, translations=_read_translations(project_dir, _manifest_filename_for(record.source)))
+        raise InvalidManifestSourceError(str(error)) from error
+    if manifest is not None:
+        if ctx.app_environment is None:
+            return manifest
+        return replace(
+            manifest,
+            translations=_read_translations(
+                tree / (subdir or ""), _manifest_filename_for(record.source), ctx.app_environment, ctx.apps_dir
+            ),
+        )
     # Persisted legacy ledgers are rejected by the state adapter.
-    project_dir = resolve_subdir(ctx.app_dir(record.id), record.source.subdir)
-    return _read_manifest(project_dir, _manifest_filename_for(record.source))
+    return _read_manifest(
+        tree / (subdir or ""),
+        _manifest_filename_for(record.source),
+        app_environment=ctx.project_environment,
+        source_root=ctx.apps_dir,
+    )
 
 
 def _upload_size(upload: bytes | Path) -> int:
@@ -736,8 +775,10 @@ def preview_zip(ctx: AppsJobContext, upload: bytes | Path, manifest_filename: st
     staging_container = ctx.staging_dir / ctx.new_id()
     try:
         install_root = extract_zip_to_staging(upload, staging_container, manifest_filename=resolved_manifest)
-        manifest = _read_manifest(install_root, resolved_manifest)
-        _check_pyproject(install_root)
+        manifest = _read_manifest(
+            install_root, resolved_manifest, app_environment=ctx.project_environment, source_root=ctx.staging_dir
+        )
+        _check_pyproject(ctx, install_root)
         return manifest
     finally:
         purge_path(ctx, staging_container)
@@ -765,9 +806,15 @@ def preview_git(
             manifest=_stored_manifest(resolved_manifest),
             dest=staging_container,
         )
-        project_dir = resolve_subdir(staging_container, subdir)
-        manifest = _read_manifest(project_dir, resolved_manifest)
-        _check_pyproject(project_dir)
+        resolve_subdir(staging_container, subdir)
+        project = staging_container / (subdir or "")
+        manifest = _read_manifest(
+            project,
+            resolved_manifest,
+            app_environment=ctx.project_environment,
+            source_root=ctx.staging_dir,
+        )
+        _check_pyproject(ctx, project)
         return manifest
     finally:
         purge_path(ctx, staging_container)
@@ -817,8 +864,10 @@ def prepare_install_zip(
     staging_container = ctx.staging_dir / job_id
     try:
         install_root = extract_zip_to_staging(upload, staging_container, manifest_filename=resolved_manifest)
-        manifest = _read_manifest(install_root, resolved_manifest)
-        _check_pyproject(install_root)
+        manifest = _read_manifest(
+            install_root, resolved_manifest, app_environment=ctx.project_environment, source_root=ctx.staging_dir
+        )
+        _check_pyproject(ctx, install_root)
     except BaseException:
         purge_path(ctx, staging_container)
         raise
@@ -830,7 +879,7 @@ def prepare_install_zip(
         staging_container=staging_container,
         source=AppSource(type="zip", manifest=_stored_manifest(resolved_manifest)),
         commit=None,
-        requires_python=_read_requires_python(install_root),
+        requires_python=_read_requires_python(ctx, install_root),
     )
 
 
@@ -903,8 +952,14 @@ def _prepare_install_git_source(ctx: AppsJobContext, source: AppSource, job_id: 
     try:
         commit = _clone_app_source(ctx, source, staging_container)
         project_dir = resolve_subdir(staging_container, source.subdir)
-        manifest = _read_manifest(project_dir, resolved_manifest)
-        _check_pyproject(project_dir)
+        project = staging_container / (source.subdir or "")
+        manifest = _read_manifest(
+            project,
+            resolved_manifest,
+            app_environment=ctx.project_environment,
+            source_root=ctx.staging_dir,
+        )
+        _check_pyproject(ctx, project)
     except BaseException:
         purge_path(ctx, staging_container)
         raise
@@ -916,7 +971,7 @@ def _prepare_install_git_source(ctx: AppsJobContext, source: AppSource, job_id: 
         staging_container=staging_container,
         source=source,
         commit=commit,
-        requires_python=_read_requires_python(project_dir),
+        requires_python=_read_requires_python(ctx, project),
     )
 
 
@@ -960,10 +1015,14 @@ def commit_install(
         prepared.install_root,
         prepared.requires_python,
     )
-    with prepare_display_assets(ctx, prepared.manifest, prepared.project_dir, had_assets=False, on_step=on_step) as (
-        need,
-        directory,
-    ):
+    with prepare_display_assets(
+        ctx,
+        prepared.manifest,
+        prepared.install_root / (prepared.source.subdir or ""),
+        had_assets=False,
+        on_step=on_step,
+        source_root=ctx.staging_dir,
+    ) as (need, directory):
         on_step("swap")
         dest = ctx.app_dir(app_id)
         prepared.install_root.rename(dest)
@@ -1106,9 +1165,15 @@ def update_git(
             commit = _clone_app_source(ctx, target_source, staging_container)
         on_step("validate")
         project_dir = resolve_subdir(staging_container, target_source.subdir)
-        manifest = _read_manifest(project_dir, _manifest_filename_for(target_source))
-        _check_pyproject(project_dir)
-        requires_python = _read_requires_python(project_dir)
+        project = staging_container / (target_source.subdir or "")
+        manifest = _read_manifest(
+            project,
+            _manifest_filename_for(target_source),
+            app_environment=ctx.project_environment,
+            source_root=ctx.staging_dir,
+        )
+        _check_pyproject(ctx, project)
+        requires_python = _read_requires_python(ctx, project)
         _chmod_group_rwx(project_dir)
         on_step("sync")
         layout = resolve_layout(staging_container, target_source.subdir)
@@ -1119,9 +1184,10 @@ def update_git(
         with prepare_display_assets(
             ctx,
             manifest,
-            project_dir,
+            project,
             had_assets=bool(record.manifest and record.manifest.get("assets")),
             on_step=on_step,
+            source_root=ctx.staging_dir,
         ) as (need, directory):
             dropped_bindings, dropped_params, kept_bindings = _reconcile_dropped(ctx, name, manifest, record.params)
 
@@ -1436,7 +1502,9 @@ def read_asset_source_for_app(ctx: AppsJobContext, record: AppRecord, name: str)
         asset = manifest.assets.get(name)
         if asset is None or ctx.app_environment is None:
             return None
-        return ctx.app_environment.read_asset_source(_project_dir_for(ctx, record), asset.file)
+        _project_dir_for(ctx, record)
+        project_dir = ctx.app_dir(record.id) / (record.source.subdir or "")
+        return ctx.app_environment.read_asset_source(project_dir, asset.file, root=ctx.apps_dir)
     except (ManifestValidationError, InvalidManifestSourceError):
         return None
 

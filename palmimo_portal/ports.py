@@ -1844,11 +1844,15 @@ class DisplayToolError(Exception):
 
 
 class DisplayAssetConverterPort(Protocol):
-    def convert(self, src: Path, dst: Path) -> DisplayAssetConversion: ...
+    def convert(self, src: Path, dst: Path, *, max_output_bytes: int | None = None) -> DisplayAssetConversion:
+        """Raise DisplayBusyError if conversion would write beyond max_output_bytes."""
+        ...
 
     def inspect(self, path: Path) -> DisplayAssetConversion: ...
 
 
+PREVIEW_MAX_COUNT = 8
+PREVIEW_MAX_BYTES = 64 * 1024 * 1024
 PREVIEW_TTL_SECONDS = 600
 DISPLAY_ASSET_SOURCE_MAX_BYTES = 16 * 1024 * 1024
 DISPLAY_ASSET_SOURCE_MEDIA_TYPES = {
@@ -1870,6 +1874,10 @@ class DisplayAssetPreview:
 
 
 class DisplayAssetPreviewsPort(Protocol):
+    def startup(self) -> None: ...
+
+    def shutdown(self) -> None: ...
+
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview: ...
 
     def open(self, name: str, token: str) -> AbstractContextManager[DisplayAssetPreview | None]:
@@ -1901,9 +1909,25 @@ class DisplaySyncPort(Protocol):
 
 
 class AppEnvironmentPort(Protocol):
-    def read_asset_source(self, project_dir: Path, path: str) -> tuple[bytes, str] | None: ...
+    def check_project_directory(self, path: Path, *, root: Path) -> None: ...
 
-    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
+    def read_project_file(self, path: Path, *, root: Path, limit: int | None = None) -> bytes: ...
+
+    def read_project_asset(
+        self, project_dir: Path, path: str, limit: int, *, root: Path | None = None, max_size: int | None = None
+    ) -> bytes:
+        """Read at most limit bytes and enforce max_size on the opened file, even at a zero limit."""
+        ...
+
+    def copy_project_asset(self, project_dir: Path, path: str, target: Path, *, root: Path | None = None) -> None: ...
+
+    def read_asset_source(
+        self, project_dir: Path, path: str, *, root: Path | None = None
+    ) -> tuple[bytes, str] | None: ...
+
+    def read_display_firmware_need(
+        self, venv: Path, *, strict: bool = False, root: Path | None = None, require_venv: bool = False
+    ) -> DisplayFirmwareNeed:
         """Strict mode propagates transient I/O errors. Invalid declarations fall back to protocol 1."""
         ...
 

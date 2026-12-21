@@ -9,6 +9,7 @@ from typing import cast
 
 import pytest
 
+from palmimo_portal.adapters.display_assets import AppEnvironment
 from palmimo_portal.core.apps_jobs import AppsJobContext
 from palmimo_portal.core.apps_start import (
     AppBusyError,
@@ -133,6 +134,7 @@ def apps_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def ctx(apps_dir: Path, tmp_path: Path) -> AppsJobContext:
     return AppsJobContext(
+        app_environment=AppEnvironment(),
         apps_dir=apps_dir,
         uv_cache_dir=tmp_path / "uv-cache",
         git=FakeGitPort(),

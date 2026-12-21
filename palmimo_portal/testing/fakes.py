@@ -40,6 +40,8 @@ from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
     DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     IDENTITY_UNAVAILABLE,
+    PREVIEW_MAX_BYTES,
+    PREVIEW_MAX_COUNT,
     PREVIEW_TTL_SECONDS,
     AppAssetsStatus,
     AppDataEntry,
@@ -64,6 +66,7 @@ from palmimo_portal.ports import (
     DisplayAssetPreview,
     DisplayAssetPreviewsPort,
     DisplayAssetsStatus,
+    DisplayBusyError,
     DisplayDesireResult,
     DisplayFirmwareNeed,
     DisplayFirmwareResult,
@@ -772,15 +775,34 @@ class FakePlatformPort(PlatformPort):
 
 @dataclass
 class FakeAppEnvironmentPort(AppEnvironmentPort):
+    files: AppEnvironmentPort
     display_firmware_need: DisplayFirmwareNeed = "none"
     needs: dict[Path, DisplayFirmwareNeed] = field(default_factory=dict)
     calls: list[Path] = field(default_factory=list)
     asset_sources: dict[tuple[Path, str], tuple[bytes, str]] = field(default_factory=dict)
 
-    def read_asset_source(self, project_dir: Path, path: str) -> tuple[bytes, str] | None:
+    def check_project_directory(self, path: Path, *, root: Path) -> None:
+        self.files.check_project_directory(path, root=root)
+
+    def read_project_file(self, path: Path, *, root: Path, limit: int | None = None) -> bytes:
+        return self.files.read_project_file(path, root=root, limit=limit)
+
+    def read_project_asset(
+        self, project_dir: Path, path: str, limit: int, *, root: Path | None = None, max_size: int | None = None
+    ) -> bytes:
+        return self.files.read_project_asset(project_dir, path, limit, root=root, max_size=max_size)
+
+    def copy_project_asset(self, project_dir: Path, path: str, target: Path, *, root: Path | None = None) -> None:
+        self.files.copy_project_asset(project_dir, path, target, root=root)
+
+    def read_asset_source(self, project_dir: Path, path: str, *, root: Path | None = None) -> tuple[bytes, str] | None:
         return self.asset_sources.get((project_dir, path))
 
-    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
+    def read_display_firmware_need(
+        self, venv: Path, *, strict: bool = False, root: Path | None = None, require_venv: bool = False
+    ) -> DisplayFirmwareNeed:
+        if require_venv:
+            self.files.check_project_directory(venv, root=venv if root is None else root)
         self.calls.append(venv)
         return self.needs.get(venv, self.display_firmware_need)
 
@@ -795,9 +817,11 @@ class FakeDisplayAssetConverterPort(DisplayAssetConverterPort):
     inspect_calls: list[Path] = field(default_factory=list)
     error: Exception | None = None
 
-    def convert(self, src: Path, dst: Path) -> DisplayAssetConversion:
+    def convert(self, src: Path, dst: Path, *, max_output_bytes: int | None = None) -> DisplayAssetConversion:
         result = self.convert_in_memory(src, dst)
         if result.ok:
+            if max_output_bytes is not None and len(self.content) > max_output_bytes:
+                raise DisplayBusyError()
             dst.write_bytes(self.content)
         return result
 
@@ -823,20 +847,53 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
     _leased: dict[str, int] = field(default_factory=dict, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
 
+    _conversion_slots: threading.BoundedSemaphore = field(
+        default_factory=lambda: threading.BoundedSemaphore(2), init=False
+    )
+
+    def startup(self) -> None:
+        pass
+
+    def shutdown(self) -> None:
+        pass
+
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
+        if not self._conversion_slots.acquire(blocking=False):
+            raise DisplayBusyError()
+        try:
+            return self._create(name, content, suffix)
+        finally:
+            self._conversion_slots.release()
+
+    def _create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
         token = secrets.token_hex(16)
         path = Path("display-previews") / f"{token}.bin"
         source = path.with_suffix(suffix.lower())
         conversion = self.converter.convert_in_memory(source, path)
         preview = DisplayAssetPreview(token, name, path, conversion, source)
-        with self._lock:
-            now = self.monotonic()
-            for key, (_, deadline, _, _) in list(self._entries.items()):
-                if deadline <= now and key not in self._leased:
-                    del self._entries[key]
-            if conversion.ok:
-                self._entries[token] = (preview, now + PREVIEW_TTL_SECONDS, self.converter.content, content)
+        if conversion.ok:
+            converted = self.converter.content
+            size = len(converted) + len(content)
+            if size > PREVIEW_MAX_BYTES:
+                raise DisplayBusyError()
+            with self._lock:
+                self._make_room(size)
+                self._entries[token] = (preview, self.monotonic() + PREVIEW_TTL_SECONDS, converted, content)
         return preview
+
+    def _make_room(self, size: int) -> None:
+        now = self.monotonic()
+        for key, (_, deadline, _, _) in tuple(self._entries.items()):
+            if deadline <= now and key not in self._leased:
+                del self._entries[key]
+        while len(self._entries) >= PREVIEW_MAX_COUNT or (
+            size + sum(len(converted) + len(source) for _, _, converted, source in self._entries.values())
+            > PREVIEW_MAX_BYTES
+        ):
+            oldest = next((token for token in self._entries if token not in self._leased), None)
+            if oldest is None:
+                raise DisplayBusyError()
+            del self._entries[oldest]
 
     @contextlib.contextmanager
     def open(self, name: str, token: str) -> Iterator[DisplayAssetPreview | None]:

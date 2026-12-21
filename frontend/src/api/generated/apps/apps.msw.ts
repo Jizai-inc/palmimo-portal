@@ -38,6 +38,7 @@ import type {
   PublicInstallRequest,
   PublicUpdateRequest,
   SourceUpdateRequest,
+  StartRequest,
   StopResponse,
   UpdateCheckResponse
 } from '../models';
@@ -404,8 +405,8 @@ export const getPutSourceApiV1AppsNameSourcePutMockHandler = (overrideResponse?:
   }, options)
 }
 
-export const getStartAppEndpointApiV1AppsNameStartPostMockHandler = (overrideResponse?: AppJobAcceptedResponse | ((info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => Promise<AppJobAcceptedResponse> | AppJobAcceptedResponse), options?: RequestHandlerOptions) => {
-  return http.post<{ name: string }>('*/api/v1/apps/:name/start', async (info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => {
+export const getStartAppEndpointApiV1AppsNameStartPostMockHandler = (overrideResponse?: AppJobAcceptedResponse | ((info: Parameters<HttpResponseResolver<{ name: string }, StartRequest | null>>[0]) => Promise<AppJobAcceptedResponse> | AppJobAcceptedResponse), options?: RequestHandlerOptions) => {
+  return http.post<{ name: string }, StartRequest | null>('*/api/v1/apps/:name/start', async (info: Parameters<HttpResponseResolver<{ name: string }, StartRequest | null>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

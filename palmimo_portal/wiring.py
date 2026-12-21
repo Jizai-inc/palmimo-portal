@@ -256,7 +256,7 @@ def build_adapters(settings: Settings) -> AdapterBundle:
             app_data=FakeAppDataPort(),
             disk=FakeDiskPort(),
             app_unit=FakeAppUnitPort(),
-            app_environment=FakeAppEnvironmentPort(),
+            app_environment=FakeAppEnvironmentPort(AppEnvironment()),
             asset_converter=fake_converter,
             standard_assets=FakeStandardAssetsPort(),
             display_previews=FakeDisplayAssetPreviews(fake_converter, fake_clock.monotonic),

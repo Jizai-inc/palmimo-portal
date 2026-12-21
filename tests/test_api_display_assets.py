@@ -86,6 +86,37 @@ def _preview(client: TestClient, name: str = "happy") -> dict:
     return response.json()
 
 
+def test_disk_preview_can_be_created_on_a_second_lifespan(
+    app: FastAPI, adapters: FakeAdapterBundle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = DisplayAssetPreviews(tmp_path / "previews", adapters.asset_converter)
+    monkeypatch.setattr(app.state, "adapters", replace(adapters, display_previews=store))
+    adapters.platform.display_firmware_selection = DisplayFirmwareSelection(2, "initial")
+    adapters.platform.display_assets = DisplayAssetsStatus(32768, (STANDARD,), {}, ())
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=HEADERS)
+        adapters.saved_networks.save("home", "", first=False)
+        login_session(client, "hunter2")
+        first = _preview(client)
+
+    with TestClient(app) as client:
+        login_session(client, "hunter2")
+        second = _preview(client)
+
+    assert first["token"] != second["token"]
+
+
+def test_put_reports_evicted_preview_as_expired(client: TestClient) -> None:
+    oldest = _preview(client)["token"]
+    for _ in range(8):
+        _preview(client)
+
+    response = client.put(f"{BASE}/standard/happy", json={"token": oldest}, headers=HEADERS)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "display_asset_preview_expired"
+
+
 def test_fake_preview_leaves_existing_preview_directory_untouched(client: TestClient, settings: Settings) -> None:
     directory = settings.state_dir / "display-assets"
     directory.mkdir(parents=True)
@@ -607,10 +638,13 @@ def test_asset_sources_require_session_header_even_with_cookie(client: TestClien
 @pytest.fixture
 def disk_previews(
     app: FastAPI, adapters: FakeAdapterBundle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> DisplayAssetPreviews:
+) -> Iterator[DisplayAssetPreviews]:
     store = DisplayAssetPreviews(tmp_path / "previews", adapters.asset_converter, adapters.clock.monotonic)
     monkeypatch.setattr(app.state, "adapters", replace(app.state.adapters, display_previews=store))
-    return store
+    try:
+        yield store
+    finally:
+        store.shutdown()
 
 
 @pytest.mark.parametrize("name", ["happy", "retired"])

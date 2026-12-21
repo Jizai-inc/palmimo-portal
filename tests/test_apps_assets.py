@@ -39,7 +39,12 @@ AssetEnv = tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner]
 
 
 def archive(
-    names: tuple[str, ...] = ("welcome",), *, device: bool = True, slot: bool = False, env: str | None = None
+    names: tuple[str, ...] = ("welcome",),
+    *,
+    device: bool = True,
+    slot: bool = False,
+    env: str | None = None,
+    asset_prefix: str = "",
 ) -> bytes:
     text = 'schema=2\nname="face"\ndescription="Face"\ncommand=["run"]\n'
     if device:
@@ -47,7 +52,7 @@ def archive(
     if env is not None:
         text += f'[env.{env}]\ndescription="Token"\n'
     for name in names:
-        text += f'[assets.{name}]\nfile="{name}.json"\ndescription="{name}"\n'
+        text += f'[assets.{name}]\nfile="{asset_prefix}{name}.json"\ndescription="{name}"\n'
         if slot:
             text += f'[assets.{name}.params.eye]\ndescription="Eye"\n'
     buffer = io.BytesIO()
@@ -55,7 +60,7 @@ def archive(
         target.writestr("palmimo.toml", text)
         target.writestr("pyproject.toml", '[project]\nname="face"\nversion="0"\n')
         for name in names:
-            target.writestr(f"{name}.json", "{}")
+            target.writestr(f"{asset_prefix}{name}.json", "{}")
     return buffer.getvalue()
 
 
@@ -246,10 +251,10 @@ def test_asset_stage_only_locks_status_and_replace(
     events: list[str] = []
     convert = adapters.asset_converter.convert
 
-    def convert_asset(src: Path, dst: Path) -> DisplayAssetConversion:
+    def convert_asset(src: Path, dst: Path, *, max_output_bytes: int | None = None) -> DisplayAssetConversion:
         with adapters.state.lock_run():
             events.append("convert")
-        return convert(src, dst)
+        return convert(src, dst, max_output_bytes=max_output_bytes)
 
     adapters.asset_converter.convert = convert_asset  # type: ignore[method-assign]
 
@@ -463,6 +468,30 @@ def test_asset_sources_changed_by_sync_are_rejected_before_conversion(
     assert not adapters.asset_converter.convert_calls
     assert not adapters.platform.replace_display_assets_calls
     assert APP_ID not in adapters.state.read_apps_state().apps
+
+
+def test_reconcile_converts_the_original_when_the_asset_directory_changes(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive(asset_prefix="faces/"))).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    project = ctx.app_dir(APP_ID)
+    faces = project / "faces"
+    observed = []
+    original = adapters.asset_converter.convert
+
+    def convert(path: Path, target: Path) -> DisplayAssetConversion:
+        faces.rename(project / "old-faces")
+        faces.mkdir()
+        (faces / "welcome.json").write_bytes(b'{"replacement": true}')
+        observed.append(path.read_bytes())
+        return original(path, target)
+
+    monkeypatch.setattr(adapters.asset_converter, "convert", convert)
+    asset_app.state.display_reconcile.reconcile(ctx, {APP_ID})
+
+    assert observed == [b"{}"]
 
 
 @pytest.mark.parametrize(
@@ -1354,6 +1383,7 @@ def test_reconcile_leaves_unreadable_inputs_pending(
     asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, unreadable: str
 ) -> None:
     import errno
+    import os
 
     from palmimo_portal.adapters.display_assets import AppEnvironment
 
@@ -1362,25 +1392,20 @@ def test_reconcile_leaves_unreadable_inputs_pending(
     adapters.platform.display_assets.apps.clear()
     source = ctx.app_dir(APP_ID) / "welcome.json"
     venv = ctx.app_dir(APP_ID) / ".venv"
-    original = Path.lstat
-    original_stat = Path.stat
+    original_open = os.open
 
-    def lstat(path: Path) -> Any:
-        if path == source:
+    def open_asset(path: str | Path, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == (source.name if unreadable == "source" else venv.name) and kwargs.get("dir_fd") is not None:
             raise OSError(errno.EIO, "read error")
-        return original(path)
+        return original_open(path, flags, *args, **kwargs)
 
+    environment = AppEnvironment()
+    monkeypatch.setattr(os, "open", open_asset)
     if unreadable == "source":
-        monkeypatch.setattr(Path, "lstat", lstat)
-    else:
-
-        def stat(path: Path, **kwargs: Any) -> Any:
-            if path == venv:
-                raise OSError(errno.EIO, "venv read error")
-            return original_stat(path, **kwargs)
-
-        monkeypatch.setattr(Path, "stat", stat)
-        ctx = replace(ctx, app_environment=AppEnvironment())
+        monkeypatch.setattr(
+            environment, "read_display_firmware_need", adapters.app_environment.read_display_firmware_need
+        )
+    ctx = replace(ctx, app_environment=environment)
     reconciler = asset_app.state.display_reconcile
     reconciler.reconcile(ctx, {APP_ID})
     assert reconciler.state_of(APP_ID).state == "pending"
@@ -1594,17 +1619,188 @@ def test_reconcile_classifies_broken_inputs_as_unfixable(asset_app: FastAPI, env
 
 def test_manifest_validation_reports_an_unreadable_asset_source(env: AssetEnv, monkeypatch: pytest.MonkeyPatch) -> None:
     import errno
+    import os
 
+    from palmimo_portal.adapters.display_assets import AppEnvironment
     from palmimo_portal.core.manifest import ManifestValidationError
 
     ctx, _, _ = env
-    original = Path.lstat
+    original = os.open
 
-    def unreadable(path: Path) -> Any:
-        if path.name == "welcome.json":
+    def unreadable(path: str | Path, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == "welcome.json" and kwargs.get("dir_fd") is not None:
             raise OSError(errno.EIO, "cannot read asset")
-        return original(path)
+        return original(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "lstat", unreadable)
+    monkeypatch.setattr(os, "open", unreadable)
     with pytest.raises(ManifestValidationError, match="cannot read asset"):
-        prepare_install_zip(ctx, archive())
+        prepare_install_zip(replace(ctx, app_environment=AppEnvironment()), archive())
+
+
+@pytest.mark.parametrize("problem", ["oversized", "subdir_symlink"])
+@pytest.mark.parametrize("operation", ["install", "update"])
+def test_git_asset_source_is_rejected_during_manifest_validation(
+    env: AssetEnv, monkeypatch: pytest.MonkeyPatch, problem: str, operation: str
+) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+    from palmimo_portal.core.manifest import ManifestValidationError
+
+    ctx, adapters, _ = env
+    environment = AppEnvironment()
+    monkeypatch.setattr(environment, "read_display_firmware_need", adapters.app_environment.read_display_firmware_need)
+    ctx = replace(ctx, app_environment=environment)
+    runner = AppsJobRunner(adapters.state, ctx, adapters.app_unit, run_in_thread=False)
+    url = "https://example.com/repo"
+    invalid = operation == "install"
+
+    def seed(dest: Path, _: str, ref: str, ref_kind: str) -> None:
+        project = dest / ("real" if invalid and problem == "subdir_symlink" else "project")
+        project.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
+            zipped.extractall(project)
+        if invalid and problem == "subdir_symlink":
+            (dest / "project").symlink_to(project, target_is_directory=True)
+        if invalid and problem == "oversized":
+            with (project / "welcome.json").open("wb") as source:
+                source.truncate(16 * 1024 * 1024 + 1)
+
+    adapters.git.on_clone = seed
+    reason = "file exceeds size limit" if problem == "oversized" else "asset paths cannot follow symlinks"
+    if operation == "install":
+        with pytest.raises(ManifestValidationError, match=reason):
+            prepare_install_git(ctx, url=url, ref="main", ref_kind="branch", subdir="project")
+    else:
+        prepared = prepare_install_git(ctx, url=url, ref="main", ref_kind="branch", subdir="project")
+        assert runner.start_install(prepared).state == "done"
+        [app_id] = adapters.state.read_apps_state().apps
+        invalid = True
+        job = runner.start_update(app_id)
+        assert job.state == "failed" and job.error_code == "manifest_invalid"
+        assert job.step == "validate"
+        assert job.error is not None and reason in job.error
+
+
+@pytest.mark.parametrize("operation", ["install", "update"])
+def test_git_project_symlink_created_during_sync_is_rejected_before_asset_conversion(
+    env: AssetEnv, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+    from palmimo_portal.ports import UnitStatus
+
+    ctx, adapters, _ = env
+    environment = AppEnvironment()
+    monkeypatch.setattr(environment, "read_display_firmware_need", adapters.app_environment.read_display_firmware_need)
+    ctx = replace(ctx, app_environment=environment)
+    runner = AppsJobRunner(adapters.state, ctx, adapters.app_unit, run_in_thread=False)
+
+    def seed(dest: Path, url: str, ref: str, ref_kind: str) -> None:
+        project = dest / "project"
+        project.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
+            zipped.extractall(project)
+
+    adapters.git.on_clone = seed
+    prepared = prepare_install_git(ctx, url="https://example.com/repo", ref="main", ref_kind="branch", subdir="project")
+    if operation == "update":
+        assert runner.start_install(prepared).state == "done"
+        [app_id] = adapters.state.read_apps_state().apps
+        before = adapters.state.read_apps_state().apps[app_id]
+
+    wait_for_sync = adapters.sync_unit.wait
+
+    def replace_project(instance: str, timeout_s: float) -> UnitStatus:
+        status = wait_for_sync(instance, timeout_s)
+        project = ctx.staging_dir / instance / "project"
+        moved = project.with_name("moved")
+        project.rename(moved)
+        project.symlink_to(moved.name, target_is_directory=True)
+        return status
+
+    adapters.asset_converter.convert_calls.clear()
+    monkeypatch.setattr(adapters.sync_unit, "wait", replace_project)
+    job = runner.start_install(prepared) if operation == "install" else runner.start_update(app_id)
+
+    assert job.state == "failed" and job.error_code == "manifest_invalid"
+    assert not adapters.asset_converter.convert_calls
+    if operation == "update":
+        assert (ctx.app_dir(app_id) / "project").is_dir()
+        assert not (ctx.app_dir(app_id) / "project").is_symlink()
+        assert adapters.state.read_apps_state().apps[app_id].source == before.source
+    else:
+        assert not adapters.state.read_apps_state().apps
+
+
+def test_git_install_rejects_a_pyproject_symlink(env: AssetEnv) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+    from palmimo_portal.ports import InvalidManifestSourceError
+
+    ctx, adapters, _ = env
+
+    def seed(dest: Path, url: str, ref: str, ref_kind: str) -> None:
+        dest.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
+            zipped.extractall(dest)
+        pyproject = dest / "pyproject.toml"
+        pyproject.rename(dest / "other.toml")
+        pyproject.symlink_to("other.toml")
+
+    adapters.git.on_clone = seed
+    ctx = replace(ctx, app_environment=AppEnvironment())
+    with pytest.raises(InvalidManifestSourceError, match=r"pyproject\.toml not found"):
+        prepare_install_git(ctx, url="https://example.com/repo", ref="main", ref_kind="branch")
+
+
+def test_reconcile_does_not_use_a_venv_symlink(asset_app: FastAPI, env: AssetEnv, tmp_path: Path) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    outside = tmp_path / "other-venv"
+    site = outside / "lib/python3.12/site-packages"
+    dist = site / "palmimo_sdk-2.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "RECORD").write_text("palmimo_sdk/display_firmware.json,,\n")
+    package = site / "palmimo_sdk"
+    package.mkdir()
+    (package / "display_firmware.json").write_text('{"schema":1,"protocol":2}')
+    (ctx.app_dir(APP_ID) / ".venv").symlink_to(outside, target_is_directory=True)
+
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(replace(ctx, app_environment=AppEnvironment()), {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "unfixable"
+    assert APP_ID not in adapters.platform.display_assets.apps
+
+
+def test_manifest_snapshot_ignores_translations_through_a_project_symlink(env: AssetEnv, tmp_path: Path) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+    from palmimo_portal.core.apps_jobs import read_manifest_for_app
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    record = adapters.state.read_apps_state().apps[APP_ID]
+    tree = ctx.app_dir(APP_ID)
+    moved = tmp_path / "other-tree"
+    tree.rename(moved)
+    (moved / "palmimo.toml.i18n.json").write_text('{"schema":1,"translations":{"ja":{"description":"Other"}}}')
+    tree.symlink_to(moved, target_is_directory=True)
+
+    assert read_manifest_for_app(replace(ctx, app_environment=AppEnvironment()), record).translations == {}
+
+
+@pytest.mark.parametrize("subdir", ["/unexpected", "../unexpected"])
+def test_reconcile_marks_an_invalid_stored_subdir_unfixable(asset_app: FastAPI, env: AssetEnv, subdir: str) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    state = adapters.state.read_apps_state()
+    record = state.apps[APP_ID]
+    adapters.state.write_apps_state(
+        replace(state, apps={APP_ID: replace(record, source=replace(record.source, subdir=subdir))})
+    )
+
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+
+    result = reconciler.state_of(APP_ID)
+    assert (result.state, result.kind) == ("unfixable", "missing")

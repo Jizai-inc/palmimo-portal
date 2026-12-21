@@ -16,6 +16,7 @@ from typing import cast
 
 import pytest
 
+from palmimo_portal.adapters.display_assets import AppEnvironment
 from palmimo_portal.adapters.state import JsonFileStateStore
 from palmimo_portal.core import apps_jobs
 from palmimo_portal.core.apps import finalize_apps_state
@@ -75,6 +76,7 @@ def _zip_bytes(name: str = "palmimo-teleop", requires_python: str | None = None)
 @pytest.fixture
 def ctx(tmp_path: Path) -> AppsJobContext:
     return AppsJobContext(
+        app_environment=AppEnvironment(),
         apps_dir=tmp_path / "apps",
         uv_cache_dir=tmp_path / "uv-cache",
         git=FakeGitPort(),

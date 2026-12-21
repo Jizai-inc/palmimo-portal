@@ -496,6 +496,7 @@
     "display_firmware_failed": "The face firmware could not be prepared. Try again.",
     "display_sync_failed": "The face assets could not be synchronized. Try again.",
     "display_asset_invalid": "That face asset could not be converted. Check the reported errors.",
+    "display_firmware_switch_unconfirmed": "Confirm the face display firmware switch before starting the app.",
     "display_assets_pending": "Preparing face assets. Wait a moment and try again.",
     "display_assets_unavailable": "The face assets could not be prepared.",
     "display_assets_require_v2": "Face assets require display firmware 2 and access to the face display.",

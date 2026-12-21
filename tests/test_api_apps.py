@@ -15,12 +15,12 @@ import sys
 import threading
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from itertools import islice
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 
 import httpx
 import pytest
@@ -41,7 +41,9 @@ from palmimo_portal.ports import (
     AppSource,
     AppsState,
     DisplayFirmwareNeed,
+    DisplayFirmwareSelection,
     GitCommandError,
+    PreemptedApp,
     UnitStatus,
     UpdateJob,
     UpdateState,
@@ -994,6 +996,42 @@ def _touch_venv(settings: Settings, name: str) -> None:
     (venv_bin / "python").write_text("", encoding="utf-8")
 
 
+@pytest.mark.parametrize("subdir", ["/unexpected", "../unexpected"])
+@pytest.mark.parametrize(("has_snapshot", "running"), [(True, False), (False, False), (True, True)])
+def test_app_detail_handles_an_invalid_stored_subdir(
+    client: TestClient, adapters: FakeAdapterBundle, subdir: str, has_snapshot: bool, running: bool
+) -> None:
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    state = adapters.state.read_apps_state()
+    record = state.apps[ZIP_TELEOP_ID]
+    adapters.state.write_apps_state(
+        replace(
+            state,
+            apps={
+                **state.apps,
+                ZIP_TELEOP_ID: replace(
+                    record,
+                    source=replace(record.source, subdir=subdir),
+                    manifest=record.manifest if has_snapshot else None,
+                ),
+            },
+        )
+    )
+
+    if running:
+        adapters.app_unit.simulate_active_state(ZIP_TELEOP_ID, UnitStatus("active", "running", "success", 0))
+
+    response = client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}")
+
+    assert response.status_code == 200
+    assert (response.json()["manifest"] is not None) == has_snapshot
+    assert response.json()["description"] == ("d" if has_snapshot else "")
+    assert response.json()["translations"] == {}
+    assert response.json()["status"] == ("running" if running else "stopped")
+    assert response.json()["url"] is None
+
+
 def test_start_returns_404_for_an_unknown_app(client: TestClient, adapters: FakeAdapterBundle) -> None:
     client = _authenticated_client(client, adapters)
 
@@ -1633,6 +1671,232 @@ def test_deprecated_autostart_enable_keeps_at_most_one_app_on(client: TestClient
     assert (apps["zip.app-a"].autostart, apps["zip.app-b"].autostart) == (False, True)
 
 
+@pytest.mark.parametrize(
+    ("need", "desired", "body", "accepted"),
+    [
+        ("2", 1, None, False),
+        ("2", 1, {}, False),
+        ("2", 1, {"confirm_display_firmware_switch": False}, False),
+        ("2", 1, {"confirm_display_firmware_switch": True}, True),
+        ("2", 2, None, True),
+        ("2", None, None, False),
+        ("none", 1, None, True),
+    ],
+)
+def test_start_requires_confirmation_when_the_firmware_stage_can_write(
+    client: TestClient,
+    app: FastAPI,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    need: DisplayFirmwareNeed,
+    desired: Literal[1, 2] | None,
+    body: dict[str, bool] | None,
+    accepted: bool,
+) -> None:
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    state = adapters.state.read_apps_state()
+    record = state.apps[ZIP_TELEOP_ID]
+    assert record.manifest is not None
+    record = replace(record, manifest={**record.manifest, "devices": ["motor_display"]})
+    before = replace(state, apps={**state.apps, ZIP_TELEOP_ID: record})
+    adapters.state.write_apps_state(before)
+    adapters.app_environment.display_firmware_need = need
+    selection = DisplayFirmwareSelection(desired, "app-start") if desired is not None else None
+    adapters.platform.display_firmware_selection = selection
+    generation = app.state.deferred_startup.generation()
+    firmware_calls = adapters.platform.display_firmware_calls
+    desire_calls = list(adapters.platform.desire_display_firmware_calls)
+
+    response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", json=body, headers=CSRF_HEADERS)
+
+    if accepted:
+        assert response.status_code == 202
+        assert response.json()["job"]["state"] == "done"
+        assert adapters.app_unit.start_calls == [ZIP_TELEOP_ID]
+    else:
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "display_firmware_switch_unconfirmed"
+        assert adapters.platform.read_display_firmware_selection() == selection
+        assert adapters.platform.desire_display_firmware_calls == desire_calls
+        assert adapters.platform.display_firmware_calls == firmware_calls
+        assert adapters.state.read_apps_state() == before
+        assert app.state.deferred_startup.generation() == generation
+        assert not adapters.app_unit.start_calls
+        with adapters.state.lock_apps(), adapters.state.lock_run():
+            pass
+
+
+@pytest.mark.parametrize("outcome", ["done", "failed", "interrupted"])
+def test_start_reads_terminal_job_and_repairs_a_stale_running_entry(
+    client: TestClient,
+    app: FastAPI,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    assert _install_zip(client, "next").status_code == 202
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    _touch_venv(settings, "zip.next")
+    url = f"/api/v1/apps/{ZIP_TELEOP_ID}"
+    if outcome == "interrupted":
+        from palmimo_portal.core.apps_start_job import StartJobRunner
+
+        app.state.start_job_runner = StartJobRunner(
+            replace(app.state.start_deps, now=adapters.clock.monotonic), run_in_thread=False
+        )
+        adapters.clock.monotonic_value = 100
+        job_id = "abandoned-start"
+        adapters.state.update_apps_state(
+            lambda state: replace(
+                state,
+                current_job=AppJob(job_id, "start", "running", "launch", None, 0, None),
+                current_job_app=ZIP_TELEOP_ID,
+            )
+        )
+    else:
+        original_update = adapters.state.update_apps_state
+
+        def update(fn: Callable[[AppsState], AppsState]) -> AppsState:
+            def apply(state: AppsState) -> AppsState:
+                updated = fn(state)
+                if state.current_job is not None and updated.current_job is None:
+                    raise OSError("ledger unavailable")
+                return updated
+
+            return original_update(apply)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(adapters.state, "update_apps_state", update)
+            if outcome == "failed":
+                patch.setattr(adapters.app_unit, "raise_on_start", RuntimeError("launch failed"))
+            response = client.post(f"{url}/start", headers=CSRF_HEADERS)
+            assert response.status_code == 202
+            job_id = response.json()["job"]["id"]
+
+    assert adapters.state.read_apps_state().current_job is not None
+    if outcome == "done":
+        adapters.app_unit.simulate_active_state(ZIP_TELEOP_ID, UnitStatus("active", "running", "success", 0))
+    result = client.get(f"/api/v1/apps/jobs/{job_id}")
+    assert result.status_code == 200
+    assert result.json()["state"] == ("done" if outcome == "done" else "failed")
+    assert (
+        result.json()["error_code"] == {"done": None, "failed": "start_failed", "interrupted": "interrupted"}[outcome]
+    )
+    if outcome == "interrupted":
+        adapters.clock.monotonic_value = 150
+        assert result.json()["finished_at"] == 100
+        assert client.get(f"/api/v1/apps/jobs/{job_id}").json()["finished_at"] == 100
+
+    summary = next(app for app in client.get("/api/v1/apps").json()["apps"] if app["id"] == ZIP_TELEOP_ID)
+    assert summary["status"] == ("running" if outcome == "done" else "stopped")
+    assert summary["last_job"]["id"] == job_id
+    assert summary["last_job"]["state"] == result.json()["state"]
+    autostart = client.put(f"{url}/autostart", json={"enabled": False}, headers=CSRF_HEADERS)
+    assert autostart.status_code == 200
+    assert autostart.json()["last_job"]["id"] == job_id
+    assert autostart.json()["last_job"]["state"] == result.json()["state"]
+
+    if outcome == "done":
+        assert client.post(f"{url}/stop", headers=CSRF_HEADERS).status_code == 202
+    next_start = "/api/v1/apps/zip.next/start"
+    with monkeypatch.context() as patch:
+
+        def fail_write(fn: Callable[[AppsState], AppsState]) -> AppsState:
+            raise OSError("ledger still unavailable")
+
+        patch.setattr(adapters.state, "update_apps_state", fail_write)
+        assert client.post(next_start, headers=CSRF_HEADERS).json()["error"]["code"] == "start_failed"
+        assert client.get(f"/api/v1/apps/jobs/{job_id}").json()["state"] == result.json()["state"]
+
+    follow_up = client.post(next_start, headers=CSRF_HEADERS)
+    assert follow_up.status_code == 202
+    assert follow_up.json()["job"]["state"] == "done"
+    repaired = adapters.state.read_apps_state().apps[ZIP_TELEOP_ID].last_job
+    assert repaired is not None and repaired.id == job_id and repaired.state == result.json()["state"]
+    assert repaired.finished_at == result.json()["finished_at"]
+
+
+@pytest.mark.parametrize("operation", ["display-firmware", "wifi-setup", "update", "install", "delete"])
+def test_failed_start_job_write_is_repaired_before_other_app_operations(
+    client: TestClient,
+    app: FastAPI,
+    adapters: FakeAdapterBundle,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: Literal["display-firmware", "wifi-setup", "update", "install", "delete"],
+) -> None:
+    from palmimo_portal.core.display_firmware import restore_preempted_app
+    from palmimo_portal.core.wifi_setup import WifiSetupApps
+
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    _touch_venv(settings, ZIP_TELEOP_ID)
+    if operation == "update":
+
+        def seed(dest: Path, url: str, ref: str, ref_kind: str) -> None:
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "palmimo.toml").write_text('schema=1\nname="next"\ndescription="d"\ncommand=["run"]\n')
+            (dest / "pyproject.toml").write_text('[project]\nname="next"\nversion="0"\n')
+
+        adapters.git.on_clone = seed
+        installed = client.post(
+            "/api/v1/apps/install",
+            json={"source": {"type": "git", "url": "https://example.com/repo", "ref": "main", "ref_kind": "branch"}},
+            headers=CSRF_HEADERS,
+        )
+        assert installed.json()["job"]["state"] == "done"
+    elif operation == "delete":
+        assert _install_zip(client, "next").status_code == 202
+
+    original_update = adapters.state.update_apps_state
+
+    def update(fn: Callable[[AppsState], AppsState]) -> AppsState:
+        def apply(state: AppsState) -> AppsState:
+            updated = fn(state)
+            if state.current_job is not None and updated.current_job is None:
+                raise OSError("ledger unavailable")
+            return updated
+
+        return original_update(apply)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapters.state, "update_apps_state", update)
+        patch.setattr(adapters.app_unit, "raise_on_start", RuntimeError("launch failed"))
+        response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", headers=CSRF_HEADERS)
+        assert response.status_code == 202
+        job_id = response.json()["job"]["id"]
+
+    if operation in {"display-firmware", "wifi-setup"}:
+        adapters.state.write_preempted_app(PreemptedApp(ZIP_TELEOP_ID, operation))
+        adapters.app_unit.start_calls.clear()
+        if operation == "display-firmware":
+            restore_preempted_app(app.state.start_deps)
+        else:
+            assert WifiSetupApps(app.state.start_deps, hostname="robot").restore(hold=False)
+        assert adapters.state.read_preempted_app() is None
+        assert adapters.app_unit.start_calls == [ZIP_TELEOP_ID]
+    elif operation == "update":
+        response = client.post("/api/v1/apps/git.next/update", headers=CSRF_HEADERS)
+        assert response.status_code == 202
+        assert response.json()["job"]["state"] == "done"
+    elif operation == "install":
+        assert _install_zip(client, "next").json()["job"]["state"] == "done"
+    else:
+        response = client.delete("/api/v1/apps/zip.next", headers=CSRF_HEADERS)
+        assert response.status_code == 202
+        assert response.json()["job"]["state"] == "done"
+
+    state = adapters.state.read_apps_state()
+    assert state.current_job is None
+    terminal = state.apps[ZIP_TELEOP_ID].last_job
+    assert terminal is not None and terminal.id == job_id and terminal.error_code == "start_failed"
+
+
 @pytest.mark.usefixtures("directory_app_data")
 @pytest.mark.parametrize("data_becomes_unavailable", [False, True])
 def test_start_job_exposes_firmware_progress_and_blocks_power_until_finished(
@@ -1726,7 +1990,11 @@ def test_start_refuses_data_repair_failure_before_releasing_display(
             raise PermissionError(errno.EPERM, "permission denied", path)
 
     monkeypatch.setattr(app.state.apps_job_context.app_data_port, "prepare", prepare)
-    response = client.post(f"/api/v1/apps/{ZIP_TELEOP_ID}/start", headers=CSRF_HEADERS)
+    response = client.post(
+        f"/api/v1/apps/{ZIP_TELEOP_ID}/start",
+        json={"confirm_display_firmware_switch": True},
+        headers=CSRF_HEADERS,
+    )
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "app_data_unavailable"

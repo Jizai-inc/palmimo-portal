@@ -25,9 +25,47 @@ export class PortalApiError extends Error {
 }
 
 const CSRF_HEADER_NAME = "X-Requested-With";
-const CSRF_HEADER_VALUE = "PalmimoPortal";
+const CSRF_HEADER_VALUE = "PalmimoPortal/2";
+const SESSION_KEY = "palmimo.session";
+const SESSION_HEADER = "X-Palmimo-Session";
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const BLOB_CONTENT_TYPES = new Set(["application/octet-stream", "image/png", "image/jpeg", "image/gif", "image/webp"]);
+const BLOB_CONTENT_TYPES = new Set([
+  "application/octet-stream", "application/x-ndjson", "image/png", "image/jpeg", "image/gif", "image/webp",
+]);
+const SESSION_ISSUERS = new Set(["/api/v1/auth/login", "/api/v1/auth/change-password"]);
+const SESSION_ENDERS = new Set(["/api/v1/auth/logout", "/api/v1/auth/reset"]);
+const DOWNLOAD_URL_LIFETIME_MS = 30_000;
+
+let fallbackSession: { token: string | null; stored: string | null | undefined } | undefined;
+
+function readStoredSession(): string | null | undefined {
+  try {
+    return window.localStorage.getItem(SESSION_KEY);
+  } catch {
+    return undefined;
+  }
+}
+
+function readSessionToken(): string | null {
+  const stored = readStoredSession();
+  if (fallbackSession && (stored === undefined || stored === fallbackSession.stored)) {
+    return fallbackSession.token;
+  }
+  fallbackSession = undefined;
+  return stored ?? null;
+}
+
+function storeSessionToken(token: string | null): void {
+  try {
+    const storage = window.localStorage;
+    if (token === null) storage.removeItem(SESSION_KEY);
+    else storage.setItem(SESSION_KEY, token);
+    fallbackSession = readStoredSession() === undefined ? { token, stored: undefined } : undefined;
+  } catch {
+    // A later write from another tab supersedes the in-memory fallback.
+    fallbackSession = { token, stored: readStoredSession() };
+  }
+}
 
 function isPortalErrorBody(value: unknown): value is PortalErrorBody {
   if (typeof value !== "object" || value === null || !("error" in value)) {
@@ -58,6 +96,10 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
     // is what CSRFMiddleware (palmimo_portal/app.py) checks for.
     headers.set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE);
   }
+  if (url.startsWith("/api/")) {
+    const sessionToken = readSessionToken();
+    if (sessionToken) headers.set(SESSION_HEADER, sessionToken);
+  }
 
   const response = await fetch(url, {
     ...options,
@@ -67,6 +109,8 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
     // send it automatically, but the dev server proxies /api to a different
     // origin (see vite.config.ts), so this is required there too.
     credentials: "include",
+  }).finally(() => {
+    if (method === "POST" && SESSION_ENDERS.has(url)) storeSessionToken(null);
   });
 
   const contentType = response.headers.get("content-type") ?? "";
@@ -83,7 +127,25 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
     throw new PortalApiError(response.status, "http_error", { detail: body });
   }
 
+  if (method === "POST" && SESSION_ISSUERS.has(url) && typeof body === "object" && body !== null
+    && "session_token" in body && typeof body.session_token === "string") {
+    storeSessionToken(body.session_token);
+  }
+
   return body as T;
+}
+
+export async function downloadFile(url: string, filename: string): Promise<void> {
+  const blob = await customFetch<Blob>(url);
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  try {
+    link.click();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), DOWNLOAD_URL_LIFETIME_MS);
+  }
 }
 
 export default customFetch;

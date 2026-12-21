@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import type {
   TelemetrySettingsInput,
@@ -914,9 +914,10 @@ it.each([false, true])(
   },
 );
 
-it("previews the last hundred lines with size warnings and links an encoded download", async () => {
+it("previews the last hundred lines with size warnings and saves an authenticated download", async () => {
   stub();
   const path = "expo/day 1-metrics.jsonl";
+  const token = "telemetry-session";
   server.use(
     http.get("*/api/v1/telemetry/files", () =>
       HttpResponse.json({
@@ -949,16 +950,33 @@ it("previews the last hundred lines with size warnings and links an encoded down
         ],
       });
     }),
+    http.get("*/api/v1/telemetry/files/download", ({ request }) => {
+      if (request.headers.get("X-Palmimo-Session") !== token) return new HttpResponse(null, { status: 401 });
+      expect(new URL(request.url).searchParams.get("path")).toBe(path);
+      return new HttpResponse('{"hello":"world"}\n', { headers: { "Content-Type": "application/x-ndjson" } });
+    }),
   );
   const user = userEvent.setup();
   renderWithRouter(<TelemetryPanel />);
   const row = await screen.findByRole("listitem", { name: path });
-  const link = within(row).getByRole("link", { name: "Download" });
-  expect(
-    new URL(link.getAttribute("href")!, "http://localhost").searchParams.get(
-      "path",
-    ),
-  ).toBe(path);
+  const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const createObjectURL = vi.fn(() => "blob:telemetry");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = revokeObjectURL;
+  });
+  localStorage.setItem("palmimo.session", token);
+  try {
+    await user.click(within(row).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.contexts[0]).toHaveAttribute("download", "day 1-metrics.jsonl");
+    expect(createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: "application/x-ndjson" }));
+  } finally {
+    localStorage.removeItem("palmimo.session");
+    save.mockRestore();
+    vi.unstubAllGlobals();
+  }
   await user.click(within(row).getByRole("button", { name: "View" }));
   const dialog = screen.getByRole("alertdialog");
   expect(await within(dialog).findByText(/"hello": "world"/)).toBeVisible();

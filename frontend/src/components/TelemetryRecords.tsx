@@ -1,7 +1,9 @@
+import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { downloadFile } from "@/api/client";
 import {
   getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl,
   useGetTelemetryFileContentApiV1TelemetryFilesContentGet,
@@ -120,25 +122,7 @@ export function TelemetryRecords() {
                     </Badge>
                   ) : null}
                 </div>
-                <div className="flex gap-1 md:justify-end">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelected(file.path)}
-                  >
-                    {t("telemetry.showRecord")}
-                  </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <a
-                      href={getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl(
-                        { path: file.path },
-                      )}
-                      download
-                    >
-                      {t("telemetry.download")}
-                    </a>
-                  </Button>
-                </div>
+                <RecordActions path={file.path} onView={() => setSelected(file.path)} />
               </li>
             ))}
           </ul>
@@ -167,6 +151,36 @@ export function TelemetryRecords() {
         </AlertDialogContent>
       </AlertDialog>
     </section>
+  );
+}
+
+function RecordActions({ path, onView }: { path: string; onView: () => void }) {
+  const { t } = useTranslation();
+  const download = useMutation({
+    mutationFn: () => downloadFile(
+      getDownloadTelemetryFileApiV1TelemetryFilesDownloadGetUrl({ path }),
+      path.slice(path.lastIndexOf("/") + 1),
+    ),
+  });
+  return (
+    <>
+      <div className="flex flex-wrap gap-1 md:justify-end">
+        <Button type="button" variant="outline" size="sm" onClick={onView}>
+          {t("telemetry.showRecord")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={download.isPending}
+          aria-busy={download.isPending}
+          onClick={() => download.mutate()}
+        >
+          {t(download.isPending ? "common.downloading" : "telemetry.download")}
+        </Button>
+      </div>
+      {download.error ? <div className="md:col-span-full"><ApiErrorAlert error={download.error} /></div> : null}
+    </>
   );
 }
 

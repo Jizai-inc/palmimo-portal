@@ -614,7 +614,7 @@ wheels = [
 
 [[package]]
 name = "palmimo-portal"
-version = "0.3.10"
+version = "0.3.11"
 source = { editable = "." }
 dependencies = [
     { name = "argon2-cffi" },

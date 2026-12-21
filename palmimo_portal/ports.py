@@ -1342,6 +1342,10 @@ class SyncUnitPort(Protocol):
         """Ask systemd to stop the sync unit for ``instance`` and wait for the stop job to finish."""
         ...
 
+    def purge_app(self, token: str) -> None:
+        """Run the privileged purge unit for ``.trash/<token>`` and wait for its start job."""
+        ...
+
     def list_active_instances(self) -> list[str]:
         """Return the instance names of every ``palmimo-app-sync@*`` unit that is active/activating/deactivating.
 

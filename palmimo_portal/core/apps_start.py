@@ -7,11 +7,10 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from functools import partial
 from typing import Any, cast
 
 from palmimo_portal.core.app_data import app_data_supported
-from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app, repair_app_display_assets
+from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
 from palmimo_portal.core.display_firmware_activity import DisplayFirmwareActivity
 from palmimo_portal.core.display_sync import DisplaySyncService
@@ -428,12 +427,8 @@ def _sync_display_assets(deps: StartDeps, plan: _StartPlan) -> None:
     try:
         if platform is None:
             raise RuntimeError("display platform is unavailable")
-        sync = deps.display_sync or DisplaySyncService(
-            deps.state,
-            platform,
-            repair_app_assets=partial(repair_app_display_assets, deps.apps_job_ctx),
-        )
-        result = sync.sync_app_locked(plan.record.id)
+        sync = deps.display_sync or DisplaySyncService(deps.state, platform)
+        result = sync.sync_locked(plan.record.id)
     except Exception as error:
         raise DisplaySyncStartError(str(error)) from error
     if result.result == "busy":

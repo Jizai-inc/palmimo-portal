@@ -172,7 +172,7 @@ def get_status(
     settings: Settings = request.app.state.settings
     wifi_setup = request.app.state.wifi_setup.status()
     display_sync = getattr(request.app.state, "display_sync", None) or request.app.state.adapters.display_sync
-    pending = display_sync.pending(detailed=_has_full_session(request)) if display_sync else state.read_display_sync()
+    pending = display_sync.pending() if display_sync else state.read_display_sync()
     return SystemStatus(
         state=wifi_status.state.value,
         hostname=socket.gethostname(),

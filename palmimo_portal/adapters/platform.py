@@ -192,8 +192,12 @@ class SudoPlatformPort(PlatformPort):
         except ValueError as error:
             raise PlatformCommandError("display_assets", str(error)) from error
 
-    def replace_display_assets(self, app_id: str, directory: Path) -> None:
-        self._display_save(["assets", "replace", app_id, str(directory)])
+    def replace_display_assets(self, app_id: str, directory: Path) -> str:
+        payload = self._display_save(["assets", "replace", app_id, str(directory)])
+        digest = payload.get("digest")
+        if not isinstance(digest, str) or not digest:
+            raise PlatformCommandError("display_assets", "invalid replacement digest")
+        return digest
 
     def uninstall_display_assets(self, app_id: str) -> None:
         self._display_save(["assets", "uninstall", app_id])
@@ -209,10 +213,11 @@ class SudoPlatformPort(PlatformPort):
         except ValueError as error:
             raise PlatformCommandError("display_assets", str(error)) from error
 
-    def _display_save(self, arguments: list[str]) -> None:
+    def _display_save(self, arguments: list[str]) -> dict[str, Any]:
         payload = self._display_command(arguments, timeout=150)
         if payload.get("ok") is not True:
             raise PlatformCommandError("display_assets", "invalid save result")
+        return payload
 
     def _display_command(self, arguments: list[str], *, timeout: int, sync: bool = False) -> dict[str, Any]:
         process = self._run(

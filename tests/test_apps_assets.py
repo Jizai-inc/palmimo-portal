@@ -14,14 +14,15 @@ from starlette.testclient import TestClient
 from palmimo_portal.api.app import create_app
 from palmimo_portal.core.apps_job_runner import AppsJobRunner
 from palmimo_portal.core.apps_jobs import AppsJobContext, commit_install, prepare_install_git, prepare_install_zip
-from palmimo_portal.core.apps_start import AppStartError, start_app
+from palmimo_portal.core.apps_reset import reset_platform
 from palmimo_portal.ports import (
     AppAssetsStatus,
+    AppJob,
+    AppsState,
     DisplayAssetConversion,
     DisplayAssetMessage,
     DisplayAssetsStatus,
     DisplayBusyError,
-    DisplaySyncResult,
     DisplayToolError,
     RunLockTimeoutError,
     StandardAssetStatus,
@@ -31,12 +32,17 @@ from palmimo_portal.testing.fakes import FakeAdapterBundle
 
 
 APP_ID = "zip.face"
+AssetEnv = tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner]
 
 
-def archive(names: tuple[str, ...] = ("welcome",), *, device: bool = True, slot: bool = False) -> bytes:
+def archive(
+    names: tuple[str, ...] = ("welcome",), *, device: bool = True, slot: bool = False, env: str | None = None
+) -> bytes:
     text = 'schema=2\nname="face"\ndescription="Face"\ncommand=["run"]\n'
     if device:
         text += 'devices=["motor_display"]\n'
+    if env is not None:
+        text += f'[env.{env}]\ndescription="Token"\n'
     for name in names:
         text += f'[assets.{name}]\nfile="{name}.json"\ndescription="{name}"\n'
         if slot:
@@ -62,6 +68,7 @@ def asset_app(tmp_path: Path) -> FastAPI:
             platform_dir=platform_dir,
             uv_cache_dir=tmp_path / "cache",
             apps_run_in_thread=False,
+            startup_run_in_thread=False,
             periodic_enabled=False,
         )
     )
@@ -76,7 +83,7 @@ def env(asset_app: FastAPI) -> tuple[AppsJobContext, FakeAdapterBundle, AppsJobR
     return asset_app.state.apps_job_context, asset_app.state.adapters, asset_app.state.apps_job_runner
 
 
-@pytest.mark.parametrize("failure", ["conversion", "firmware", "device", "slot", "kind", "replace", "tool-capacity"])
+@pytest.mark.parametrize("failure", ["conversion", "firmware", "device", "slot", "kind"])
 def test_asset_install_failure_keeps_ledger_and_tree_unchanged(
     env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner], failure: str
 ) -> None:
@@ -93,14 +100,6 @@ def test_asset_install_failure_keeps_ledger_and_tree_unchanged(
         adapters.asset_converter.result = replace(adapters.asset_converter.result, params={})
     elif failure == "kind":
         adapters.asset_converter.result = replace(adapters.asset_converter.result, kind="image", params={"eye": 4})
-    elif failure in {"replace", "tool-capacity"}:
-
-        def busy(app_id: str, directory: Path) -> None:
-            if failure == "tool-capacity":
-                raise DisplayToolError("capacity", short_by=7)
-            raise DisplayBusyError()
-
-        adapters.platform.replace_display_assets = busy  # type: ignore[method-assign]
     prepared = prepare_install_zip(ctx, archive(device=failure != "device", slot=failure in {"slot", "kind"}))
     job = runner.start_install(prepared)
     assert job.state == "failed"
@@ -112,8 +111,6 @@ def test_asset_install_failure_keeps_ledger_and_tree_unchanged(
             "device": "display_assets_require_v2",
             "slot": "manifest_invalid",
             "kind": "manifest_invalid",
-            "replace": "display_busy",
-            "tool-capacity": "display_capacity_exceeded",
         }[failure]
     )
     assert APP_ID not in adapters.state.read_apps_state().apps
@@ -181,44 +178,62 @@ def test_git_assets_preserve_app_owned_display_assets_directory(
 
 @pytest.mark.parametrize("busy", [False, True])
 @pytest.mark.parametrize("new_names", [("a", "c"), ()])
-def test_asset_update_replaces_whole_set_before_swap(
-    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner], tmp_path: Path, new_names: tuple[str, ...], busy: bool
+def test_asset_update_replaces_whole_set_after_registration(
+    asset_app: FastAPI,
+    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner],
+    new_names: tuple[str, ...],
+    busy: bool,
 ) -> None:
     ctx, adapters, runner = env
-    assert runner.start_install(prepare_install_zip(ctx, archive(("a", "b")))).state == "done"
+    assert runner.start_install(prepare_install_zip(ctx, archive(("a", "b"), env="OLD_TOKEN"))).state == "done"
+    adapters.secrets.set_secret("API_TOKEN", "value")
+    adapters.secrets.write_bindings(APP_ID, {"OLD_TOKEN": "API_TOKEN"})
     record = adapters.state.read_apps_state().apps[APP_ID]
     source = replace(record.source, type="git", url="https://example.com/repo", ref="main", ref_kind="branch")
     adapters.state.update_apps_state(lambda state: replace(state, apps={APP_ID: replace(record, source=source)}))
 
     def clone(url: str, ref: str, ref_kind: str, dest: Path, **kwargs: Any) -> str:
         dest.mkdir(parents=True)
-        with zipfile.ZipFile(io.BytesIO(archive(new_names))) as zipped:
+        with zipfile.ZipFile(io.BytesIO(archive(new_names, env="NEW_TOKEN"))) as zipped:
             zipped.extractall(dest)
         return "new-commit"
 
     adapters.git.clone_shallow = clone  # type: ignore[method-assign]
     seen: list[set[str]] = []
+    original = adapters.platform.replace_display_assets
 
-    def replace_assets(app_id: str, directory: Path) -> None:
+    def replace_assets(app_id: str, directory: Path) -> str:
         assert app_id == APP_ID
         seen.append({path.stem for path in directory.glob("*.bin")})
-        assert (ctx.app_dir(APP_ID) / "b.json").exists()
-        if busy:
+        assert not (ctx.app_dir(APP_ID) / "b.json").exists()
+        current = adapters.state.read_apps_state().apps[APP_ID]
+        assert current.source.commit == "new-commit" and current.display_assets_digest is None
+        adapters.secrets.write_bindings(APP_ID, {"NEW_TOKEN": "API_TOKEN"})
+        if busy and len(seen) == 1:
             raise DisplayBusyError()
+        return original(app_id, directory)
 
     adapters.platform.replace_display_assets = replace_assets  # type: ignore[method-assign]
     job = runner.start_update(APP_ID)
-    assert job.state == ("failed" if busy else "done")
+    assert job.state == "done"
+    assert job.dropped_bindings == ("OLD_TOKEN",)
+    assert adapters.secrets.read_bindings(APP_ID) == {"NEW_TOKEN": "API_TOKEN"}
     assert seen == [set(new_names)]
     assert not adapters.platform.uninstall_display_assets_calls
     updated = adapters.state.read_apps_state().apps[APP_ID]
     assert updated.manifest is not None
-    assert set(updated.manifest["assets"]) == ({"a", "b"} if busy else set(new_names))
-    if busy:
-        assert job.error_code == "display_busy"
-        assert (ctx.app_dir(APP_ID) / "b.json").exists()
-        assert not (ctx.app_dir(APP_ID) / "c.json").exists()
+    assert set(updated.manifest["assets"]) == set(new_names)
     assert updated.display_firmware == "2"
+    if busy:
+        assert job.error == "Face assets have not been installed yet"
+        assert adapters.platform.display_assets.apps[APP_ID].names == ("a", "b")
+        (ctx.app_dir(APP_ID) / "palmimo.toml").write_text("mutable manifest")
+        asset_app.state.display_reconcile.tick(ctx)
+    else:
+        assert job.error is None
+    stored = adapters.platform.display_assets.apps.get(APP_ID)
+    assert (stored.names if stored else ()) == new_names
+    assert adapters.state.read_apps_state().apps[APP_ID].display_assets_digest == (stored.digest if stored else None)
 
 
 def test_asset_stage_only_locks_status_and_replace(
@@ -243,10 +258,11 @@ def test_asset_stage_only_locks_status_and_replace(
 
     adapters.platform.display_assets_status = status  # type: ignore[method-assign]
 
-    def replace_assets(app_id: str, directory: Path) -> None:
+    def replace_assets(app_id: str, directory: Path) -> str:
         with pytest.raises(RunLockTimeoutError), adapters.state.lock_run():
             pass
         events.append("replace")
+        return "received-digest"
 
     adapters.platform.replace_display_assets = replace_assets  # type: ignore[method-assign]
 
@@ -257,7 +273,7 @@ def test_asset_stage_only_locks_status_and_replace(
 
     prepared = prepare_install_zip(ctx, archive())
     commit_install(ctx, adapters.state.read_apps_state(), prepared, 0, on_step=step)
-    assert events == ["convert", "status", "replace", "swap"]
+    assert events == ["convert", "status", "swap", "replace"]
 
 
 @pytest.mark.parametrize("release", [False, True])
@@ -377,76 +393,6 @@ def test_delete_attempts_to_remove_only_known_display_assets_with_a_tool(
 
     assert job.state == "done" and job.error is None
     assert adapters.platform.uninstall_display_assets_calls == ([APP_ID] if stored else [])
-    assert not adapters.state.read_display_asset_repairs()
-
-
-@pytest.mark.parametrize("fail", [False, True])
-def test_start_repairs_its_asset_set_before_syncing(
-    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner],
-    asset_app: FastAPI,
-    monkeypatch: pytest.MonkeyPatch,
-    fail: bool,
-) -> None:
-    ctx, adapters, runner = env
-    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
-    python = ctx.app_dir(APP_ID) / ".venv" / "bin" / "python"
-    python.parent.mkdir(parents=True, exist_ok=True)
-    python.touch()
-    adapters.state.write_display_asset_repairs({APP_ID})
-    calls: list[str] = []
-
-    def repair(app_id: str, directory: Path) -> None:
-        calls.append(f"repair {app_id}")
-        if fail:
-            raise DisplayToolError("asset replacement unavailable")
-
-    def sync(app_id: str | None) -> DisplaySyncResult:
-        calls.append(f"sync {app_id}")
-        return adapters.platform.display_sync_result
-
-    monkeypatch.setattr(adapters.platform, "replace_display_assets", repair)
-    monkeypatch.setattr(adapters.platform, "sync_display_assets", sync)
-    if fail:
-        with pytest.raises(AppStartError) as error:
-            start_app(asset_app.state.start_deps, APP_ID, host="testserver")
-        assert error.value.code == "display_sync_failed"
-        assert calls == [f"repair {APP_ID}"]
-        assert adapters.state.read_display_asset_repairs() == {APP_ID}
-        assert adapters.app_unit.start_calls == []
-    else:
-        start_app(asset_app.state.start_deps, APP_ID, host="testserver")
-        assert calls == [f"repair {APP_ID}", f"sync {APP_ID}"]
-        assert not adapters.state.read_display_asset_repairs()
-
-
-@pytest.mark.parametrize("operation", ["install", "update", "delete"])
-def test_successful_app_asset_change_clears_only_its_repair(
-    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner], monkeypatch: pytest.MonkeyPatch, operation: str
-) -> None:
-    ctx, adapters, runner = env
-    if operation != "install":
-        assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
-    adapters.state.write_display_asset_repairs({APP_ID, "zip.other"})
-    if operation == "update":
-        record = adapters.state.read_apps_state().apps[APP_ID]
-        source = replace(record.source, type="git", url="https://example.com/repo", ref="main", ref_kind="branch")
-        adapters.state.update_apps_state(lambda state: replace(state, apps={APP_ID: replace(record, source=source)}))
-
-        def clone(url: str, ref: str, ref_kind: str, dest: Path, **kwargs: Any) -> str:
-            dest.mkdir(parents=True)
-            with zipfile.ZipFile(io.BytesIO(archive())) as zipped:
-                zipped.extractall(dest)
-            return "new-commit"
-
-        monkeypatch.setattr(adapters.git, "clone_shallow", clone)
-        job = runner.start_update(APP_ID)
-    elif operation == "delete":
-        job = runner.start_delete(APP_ID)
-    else:
-        job = runner.start_install(prepare_install_zip(ctx, archive(())))
-
-    assert job.state == "done"
-    assert adapters.state.read_display_asset_repairs() == {"zip.other"}
 
 
 def test_asset_stage_is_skipped_without_old_or_new_assets(
@@ -454,7 +400,7 @@ def test_asset_stage_is_skipped_without_old_or_new_assets(
 ) -> None:
     ctx, adapters, runner = env
     assert runner.start_install(prepare_install_zip(ctx, archive(()))).state == "done"
-    assert adapters.platform.display_assets_status_calls == 0
+    assert not adapters.asset_converter.convert_calls
     assert not adapters.platform.replace_display_assets_calls
     assert adapters.state.read_apps_state().apps[APP_ID].display_firmware == "2"
 
@@ -467,8 +413,9 @@ def test_asset_install_preserves_declared_slots_and_converted_content(
     adapters.asset_converter.content = b"converted asset"
     copied = []
 
-    def replace_assets(app_id: str, directory: Path) -> None:
+    def replace_assets(app_id: str, directory: Path) -> str:
         copied.append((app_id, (directory / "welcome.bin").read_bytes()))
+        return "received-digest"
 
     monkeypatch.setattr(adapters.platform, "replace_display_assets", replace_assets)
     assert runner.start_install(prepare_install_zip(ctx, archive(slot=True))).state == "done"
@@ -515,134 +462,347 @@ def test_asset_sources_changed_by_sync_are_rejected_before_conversion(
     assert APP_ID not in adapters.state.read_apps_state().apps
 
 
-@pytest.mark.parametrize("old_names", [("old",), ()])
-@pytest.mark.parametrize("failure", ["old-rename", "new-rename", "lock", "rollback"])
-def test_failed_update_restores_old_asset_set(
-    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner],
+@pytest.mark.parametrize(
+    "declared, installed, stored, digest, replaced, removed",
+    [
+        (True, True, "same", "same", False, False),
+        (True, True, "old", "new", True, False),
+        (True, True, "same", None, True, False),
+        (True, True, None, "same", True, False),
+        (True, True, "invalid", "same", True, False),
+        (False, True, "old", "old", False, True),
+        (False, True, "invalid", "old", True, False),
+        (False, False, "invalid", None, False, True),
+        (False, False, None, None, False, False),
+        (False, True, None, None, False, False),
+    ],
+)
+def test_reconcile_converges_to_ledger(
     asset_app: FastAPI,
-    monkeypatch: pytest.MonkeyPatch,
-    old_names: tuple[str, ...],
-    failure: str,
+    env: AssetEnv,
+    declared: bool,
+    installed: bool,
+    stored: str | None,
+    digest: str | None,
+    replaced: bool,
+    removed: bool,
 ) -> None:
     ctx, adapters, runner = env
-    assert runner.start_install(prepare_install_zip(ctx, archive(old_names))).state == "done"
-    record = adapters.state.read_apps_state().apps[APP_ID]
-    source = replace(record.source, type="git", url="https://example.com/repo", ref="main", ref_kind="branch")
-    adapters.state.update_apps_state(lambda state: replace(state, apps={APP_ID: replace(record, source=source)}))
-    if old_names:
-        (ctx.app_dir(APP_ID) / "old.json").write_text('{"old":true}')
-
-    def clone(url: str, ref: str, ref_kind: str, dest: Path, **kwargs: Any) -> str:
-        dest.mkdir(parents=True)
-        with zipfile.ZipFile(io.BytesIO(archive(("new",)))) as zipped:
-            zipped.extractall(dest)
-        return "new-commit"
-
-    monkeypatch.setattr(adapters.git, "clone_shallow", clone)
-    sets = []
-
-    def replace_assets(app_id: str, directory: Path) -> None:
-        sets.append({path.stem for path in directory.glob("*.bin")})
-        if len(sets) == 2 and failure == "rollback":
-            raise DisplayToolError("restore failed")
-
-    monkeypatch.setattr(adapters.platform, "replace_display_assets", replace_assets)
-    rename = Path.rename
-
-    def fail_rename(path: Path, target: Path) -> Path:
-        if path == ctx.app_dir(APP_ID) and failure in {"old-rename", "rollback"}:
-            raise OSError("swap failed")
-        if path.parent == ctx.staging_dir and failure == "new-rename":
-            raise OSError("swap failed")
-        return rename(path, target)
-
-    monkeypatch.setattr(Path, "rename", fail_rename)
-    status = adapters.app_unit.status
-
-    def occupied_at_swap(name: str) -> Any:
-        if failure == "lock" and sets:
-            from palmimo_portal.ports import UnitStatus
-
-            return UnitStatus("active", "running", "success", 0)
-        return status(name)
-
-    monkeypatch.setattr(adapters.app_unit, "status", occupied_at_swap)
-    conversions_before = len(adapters.asset_converter.convert_calls)
-    job = runner.start_update(APP_ID)
-    assert job.state == "failed"
-    if failure != "lock":
-        assert job.error is not None and "swap failed" in job.error
-    assert sets == [{"new"}, set(old_names)]
-    assert adapters.state.read_apps_state().apps[APP_ID].manifest == record.manifest
-    assert (ctx.app_dir(APP_ID) / "palmimo.toml").exists()
-    if old_names:
-        assert (ctx.app_dir(APP_ID) / "old.json").read_text() == '{"old":true}'
-        assert any(src.name == "old.json" for src, _ in adapters.asset_converter.convert_calls[conversions_before:])
-    sync = asset_app.state.display_sync
-    with TestClient(asset_app) as client:
-        assert client.get("/api/v1/system/status").json()["display_sync"]["pending"] == (failure == "rollback")
-        if failure == "rollback":
-            with adapters.state.lock_run():
-                assert sync.sync_locked().result == "synced"
-            assert client.get("/api/v1/system/status").json()["display_sync"]["pending"]
-            assert sets == [{"new"}, set(old_names)]
-            sync.retry_pending()
-            assert sets == [{"new"}, set(old_names), set(old_names)]
-            assert not client.get("/api/v1/system/status").json()["display_sync"]["pending"]
-
-
-@pytest.mark.parametrize("phase", ["swap", "register"])
-@pytest.mark.parametrize("cleanup_fails", [False, True])
-def test_failed_install_removes_assets_from_replacement_capacity(
-    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner],
-    monkeypatch: pytest.MonkeyPatch,
-    phase: str,
-    cleanup_fails: bool,
-) -> None:
-    from palmimo_portal.core.display_assets import replacement_capacity
-
-    ctx, adapters, runner = env
-    adapters.platform.display_assets = DisplayAssetsStatus(
-        16384, (StandardAssetStatus("happy", 4096, "vector", (), False, 4096, "vector", ()),), {}, ()
-    )
-    adapters.asset_converter.result = replace(adapters.asset_converter.result, bytes=4096)
-    registered = []
-
-    def replace_assets(app_id: str, directory: Path) -> None:
-        registered.append(app_id)
-        adapters.platform.display_assets = replace(
-            adapters.platform.display_assets, apps={app_id: AppAssetsStatus(4096, 4096, ("welcome",))}
+    if installed:
+        assert runner.start_install(prepare_install_zip(ctx, archive(("welcome",) if declared else ()))).state == "done"
+        adapters.state.update_apps_state(
+            lambda state: replace(state, apps={APP_ID: replace(state.apps[APP_ID], display_assets_digest=digest)})
         )
+    entries = {}
+    if stored:
+        entries[APP_ID] = AppAssetsStatus(4096, 4096, ("welcome",), stored, stored == "invalid")
+    adapters.platform.display_assets = replace(adapters.platform.display_assets, apps=entries)
+    adapters.platform.replace_display_assets_calls.clear()
+    asset_app.state.display_reconcile.reconcile(ctx, {APP_ID})
+    assert bool(adapters.platform.replace_display_assets_calls) is replaced
+    assert bool(adapters.platform.uninstall_display_assets_calls) is removed
+    assert asset_app.state.display_reconcile.state_of(APP_ID).state == "verified"
+    if installed:
+        entry = adapters.platform.display_assets.apps.get(APP_ID)
+        assert adapters.state.read_apps_state().apps[APP_ID].display_assets_digest == (entry.digest if entry else None)
+    assert adapters.state.read_display_sync() is None
+
+
+@pytest.mark.parametrize("ledger_problem", ["apps_state_corrupt", "apps_state_legacy"])
+def test_reconcile_leaves_store_alone_with_untrusted_ledger(
+    asset_app: FastAPI, env: AssetEnv, ledger_problem: str
+) -> None:
+    ctx, adapters, _ = env
+    setattr(adapters.state, ledger_problem, True)
+    adapters.platform.display_assets.apps[APP_ID] = AppAssetsStatus(0, 0, (), invalid=True)
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx)
+    assert not adapters.platform.uninstall_display_assets_calls
+    assert not adapters.platform.display_assets_status_calls
+    assert not reconciler.failures()
+
+
+@pytest.mark.parametrize("deterministic", [True, False])
+def test_reconcile_retries_only_changed_deterministic_failures(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, deterministic: bool
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.pop(APP_ID)
+    reconciler = asset_app.state.display_reconcile
+    attempts = 0
+    original = adapters.asset_converter.convert
+
+    def convert(source: Path, target: Path) -> DisplayAssetConversion:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            if not deterministic:
+                raise DisplayBusyError()
+            return replace(adapters.asset_converter.result, ok=False)
+        return original(source, target)
+
+    monkeypatch.setattr(adapters.asset_converter, "convert", convert)
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == ("unfixable" if deterministic else "pending")
+    reconciler.reconcile(ctx, {APP_ID})
+    assert attempts == (1 if deterministic else 2)
+    adapters.platform.display_assets.apps[APP_ID] = AppAssetsStatus(4096, 4096, ("welcome",), "external")
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "verified"
+
+
+def test_reconcile_continues_after_invalid_orphan_cannot_be_removed(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.update(
+        {"bad name": AppAssetsStatus(0, 0, (), invalid=True), APP_ID: AppAssetsStatus(0, 0, (), invalid=True)}
+    )
 
     def uninstall(app_id: str) -> None:
-        if cleanup_fails:
-            raise DisplayToolError("cleanup failed")
-        adapters.platform.display_assets = replace(adapters.platform.display_assets, apps={})
+        assert app_id == "bad name"
+        raise DisplayToolError("cannot remove directory")
 
-    monkeypatch.setattr(adapters.platform, "replace_display_assets", replace_assets)
     monkeypatch.setattr(adapters.platform, "uninstall_display_assets", uninstall)
-    rename = Path.rename
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx)
+    assert reconciler.state_of(APP_ID).state == "verified"
+    assert not reconciler.failures()
 
-    def fail_swap(path: Path, target: Path) -> Path:
-        if phase == "swap" and target == ctx.app_dir(APP_ID):
-            raise OSError("swap failed")
-        return rename(path, target)
 
-    monkeypatch.setattr(Path, "rename", fail_swap)
-    update = adapters.state.update_apps_state
+@pytest.mark.parametrize("failure", ["replace", "persist", "tool-capacity"])
+def test_install_checkpoints_before_replace_and_reconciles_warning(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    ctx, adapters, runner = env
+    original_replace = adapters.platform.replace_display_assets
+    original_write = adapters.state.write_apps_state
+    pending = True
 
-    def fail_registration(change: Any) -> Any:
-        candidate = change(adapters.state.read_apps_state())
-        if phase == "register" and APP_ID in candidate.apps:
-            raise OSError("registration failed")
-        return update(change)
+    def save(app_id: str, directory: Path) -> str:
+        assert (ctx.app_dir(app_id) / "welcome.json").is_file()
+        assert adapters.state.read_apps_state().apps[app_id].display_assets_digest is None
+        if pending and failure == "replace":
+            raise DisplayBusyError()
+        if pending and failure == "tool-capacity":
+            raise DisplayToolError("out of room", short_by=4096)
+        return original_replace(app_id, directory)
 
-    monkeypatch.setattr(adapters.state, "update_apps_state", fail_registration)
+    def write(state: AppsState) -> None:
+        record = state.apps.get(APP_ID)
+        if pending and failure == "persist" and record is not None and record.display_assets_digest is not None:
+            raise OSError("cannot persist digest")
+        original_write(state)
+
+    monkeypatch.setattr(adapters.platform, "replace_display_assets", save)
+    monkeypatch.setattr(adapters.state, "write_apps_state", write)
     job = runner.start_install(prepare_install_zip(ctx, archive()))
-    assert job.state == "failed"
-    assert registered == [APP_ID]
-    assert APP_ID not in adapters.state.read_apps_state().apps
-    assert (APP_ID in adapters.platform.display_assets.apps) == cleanup_fails
-    capacity = replacement_capacity(adapters.platform.display_assets, "happy", 8192)
-    assert capacity.ok == (not cleanup_fails)
-    assert capacity.apps_no_longer_fit == ((APP_ID,) if cleanup_fails else ())
+    assert job.state == "done"
+    assert job.error == "Face assets have not been installed yet"
+    assert adapters.state.read_apps_state().apps[APP_ID].last_job == job
+    reconciler = asset_app.state.display_reconcile
+    assert reconciler.state_of(APP_ID).state == "pending"
+    pending = False
+    reconciler.tick(ctx)
+    assert reconciler.state_of(APP_ID).state == "verified"
+    assert adapters.state.read_apps_state().apps[APP_ID].display_assets_digest == (
+        adapters.platform.display_assets.apps[APP_ID].digest
+    )
+
+
+def test_startup_reconciles_autostart_before_launch_and_defers_other_apps(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    assert runner.start_install(prepare_install_zip(ctx, archive()), requested_name="other").state == "done"
+    other = "zip.other"
+    for app_id in (APP_ID, other):
+        python = ctx.app_dir(app_id) / ".venv" / "bin" / "python"
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.touch()
+    adapters.state.update_apps_state(
+        lambda state: replace(state, apps={**state.apps, APP_ID: replace(state.apps[APP_ID], autostart=True)})
+    )
+    adapters.platform.display_assets.apps.clear()
+    launched = []
+
+    def start(app_id: str, **kwargs: Any) -> AppJob:
+        assert asset_app.state.display_reconcile.state_of(app_id).state == "verified"
+        assert app_id == APP_ID
+        assert APP_ID in adapters.platform.display_assets.apps
+        assert other not in adapters.platform.display_assets.apps
+        launched.append(app_id)
+        job = adapters.state.read_apps_state().apps[app_id].last_job
+        assert job is not None
+        return job
+
+    monkeypatch.setattr(asset_app.state.start_job_runner, "start", start)
+    with TestClient(asset_app):
+        assert launched == [APP_ID]
+        asset_app.state.periodic_scheduler.tick()
+    assert other in adapters.platform.display_assets.apps
+
+
+def test_new_request_during_replace_survives_completion(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    reconciler = asset_app.state.display_reconcile
+    original = adapters.platform.replace_display_assets
+
+    def save(app_id: str, directory: Path) -> str:
+        assert reconciler.running
+        reconciler.request({app_id})
+        return original(app_id, directory)
+
+    monkeypatch.setattr(adapters.platform, "replace_display_assets", save)
+    reconciler.reconcile(ctx, {APP_ID})
+    assert not reconciler.running
+    assert reconciler.state_of(APP_ID).state == "pending"
+    reconciler.tick(ctx)
+    assert reconciler.state_of(APP_ID).state == "verified"
+
+
+@pytest.mark.parametrize("unavailable", ["platform", "tool"])
+def test_tick_checks_all_apps_after_display_becomes_available(
+    asset_app: FastAPI, env: AssetEnv, unavailable: str
+) -> None:
+    ctx, adapters, _ = env
+    adapters.platform.display_assets.apps["zip.stale"] = AppAssetsStatus(4096, 4096, ("wave",), "old")
+    reconciler = asset_app.state.display_reconcile
+    if unavailable == "platform":
+        asset_app.state.platform_verify_diffs = None
+    else:
+        adapters.platform.display_firmware_available = False
+    reconciler.tick(ctx)
+    assert not adapters.platform.display_assets_status_calls
+    assert not adapters.platform.uninstall_display_assets_calls
+    asset_app.state.platform_verify_diffs = []
+    adapters.platform.display_firmware_available = True
+    reconciler.tick(ctx)
+    assert adapters.platform.uninstall_display_assets_calls == ["zip.stale"]
+
+
+@pytest.mark.parametrize("lock", ["apps", "run"])
+def test_tick_backs_off_busy_app_and_processes_next_app(asset_app: FastAPI, env: AssetEnv, lock: str) -> None:
+    ctx, adapters, _ = env
+    ids = {APP_ID, "zip.other"}
+    for app_id in ids:
+        adapters.platform.display_assets.apps[app_id] = AppAssetsStatus(0, 0, (), invalid=True)
+    reconciler = asset_app.state.display_reconcile
+    reconciler.request(ids)
+    lock_cm = adapters.state.lock_apps if lock == "apps" else adapters.state.lock_run
+    with lock_cm():
+        reconciler.tick(ctx)
+    assert not adapters.platform.uninstall_display_assets_calls
+    reconciler.tick(ctx)
+    assert adapters.platform.uninstall_display_assets_calls == ["zip.other"]
+    adapters.clock.monotonic_value = 59
+    reconciler.tick(ctx)
+    assert adapters.platform.uninstall_display_assets_calls == ["zip.other"]
+    adapters.clock.monotonic_value = 60
+    reconciler.tick(ctx)
+    assert adapters.platform.uninstall_display_assets_calls == ["zip.other", APP_ID]
+
+
+@pytest.mark.parametrize("failure", ["broken", "missing", "capacity"])
+def test_reconcile_classifies_deterministic_failure(asset_app: FastAPI, env: AssetEnv, failure: str) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    if failure == "broken":
+        adapters.state.update_apps_state(
+            lambda state: replace(state, apps={APP_ID: replace(state.apps[APP_ID], broken_reason="venv_missing")})
+        )
+    elif failure == "missing":
+        (ctx.app_dir(APP_ID) / "welcome.json").unlink()
+    else:
+        adapters.asset_converter.result = replace(adapters.asset_converter.result, bytes=4096)
+        adapters.platform.display_assets = replace(adapters.platform.display_assets, capacity=0)
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+    state = reconciler.state_of(APP_ID)
+    assert state.state == "unfixable"
+    assert state.kind == ("capacity" if failure == "capacity" else "missing")
+    assert state.reason
+    assert reconciler.failures() == {APP_ID: state}
+    assert len(adapters.platform.replace_display_assets_calls) == 1
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_startup_recovers_tree_of_interrupted_update(asset_app: FastAPI, env: AssetEnv, registered: bool) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    live = ctx.app_dir(APP_ID)
+    python = live / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    (live / "welcome.json").write_text("old for ledger")
+    job = AppJob(ctx.new_id(), "update", "running", "register", None, 1.0, None)
+    old_tree = ctx.trash_dir / job.id
+    old_tree.parent.mkdir(parents=True)
+    live.rename(old_tree)
+    live.mkdir()
+    (live / "welcome.json").write_text("new for ledger")
+    (live / "palmimo.toml").write_text((old_tree / "palmimo.toml").read_text())
+    python.parent.mkdir(parents=True)
+    python.touch()
+    record = adapters.state.read_apps_state().apps[APP_ID]
+    if registered:
+        record = replace(record, display_assets_digest=None, last_job=replace(job, state="done"))
+    adapters.state.write_apps_state(AppsState(apps={APP_ID: record}, current_job=job, current_job_app=APP_ID))
+
+    with TestClient(asset_app):
+        assert (live / "welcome.json").read_text() == ("new for ledger" if registered else "old for ledger")
+        assert not old_tree.exists()
+        asset_app.state.periodic_scheduler.tick()
+    saved = adapters.state.read_apps_state().apps[APP_ID]
+    assert saved.display_assets_digest == adapters.platform.display_assets.apps[APP_ID].digest
+    assert len(adapters.platform.replace_display_assets_calls) == (2 if registered else 1)
+
+
+def test_status_failure_is_pending_without_forgetting_deterministic_failure(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    adapters.asset_converter.result = replace(adapters.asset_converter.result, ok=False)
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "unfixable"
+    original = adapters.platform.display_assets_status
+
+    def failed_status() -> DisplayAssetsStatus:
+        raise DisplayBusyError()
+
+    monkeypatch.setattr(adapters.platform, "display_assets_status", failed_status)
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "pending"
+    assert not reconciler.failures()
+    monkeypatch.setattr(adapters.platform, "display_assets_status", original)
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "unfixable"
+    assert len(adapters.asset_converter.convert_calls) == 2
+
+
+def test_reset_schedules_orphan_asset_cleanup(asset_app: FastAPI, env: AssetEnv) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    assert runner.start_install(prepare_install_zip(ctx, archive()), requested_name="other").state == "done"
+
+    with adapters.state.lock_apps(), adapters.state.lock_run():
+        reset_platform(adapters.state, ctx, adapters.app_unit, adapters.run_dir, adapters.secrets)
+    assert set(adapters.platform.display_assets.apps) == {APP_ID, "zip.other"}
+    assert not adapters.state.read_apps_state().apps
+    reconciler = asset_app.state.display_reconcile
+    reconciler.tick(ctx)
+    assert len(adapters.platform.display_assets.apps) == 1
+    reconciler.tick(ctx)
+    assert not adapters.platform.display_assets.apps
+    assert adapters.state.read_display_sync() is None

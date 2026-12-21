@@ -11,7 +11,6 @@ from starlette.datastructures import UploadFile
 from starlette.testclient import TestClient
 
 from palmimo_portal.api.app import create_app
-from palmimo_portal.core.display_sync import DisplaySyncService
 from palmimo_portal.ports import (
     AppAssetsStatus,
     DisplayAssetConversion,
@@ -96,49 +95,6 @@ def test_fake_preview_leaves_existing_preview_directory_untouched(client: TestCl
 
     assert list(directory.iterdir()) == [existing]
     assert existing.read_bytes() == b"existing preview"
-
-
-@pytest.mark.parametrize("repair_fails", [False, True])
-def test_manual_sync_attempts_repairs_and_reports_remaining_failure(
-    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, repair_fails: bool
-) -> None:
-    attempts: list[str] = []
-    adapters.state.write_display_asset_repairs({"zip.face"})
-
-    def repair(app_id: str) -> None:
-        attempts.append(app_id)
-        assert not adapters.platform.sync_display_assets_calls
-        if repair_fails:
-            raise DisplayToolError("invalid asset")
-
-    app.state.display_sync = DisplaySyncService(adapters.state, adapters.platform, repair_app_assets=repair)
-    result = client.post(f"{BASE}/sync", headers=HEADERS)
-    pending = client.get("/api/v1/system/status").json()["display_sync"]
-
-    assert result.status_code == 200
-    assert result.json()["result"] == "synced"
-    assert attempts == ["zip.face"]
-    assert pending["pending"] is repair_fails
-    if repair_fails:
-        assert "zip.face" in pending["reason"] and "invalid asset" in pending["reason"]
-        anonymous = TestClient(app).get("/api/v1/system/status").json()["display_sync"]
-        assert "zip.face" not in anonymous["reason"]
-
-
-@pytest.mark.parametrize("unavailable", ["platform", "tool"])
-def test_status_suppresses_repairs_until_display_is_available(
-    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, unavailable: str
-) -> None:
-    adapters.state.write_display_asset_repairs({"zip.face"})
-    if unavailable == "platform":
-        app.state.platform_verify_diffs = None
-    else:
-        adapters.platform.display_firmware_available = False
-
-    assert client.get("/api/v1/system/status").json()["display_sync"]["pending"] is False
-    app.state.display_sync.retry_pending()
-    assert adapters.state.read_display_asset_repairs() == {"zip.face"}
-    assert not adapters.platform.uninstall_display_assets_calls
 
 
 @pytest.mark.parametrize("operation", ["put", "delete"])
@@ -576,3 +532,30 @@ def test_asset_operations_require_ready_platform_before_calling_tools(
     assert adapters.platform.override_display_asset_calls == []
     assert adapters.platform.sync_display_assets_calls == []
     assert adapters.asset_converter.convert_calls == []
+
+
+@pytest.mark.parametrize("uninstall_fails", [False, True])
+def test_manual_sync_checks_orphan_sets_before_flash_sync(
+    client: TestClient, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch, uninstall_fails: bool
+) -> None:
+    actions: list[str] = []
+    original_uninstall = adapters.platform.uninstall_display_assets
+
+    def uninstall(app_id: str) -> None:
+        actions.append(app_id)
+        if uninstall_fails:
+            raise DisplayToolError("busy orphan")
+        original_uninstall(app_id)
+
+    def sync(app_id: str | None) -> DisplaySyncResult:
+        assert app_id is None
+        actions.append("sync")
+        return DisplaySyncResult("synced", (), (), None)
+
+    monkeypatch.setattr(adapters.platform, "uninstall_display_assets", uninstall)
+    monkeypatch.setattr(adapters.platform, "sync_display_assets", sync)
+    result = client.post(f"{BASE}/sync", headers=HEADERS)
+    assert result.status_code == 200
+    assert actions == ["zip.small", "sync"]
+    assert ("zip.small" in adapters.platform.display_assets.apps) is uninstall_fails
+    assert adapters.state.read_display_sync() is None

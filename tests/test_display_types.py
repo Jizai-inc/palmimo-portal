@@ -64,7 +64,7 @@ def _status_payload() -> dict[str, Any]:
                 "default_params": ["eye_color"],
             }
         ],
-        "apps": {"app": {"bytes": 12288, "largest": 8192, "names": ["welcome", "bye"]}},
+        "apps": {"app": {"bytes": 12288, "largest": 8192, "names": ["welcome", "bye"], "digest": "tool-digest"}},
         "orphan_overrides": ["retired"],
     }
 
@@ -79,7 +79,7 @@ def test_display_assets_status_preserves_effective_and_default_assets(empty: boo
     assert DisplayAssetsStatus.from_payload(_status_payload()) == DisplayAssetsStatus(
         6275072,
         (StandardAssetStatus("happy", 4000, "image", (), True, 1000, "vector", ("eye_color",)),),
-        {"app": AppAssetsStatus(12288, 8192, ("welcome", "bye"))},
+        {"app": AppAssetsStatus(12288, 8192, ("welcome", "bye"), "tool-digest")},
         ("retired",),
     )
 
@@ -119,5 +119,28 @@ def test_display_assets_status_rejects_invalid_nested_payload(section: str, key:
 
 @pytest.mark.parametrize("payload", [None, [], {}, {"ok": False, "reason": "unreadable"}])
 def test_display_assets_status_rejects_incomplete_payload(payload: object) -> None:
+    with pytest.raises(ValueError):
+        DisplayAssetsStatus.from_payload(payload)
+
+
+def test_display_assets_status_preserves_invalid_set_alongside_valid_sets() -> None:
+    payload = _status_payload()
+    payload["apps"]["bad directory"] = {"invalid": True, "reason": "not a regular file"}
+    status = DisplayAssetsStatus.from_payload(payload)
+    assert status.apps["app"].digest == "tool-digest"
+    assert status.apps["bad directory"] == AppAssetsStatus(0, 0, (), invalid=True, invalid_reason="not a regular file")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"bytes": 0, "largest": 0, "names": []},
+        {"bytes": 0, "largest": 0, "names": [], "digest": None},
+        {"invalid": True},
+    ],
+)
+def test_display_assets_status_requires_valid_digest_or_invalid_reason(entry: dict[str, object]) -> None:
+    payload = _status_payload()
+    payload["apps"]["app"] = entry
     with pytest.raises(ValueError):
         DisplayAssetsStatus.from_payload(payload)

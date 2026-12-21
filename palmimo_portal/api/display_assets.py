@@ -94,8 +94,15 @@ class DisplayAssetSavedResponse(BaseModel):
 
 
 def get_display_assets(request: Request) -> DisplayAssetsService:
-    adapters = request.app.state.adapters
-    return DisplayAssetsService(adapters.state, adapters.platform, adapters.standard_assets, adapters.display_previews)
+    state = request.app.state
+    adapters = state.adapters
+    return DisplayAssetsService(
+        adapters.state,
+        adapters.platform,
+        adapters.standard_assets,
+        adapters.display_previews,
+        before_sync=lambda: state.display_reconcile.reconcile(state.apps_job_context),
+    )
 
 
 def get_display_sync(request: Request) -> DisplaySyncPort:

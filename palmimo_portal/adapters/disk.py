@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from palmimo_portal.adapters.atomic_write import fsync_dir
 from palmimo_portal.ports import DiskPort
 
 
@@ -24,3 +25,6 @@ class OsDiskPort(DiskPort):
         parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=parent) as work:
             yield Path(work)
+
+    def sync_directory(self, path: Path) -> None:
+        fsync_dir(path)

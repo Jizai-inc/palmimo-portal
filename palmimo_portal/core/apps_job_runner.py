@@ -50,7 +50,6 @@ from palmimo_portal.core.apps_jobs import (
     _purge_uv_cache,
     commit_install,
     delete_from_ledger,
-    discard_install_assets,
     purge_app_files,
     purge_path,
     update_git,
@@ -140,6 +139,7 @@ def _merge_job_record(current: AppRecord | None, job_record: AppRecord) -> AppRe
         manifest=job_record.manifest,
         requires_python=job_record.requires_python,
         display_firmware=job_record.display_firmware,
+        display_assets_digest=job_record.display_assets_digest,
     )
 
 
@@ -232,14 +232,15 @@ class AppsJobRunner:
             try:
                 latest = self._state.read_apps_state()
                 try:
-                    _new_state, record = commit_install(self._ctx, latest, prepared, started, on_step)
-                    try:
-                        self._write_own_record(name, record)
-                        self._finish_registration(name)
-                    except BaseException:
-                        if prepared.manifest.assets and name not in self._state.read_apps_state().apps:
-                            discard_install_assets(self._ctx, name)
-                        raise
+                    _new_state, record = commit_install(
+                        self._ctx,
+                        latest,
+                        prepared,
+                        started,
+                        on_step,
+                        on_registered=lambda registered: self._write_own_record(name, registered),
+                    )
+                    self._finish_registration(name, record)
                     finished = record.last_job or job
                     result["job"] = finished
                     logger.info(
@@ -363,7 +364,7 @@ class AppsJobRunner:
                             name, updated, clear_credential_for_host_owner=not is_public_source(updated)
                         ),
                     )
-                    self._finish_registration(name)
+                    self._finish_registration(name, record)
                     result["job"] = record.last_job or job
                 except Exception as error:
                     logger.warning(
@@ -488,13 +489,23 @@ class AppsJobRunner:
         self._spawn(run, lock_cm)
         return result.get("job", job)
 
-    def _finish_registration(self, name: str) -> None:
+    def _finish_registration(self, name: str, record: AppRecord) -> None:
         """Keep job polling in progress until the unit's failure state has been handled."""
         try:
             self._app_unit.reset_failed(name)
         except (AdapterUnavailableError, PolkitDeniedError) as error:
             logger.warning("apps: could not reset failed unit name=%s: %s", name, error)
-        self._state.update_apps_state(lambda final: AppsState(apps=final.apps))
+
+        def finish(final: AppsState) -> AppsState:
+            registered = replace(final.apps[name], last_job=record.last_job)
+            return AppsState(apps={**final.apps, name: registered})
+
+        try:
+            self._state.update_apps_state(finish)
+        except OSError as error:
+            if record.last_job is None or not record.last_job.error:
+                raise
+            logger.warning("apps: could not persist completion warning name=%s: %s", name, error)
 
     def _write_own_record(self, name: str, record: AppRecord, *, clear_credential_for_host_owner: bool = False) -> None:
         """Merge ``record`` into a freshly re-read ledger, rather than writing back the

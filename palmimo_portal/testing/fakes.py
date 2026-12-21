@@ -40,6 +40,7 @@ from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
     IDENTITY_UNAVAILABLE,
     PREVIEW_TTL_SECONDS,
+    AppAssetsStatus,
     AppDataEntry,
     AppDataPort,
     AppDataUsage,
@@ -528,22 +529,12 @@ class FakeStateStore(StateStore):
             self._run_lock.release()
 
     _display_sync: DisplaySyncPending | None = None
-    _display_asset_repairs: set[str] = field(default_factory=set)
 
     def read_display_sync(self) -> DisplaySyncPending | None:
         return self._display_sync
 
     def write_display_sync(self, pending: DisplaySyncPending | None) -> None:
         self._display_sync = pending
-
-    def read_display_asset_repairs(self) -> set[str]:
-        return self._display_asset_repairs.copy()
-
-    def write_display_asset_repairs(self, app_ids: set[str]) -> None:
-        self._display_asset_repairs = app_ids.copy()
-
-    def replace_invalid_display_asset_repairs(self, app_ids: set[str]) -> None:
-        self.write_display_asset_repairs(app_ids)
 
     _preempted_app: PreemptedApp | None = None
 
@@ -684,6 +675,7 @@ class FakePlatformPort(PlatformPort):
     uninstall_display_assets_calls: list[str] = field(default_factory=list)
     override_display_asset_calls: list[tuple[str, Path | None]] = field(default_factory=list)
     display_assets_status_calls: int = 0
+    _asset_replacements: int = 0
     display_error: Exception | None = None
 
     def read_display_firmware_selection(self) -> DisplayFirmwareSelection | None:
@@ -706,15 +698,27 @@ class FakePlatformPort(PlatformPort):
             raise self.display_error
         return self.display_sync_result
 
-    def replace_display_assets(self, app_id: str, directory: Path) -> None:
+    def replace_display_assets(self, app_id: str, directory: Path) -> str:
         self.replace_display_assets_calls.append((app_id, directory))
         if self.display_error is not None:
             raise self.display_error
+        files = sorted(directory.glob("*.bin"))
+        if not files:
+            self.display_assets.apps.pop(app_id, None)
+            return "fake-empty-set"
+        self._asset_replacements += 1
+        digest = f"fake-asset-set-{self._asset_replacements}"
+        sizes = [(path.stat().st_size + 4095) // 4096 * 4096 for path in files]
+        self.display_assets.apps[app_id] = AppAssetsStatus(
+            sum(sizes), max(sizes), tuple(path.stem for path in files), digest
+        )
+        return digest
 
     def uninstall_display_assets(self, app_id: str) -> None:
         self.uninstall_display_assets_calls.append(app_id)
         if self.display_error is not None:
             raise self.display_error
+        self.display_assets.apps.pop(app_id, None)
 
     def override_display_asset(self, name: str, bin_path: Path | None) -> None:
         self.override_display_asset_calls.append((name, bin_path))
@@ -891,7 +895,7 @@ class FakeDisplaySyncService(DisplaySyncPort):
     def running(self) -> bool:
         return self._running
 
-    def pending(self, *, detailed: bool = False) -> DisplaySyncPending | None:
+    def pending(self) -> DisplaySyncPending | None:
         return self.state.read_display_sync()
 
     def sync(self, app_id: str | None = None) -> DisplaySyncResult:
@@ -1255,6 +1259,9 @@ class FakeDiskPort(DiskPort):
         parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=parent) as work:
             yield Path(work)
+
+    def sync_directory(self, path: Path) -> None:
+        pass
 
 
 @dataclass

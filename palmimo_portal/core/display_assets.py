@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,6 +59,7 @@ class DisplayAssetsService:
     platform: PlatformPort
     standards: StandardAssetsPort
     previews: DisplayAssetPreviewsPort
+    before_sync: Callable[[], None] = lambda: None
 
     def require_standard(self, name: str) -> None:
         if name not in self.standards.list_standard_names():
@@ -129,4 +131,5 @@ class DisplayAssetsService:
             return DisplaySyncResult("failed", (), (), reason)
 
     def sync(self, sync: DisplaySyncPort) -> DisplaySyncResult:
+        self.before_sync()
         return sync.sync()

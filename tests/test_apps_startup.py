@@ -335,7 +335,7 @@ def test_periodic_recovery_skips_contended_locks_and_resumes_after_release(
             startup_app.state.periodic_scheduler.tick()
             assert adapters.app_unit.start_calls == []
             assert adapters.state.read_preempted_app() is not None
-            assert budgets == ([] if held_lock == "apps" else [0])
+            assert budgets == ([] if held_lock == "apps" else [0, 0])
         adapters.clock.monotonic_value += 5
         startup_app.state.periodic_scheduler.tick()
         assert adapters.app_unit.start_calls == ["face"]

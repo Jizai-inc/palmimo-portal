@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from palmimo_portal.core.manifest import Manifest, ManifestValidationError, validate_asset_path
 from palmimo_portal.ports import (
     DisplayAssetMessage,
+    DisplayAssetsStatus,
     DisplayBusyError,
     DisplayFirmwareNeed,
     DisplayToolError,
@@ -47,6 +48,10 @@ class DisplayCapacityError(DisplayToolError):
         super().__init__(f"display assets exceed capacity by {short_by} bytes", short_by)
 
 
+class MissingDisplayAssetError(ManifestValidationError):
+    pass
+
+
 def asset_source_path(project_dir: Path, path: str) -> Path:
     try:
         validate_asset_path(path)
@@ -56,25 +61,27 @@ def asset_source_path(project_dir: Path, path: str) -> Path:
             if candidate.is_symlink():
                 raise ValueError("asset paths cannot follow symlinks")
         if not candidate.is_file():
-            raise ValueError("asset source must be an existing regular file")
+            raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"])
         return candidate
     except (OSError, ValueError) as error:
         raise ManifestValidationError([f"invalid asset source {path!r}: {error}"]) from error
 
 
-def stage_display_assets(
+@contextmanager
+def prepare_display_assets(
     ctx: AppsJobContext,
     manifest: Manifest,
-    app_id: str,
     project_dir: Path,
     *,
     had_assets: bool,
     on_step: Callable[[str], None],
-    run_locked: bool = False,
-) -> DisplayFirmwareNeed | None:
+    status: DisplayAssetsStatus | None = None,
+) -> Iterator[tuple[DisplayFirmwareNeed | None, Path | None]]:
+    """A supplied status is protected by the caller's run.lock."""
     need = ctx.app_environment.read_display_firmware_need(project_dir / ".venv") if ctx.app_environment else None
     if not manifest.assets and not had_assets:
-        return need
+        yield need, None
+        return
     on_step("assets")
     if manifest.assets:
         missing = tuple(
@@ -102,21 +109,17 @@ def stage_display_assets(
                     [f"asset {name} has invalid slots: {sorted(invalid_slots or asset.params.keys())}"]
                 )
             if conversion.bytes is None:
-                raise ValueError(f"asset {name} has no converted byte count")
+                raise DisplayAssetConversionError(name, ())
             sizes.append(((conversion.bytes + 4095) // 4096) * 4096)
-        try:
-            with nullcontext() if run_locked else ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
-                status = ctx.platform.display_assets_status()
-                occupied = [*sizes, *(((asset.bytes + 4095) // 4096) * 4096 for asset in status.standard)]
-                short_by = sum(occupied) + max(occupied, default=0) - status.capacity
-                if short_by > 0:
-                    raise DisplayCapacityError(short_by)
+        if sizes:
+            if status is None:
                 try:
-                    ctx.platform.replace_display_assets(app_id, directory)
-                except DisplayToolError as error:
-                    if error.short_by is not None:
-                        raise DisplayCapacityError(error.short_by) from error
-                    raise
-        except RunLockTimeoutError as error:
-            raise DisplayBusyError("display asset synchronization is busy") from error
-    return need
+                    with ctx.state.lock_run(timeout_s=ASSETS_LOCK_TIMEOUT_SECONDS):
+                        status = ctx.platform.display_assets_status()
+                except RunLockTimeoutError as error:
+                    raise DisplayBusyError("display asset synchronization is busy") from error
+            occupied = [*sizes, *(((asset.bytes + 4095) // 4096) * 4096 for asset in status.standard)]
+            short_by = sum(occupied) + max(occupied, default=0) - status.capacity
+            if short_by > 0:
+                raise DisplayCapacityError(short_by)
+        yield need, directory

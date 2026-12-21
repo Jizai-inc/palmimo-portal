@@ -267,14 +267,11 @@ def test_startup_verify_logs_begin_and_end(tmp_path: Path, caplog: pytest.LogCap
     assert _messages(caplog, "app-platform: startup verify end")
 
 
-@pytest.mark.parametrize("repairs_pending", [False, True])
 def test_startup_readiness_refresh_failure_does_not_prevent_the_app_from_serving(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, repairs_pending: bool
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     app = create_app(_settings(tmp_path))
     adapters: FakeAdapterBundle = app.state.adapters
-    if repairs_pending:
-        adapters.state.write_display_asset_repairs({"zip.face"})
 
     def _boom() -> None:
         raise RuntimeError("verify crashed")

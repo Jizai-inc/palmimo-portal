@@ -49,7 +49,6 @@ from pathlib import Path
 from typing import Any
 
 from palmimo_portal.adapters.atomic_write import (
-    atomic_write_bytes,
     atomic_write_text,
     create_exclusive_text,
     ensure_private_dir,
@@ -103,7 +102,6 @@ PLATFORM_UPDATE_STATE_FILENAME = "platform_update.json"
 PLATFORM_LOCK_FILENAME = "platform.lock"
 HOME_FILENAME = "home.json"
 DISPLAY_SYNC_FILENAME = "display_sync.json"
-DISPLAY_ASSET_REPAIRS_FILENAME = "display_asset_repairs.json"
 
 _LEGACY_APP_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 
@@ -327,35 +325,6 @@ class JsonFileStateStore(StateStore):
                 fsync_dir(path.parent)
         else:
             atomic_write_text(path, json.dumps({"schema": 1, **asdict(pending)}))
-
-    def read_display_asset_repairs(self) -> set[str]:
-        path = self._state_dir / DISPLAY_ASSET_REPAIRS_FILENAME
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return set()
-        if (
-            not isinstance(data, dict)
-            or type(data.get("schema")) is not int
-            or data["schema"] != 1
-            or not isinstance(data.get("apps"), list)
-            or any(not isinstance(app_id, str) or APP_ID_RE.fullmatch(app_id) is None for app_id in data["apps"])
-        ):
-            raise ValueError("invalid display asset repair record")
-        return set(data["apps"])
-
-    def write_display_asset_repairs(self, app_ids: set[str]) -> None:
-        if any(not isinstance(app_id, str) or APP_ID_RE.fullmatch(app_id) is None for app_id in app_ids):
-            raise ValueError("invalid display asset repair app ID")
-        path = self._state_dir / DISPLAY_ASSET_REPAIRS_FILENAME
-        atomic_write_text(path, json.dumps({"schema": 1, "apps": sorted(app_ids)}))
-
-    def replace_invalid_display_asset_repairs(self, app_ids: set[str]) -> None:
-        path = self._state_dir / DISPLAY_ASSET_REPAIRS_FILENAME
-        backup = path.with_name(f"{path.name}.invalid-{secrets.token_hex(8)}")
-        atomic_write_bytes(backup, path.read_bytes())
-        logger.warning("display asset repair record archived at %s", backup)
-        self.write_display_asset_repairs(app_ids)
 
     def read_preempted_app(self) -> PreemptedApp | None:
         try:
@@ -954,6 +923,8 @@ class JsonFileStateStore(StateStore):
             display_firmware = entry.get("display_firmware")
             if display_firmware is not None and display_firmware not in ("1", "2", "none"):
                 raise ValueError(f"apps.json apps.{name}.display_firmware is invalid")
+            digest = entry.get("display_assets_digest")
+            _require_optional_type(digest, str, f"apps.json apps.{name}.display_assets_digest")
             label = entry.get("label")
             _require_optional_type(label, str, f"apps.json apps.{name}.label")
             try:
@@ -976,6 +947,7 @@ class JsonFileStateStore(StateStore):
                 id=name,
                 label=label,
                 display_firmware=display_firmware,
+                display_assets_digest=digest,
             )
         current_job_data = data.get("current_job")
         current_job = (
@@ -1084,6 +1056,11 @@ class JsonFileStateStore(StateStore):
                     "requires_python": record.requires_python,
                     "label": record.label,
                     "display_firmware": record.display_firmware,
+                    **(
+                        {"display_assets_digest": record.display_assets_digest}
+                        if record.display_assets_digest is not None
+                        else {}
+                    ),
                 }
                 for name, record in state.apps.items()
             },

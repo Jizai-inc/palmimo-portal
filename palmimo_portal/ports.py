@@ -691,16 +691,6 @@ class StateStore(Protocol):
         """None clears the pending-sync record."""
         ...
 
-    def read_display_asset_repairs(self) -> set[str]: ...
-
-    def write_display_asset_repairs(self, app_ids: set[str]) -> None:
-        """The caller must hold apps.lock."""
-        ...
-
-    def replace_invalid_display_asset_repairs(self, app_ids: set[str]) -> None:
-        """Preserve the invalid record before replacing it. The caller holds apps.lock."""
-        ...
-
     def read_auth(self) -> AuthState | None:
         """Return the stored auth material, or ``None`` if absent or corrupt.
 
@@ -1012,6 +1002,7 @@ class AppRecord:
     label: str | None = None
     #: None marks a record whose installed environment has not been inspected yet.
     display_firmware: DisplayFirmwareNeed | None = None
+    display_assets_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1393,6 +1384,8 @@ class DiskPort(Protocol):
 
     def temporary_directory(self, parent: Path) -> AbstractContextManager[Path]: ...
 
+    def sync_directory(self, path: Path) -> None: ...
+
 
 class RunLockTimeoutError(Exception):
     """Raised by :meth:`StateStore.lock_run` when start/stop/autostart's ``run.lock`` is already held.
@@ -1761,6 +1754,9 @@ class AppAssetsStatus:
     bytes: int
     largest: int
     names: tuple[str, ...]
+    digest: str | None = None
+    invalid: bool = False
+    invalid_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1802,8 +1798,23 @@ class DisplayAssetsStatus:
             for app_id, entry in payload["apps"].items():
                 if not isinstance(app_id, str) or not isinstance(entry, dict):
                     raise ValueError("invalid app asset status")
+                invalid = entry.get("invalid", False)
+                if type(invalid) is not bool:
+                    raise ValueError("invalid app asset validity flag")
+                if invalid:
+                    reason = entry.get("reason")
+                    if not isinstance(reason, str):
+                        raise ValueError("invalid app asset failure reason")
+                    apps[app_id] = AppAssetsStatus(0, 0, (), invalid=True, invalid_reason=reason)
+                    continue
+                digest = entry.get("digest")
+                if not isinstance(digest, str) or not digest:
+                    raise ValueError("invalid app asset digest")
                 apps[app_id] = AppAssetsStatus(
-                    _display_bytes(entry["bytes"]), _display_bytes(entry["largest"]), _display_strings(entry["names"])
+                    _display_bytes(entry["bytes"]),
+                    _display_bytes(entry["largest"]),
+                    _display_strings(entry["names"]),
+                    digest,
                 )
             return cls(capacity, tuple(standard), apps, _display_strings(payload["orphan_overrides"]))
         except KeyError as error:
@@ -1859,7 +1870,7 @@ class DisplaySyncPort(Protocol):
     @property
     def running(self) -> bool: ...
 
-    def pending(self, *, detailed: bool = False) -> DisplaySyncPending | None: ...
+    def pending(self) -> DisplaySyncPending | None: ...
 
     def sync(self, app_id: str | None = None) -> DisplaySyncResult: ...
 
@@ -1964,7 +1975,7 @@ class PlatformPort(Protocol):
         """Return busy and failed outcomes as values, rather than exceptions."""
         ...
 
-    def replace_display_assets(self, app_id: str, directory: Path) -> None: ...
+    def replace_display_assets(self, app_id: str, directory: Path) -> str: ...
 
     def uninstall_display_assets(self, app_id: str) -> None: ...
 

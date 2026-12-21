@@ -1044,6 +1044,33 @@ it.each(["1", "2", null] as const)("alerts only for an old display requirement %
   expect(screen.queryAllByRole("alert")).toHaveLength(firmware === "1" ? 1 : 0);
 });
 
+it("requests each declared display asset source in the app detail", async () => {
+  localStorage.setItem("palmimo.session", "preview-session");
+  const sources: string[] = [];
+  server.use(
+    getGetAppApiV1AppsNameGetMockHandler(detail({
+      display_asset_names: ["wave", "blink"],
+      display_assets: { state: "verified", kind: null, reason: null },
+    })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    getListAppsApiV1AppsGetMockHandler({ apps: [] }),
+    getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], next_cursor: null }),
+    http.get("*/api/v1/apps/palmimo.teleop/assets/:asset/source", ({ params, request }) => {
+      if (request.headers.get("X-Palmimo-Session") !== "preview-session") {
+        return new HttpResponse(null, { status: 401 });
+      }
+      sources.push(String(params.asset));
+      return new HttpResponse(null, { status: 404 });
+    }),
+  );
+  try {
+    renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+    await waitFor(() => expect(sources.sort()).toEqual(["blink", "wave"]));
+  } finally {
+    localStorage.removeItem("palmimo.session");
+  }
+});
+
 it("starts an app with unmanaged firmware without showing firmware guidance or confirmation", async () => {
   server.use(
     getGetAppApiV1AppsNameGetMockHandler(detail({ display_firmware: "1", display_firmware_managed: false, env: [] })),

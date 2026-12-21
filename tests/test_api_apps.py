@@ -48,10 +48,8 @@ from palmimo_portal.ports import (
 )
 from palmimo_portal.settings import DEFAULT_REQUIRED_PLATFORM_VERSION, Settings
 from palmimo_portal.testing.fakes import FakeAdapterBundle
-from tests.conftest import login_session
+from tests.conftest import CSRF_HEADERS, login_session
 
-
-CSRF_HEADERS = {"X-Requested-With": "PalmimoPortal/2"}
 
 #: `_install_zip()`'s default name is `zip`-namespaced (design doc 3.9); the
 #: git-sourced constants below install from `https://example.com/repo`
@@ -208,6 +206,7 @@ def test_app_list_and_detail_report_display_requirements(
         assert payload["display_assets"] == (
             {"state": "verified", "kind": None, "reason": None} if need == "2" else None
         )
+        assert payload["display_asset_names"] == (["blink", "wave"] if need == "2" else [])
 
 
 def _zip_bytes_with_two_manifests() -> bytes:
@@ -336,6 +335,7 @@ def test_list_apps_shows_a_deleting_row_after_the_ledger_entry_is_removed(
             "display_firmware": None,
             "display_firmware_managed": False,
             "display_assets": None,
+            "display_asset_names": [],
         }
     ]
 
@@ -1776,6 +1776,51 @@ def test_update_job_reports_unsupported_manifest_schema(client: TestClient, adap
     assert response.status_code == 202
     assert response.json()["job"]["state"] == "failed"
     assert response.json()["job"]["error_code"] == "manifest_schema_unsupported"
+
+
+@pytest.mark.parametrize("suffix", ["json", "png", "jpg", "gif"])
+@pytest.mark.parametrize("condition", ["valid", "missing", "symlink", "parent-symlink", "oversized", "undeclared"])
+def test_app_asset_source_serves_only_bounded_declared_regular_files(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, settings: Settings, suffix: str, condition: str
+) -> None:
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+
+    client = _authenticated_client(client, adapters)
+    assert _install_zip(client).status_code == 202
+    state = adapters.state.read_apps_state()
+    manifest = parse_manifest(
+        'schema = 2\nname = "palmimo-teleop"\ndescription = "d"\ncommand = ["run"]\n'
+        f'[assets.wave]\nfile = "faces/wave.{suffix}"\ndescription = "Wave"\n'
+    )
+    record = replace(state.apps[ZIP_TELEOP_ID], manifest=manifest_snapshot(manifest))
+    adapters.state.write_apps_state(replace(state, apps={ZIP_TELEOP_ID: record}))
+    project = settings.apps_dir / ZIP_TELEOP_ID
+    faces = project / "faces"
+    faces.mkdir()
+    asset = faces / f"wave.{suffix}"
+    content = b'{"v":"test"}' if suffix == "json" else b"image"
+    outside = settings.apps_dir / f"outside.{suffix}"
+    outside.write_bytes(content)
+    if condition == "parent-symlink":
+        faces.rmdir()
+        faces.symlink_to(settings.apps_dir, target_is_directory=True)
+        (settings.apps_dir / asset.name).write_bytes(content)
+    elif condition == "symlink":
+        asset.symlink_to(outside)
+    elif condition != "missing":
+        asset.write_bytes(b"x" * (16 * 1024 * 1024 + 1) if condition == "oversized" else content)
+    app.state.apps_job_context.app_environment = AppEnvironment()
+    name = "unknown" if condition == "undeclared" else "wave"
+
+    response = client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}/assets/{name}/source")
+
+    assert response.status_code == (200 if condition == "valid" else 404)
+    if condition == "valid":
+        assert response.content == content
+        assert (
+            response.headers["content-type"]
+            == {"json": "application/json", "png": "image/png", "jpg": "image/jpeg", "gif": "image/gif"}[suffix]
+        )
 
 
 def _set_platform_version(adapters: FakeAdapterBundle, version: int) -> None:

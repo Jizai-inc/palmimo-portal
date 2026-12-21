@@ -29,6 +29,7 @@ import { displayAssetsUnavailableMessage } from "@/lib/apiErrorMessage";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { appIdNamePart } from "@/components/AppIdLabel";
 import { AppStartDialogs } from "@/components/AppStartDialogs";
+import { DisplayAssetPreview, DisplayPreviewNote } from "@/components/DisplayAssetPreview";
 import { DisplayFirmwareAlert } from "@/components/DisplayFirmwareAlert";
 import { useAppStart } from "@/lib/useAppStart";
 import { AppDataBrowser } from "@/components/AppDataBrowser";
@@ -195,6 +196,16 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
       ) : null}
       <AppStartDialogs start={startApp} visible={!dataDialogOpen} />
       <DisplayFirmwareAlert firmware={app.display_firmware_managed ? app.display_firmware : null} />
+      {(app.display_asset_names?.length ?? 0) > 0 && <section className="flex flex-col gap-3">
+        <h2 className="font-semibold">{t("displayPreview.assets")}</h2>
+        <DisplayPreviewNote />
+        <ul className="flex flex-wrap gap-4">
+          {app.display_asset_names?.map((name) => <li key={name} className="flex flex-col items-center gap-1">
+            <DisplayAssetPreview src={`/api/v1/apps/${encodeURIComponent(id)}/assets/${encodeURIComponent(name)}/source?v=${encodeURIComponent(app.source.commit ?? app.installed_at ?? "")}-${updateCompleted}`} label={name} />
+            <span className="text-xs">{name}</span>
+          </li>)}
+        </ul>
+      </section>}
       <ApiErrorAlert error={pendingAssets?.reason && startErrorCode === "display_assets_pending" ? null : startApp.error} />
       <ApiErrorAlert error={stopApp.error} />
 

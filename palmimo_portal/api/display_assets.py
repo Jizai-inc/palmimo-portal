@@ -9,6 +9,7 @@ from typing import Literal
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import Response
 from pydantic import BaseModel
 from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import parse_options_header
@@ -25,6 +26,8 @@ from palmimo_portal.core.display_assets import (
     UnknownDisplayAssetError,
 )
 from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MAX_BYTES,
+    DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     AppsLockTimeoutError,
     DisplayAssetMessage,
     DisplayBusyError,
@@ -53,8 +56,7 @@ router = APIRouter(
         Depends(require_platform_ready),
     ],
 )
-MAX_UPLOAD_BYTES = 16 * 1024 * 1024
-MAX_MULTIPART_BYTES = MAX_UPLOAD_BYTES + 64 * 1024
+MAX_MULTIPART_BYTES = DISPLAY_ASSET_SOURCE_MAX_BYTES + 64 * 1024
 
 
 class StandardAssetInfo(BaseModel):
@@ -143,6 +145,9 @@ def _translate_errors() -> Iterator[None]:
             raise PortalError(409, "display_capacity_exceeded", short_by=error.short_by) from error
         logger.error("display asset tool failed: %s", error.reason)
         raise PortalError(500, "internal_error") from error
+    except OSError as error:
+        logger.error("display asset source storage failed: %s", error)
+        raise PortalError(500, "internal_error") from error
 
 
 @router.get("/standard")
@@ -169,7 +174,7 @@ class _PreviewMultipartParser(MultiPartParser):
 
     def on_part_data(self, data: bytes, start: int, end: int) -> None:
         self.file_bytes += end - start
-        if self.file_bytes > MAX_UPLOAD_BYTES:
+        if self.file_bytes > DISPLAY_ASSET_SOURCE_MAX_BYTES:
             raise MultiPartException("Preview file is too large.")
         super().on_part_data(data, start, end)
 
@@ -199,7 +204,10 @@ async def _read_preview_upload(request: Request) -> tuple[bytes, str]:
         file = form.get("file")
         if not parser.complete or not isinstance(file, UploadFile):
             raise PortalError(422, "display_asset_invalid")
-        return await file.read(), PurePath(file.filename or "").suffix
+        suffix = PurePath(file.filename or "").suffix.lower()
+        if suffix not in DISPLAY_ASSET_SOURCE_MEDIA_TYPES:
+            raise PortalError(422, "display_asset_invalid")
+        return await file.read(), suffix
     finally:
         await form.close()
 
@@ -243,6 +251,24 @@ async def preview_standard_asset(
         warnings=list(conversion.warnings),
         params_lost=lost,
         capacity=capacity,
+    )
+
+
+@router.get(
+    "/standard/{name}/source",
+    response_class=Response,
+    responses={200: {"content": {media: {} for media in ("image/png", "image/jpeg", "image/gif", "application/json")}}},
+)
+def get_standard_asset_source(
+    name: str,
+    variant: Literal["default", "override"],
+    service: DisplayAssetsService = Depends(get_display_assets),
+) -> Response:
+    """Read the selected original up to 16 MiB, without privileged tools or locks; missing originals return 404."""
+    with _translate_errors():
+        content, media_type = service.source(name, variant)
+    return Response(
+        content, media_type=media_type, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
     )
 
 

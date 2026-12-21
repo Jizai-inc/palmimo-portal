@@ -75,14 +75,7 @@ function isPortalErrorBody(value: unknown): value is PortalErrorBody {
   return typeof error === "object" && error !== null && "code" in error;
 }
 
-/**
- * orval's fetch-client mutator: called with a request's URL and `RequestInit`,
- * returns the parsed response body. Adds the two things every Portal request
- * needs (per palmimo-portal-technical.md's CSRF / session sections) and
- * translates a non-2xx response into a typed {@link PortalApiError} instead of
- * letting callers deal with `Response` objects and the raw error envelope.
- */
-export async function customFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+export async function fetchPortalResponse(url: string, options: RequestInit = {}): Promise<Response> {
   const method = (options.method ?? "GET").toUpperCase();
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
@@ -117,7 +110,13 @@ export async function customFetch<T>(url: string, options: RequestInit = {}): Pr
     if (method === "POST" && url === "/api/v1/auth/logout") clearSentSession();
   });
   if (response.ok && method === "POST" && url === "/api/v1/auth/reset") clearSentSession();
+  return response;
+}
 
+/** Orval mutator that parses the response body and reports API errors as {@link PortalApiError}. */
+export async function customFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method ?? "GET").toUpperCase();
+  const response = await fetchPortalResponse(url, options);
   const contentType = response.headers.get("content-type") ?? "";
   const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
   if (response.ok && BLOB_CONTENT_TYPES.has(mediaType)) {

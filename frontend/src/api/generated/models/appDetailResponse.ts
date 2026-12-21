@@ -22,6 +22,7 @@ export interface AppDetailResponse {
   broken_reason: string | null;
   description: string;
   devices: string[];
+  display_asset_names?: string[];
   display_assets?: DisplayAssetsInfo | null;
   display_firmware?: AppDetailResponseDisplayFirmware;
   display_firmware_managed?: boolean;

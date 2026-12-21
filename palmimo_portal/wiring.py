@@ -325,7 +325,9 @@ def build_adapters(settings: Settings) -> AdapterBundle:
         app_environment=AppEnvironment(),
         asset_converter=DisplayAssetConverter(),
         standard_assets=StandardAssets(),
-        display_previews=DisplayAssetPreviews(settings.state_dir / "display-assets", DisplayAssetConverter()),
+        display_previews=DisplayAssetPreviews(
+            settings.state_dir / "display-assets" / "previews", DisplayAssetConverter()
+        ),
         display_sync=None,
         run_dir=TmpfsRunDirPort(settings.run_dir),
         journal=JournalctlPort(),

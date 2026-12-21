@@ -38,6 +38,7 @@ from palmimo_portal.core.telemetry_files import (
 from palmimo_portal.core.update import IDLE_UPDATE_STATE
 from palmimo_portal.core.wifi_attempt_manager import WifiAttemptManager
 from palmimo_portal.ports import (
+    DISPLAY_ASSET_SOURCE_MEDIA_TYPES,
     IDENTITY_UNAVAILABLE,
     PREVIEW_TTL_SECONDS,
     AppAssetsStatus,
@@ -774,6 +775,10 @@ class FakeAppEnvironmentPort(AppEnvironmentPort):
     display_firmware_need: DisplayFirmwareNeed = "none"
     needs: dict[Path, DisplayFirmwareNeed] = field(default_factory=dict)
     calls: list[Path] = field(default_factory=list)
+    asset_sources: dict[tuple[Path, str], tuple[bytes, str]] = field(default_factory=dict)
+
+    def read_asset_source(self, project_dir: Path, path: str) -> tuple[bytes, str] | None:
+        return self.asset_sources.get((project_dir, path))
 
     def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
         self.calls.append(venv)
@@ -813,22 +818,24 @@ class FakeDisplayAssetConverterPort(DisplayAssetConverterPort):
 class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
     converter: FakeDisplayAssetConverterPort
     monotonic: Callable[[], float]
-    _entries: dict[str, tuple[DisplayAssetPreview, float, bytes]] = field(default_factory=dict, init=False)
+    _entries: dict[str, tuple[DisplayAssetPreview, float, bytes, bytes]] = field(default_factory=dict, init=False)
+    _originals: dict[str, tuple[bytes, str]] = field(default_factory=dict, init=False)
     _leased: dict[str, int] = field(default_factory=dict, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
 
     def create(self, name: str, content: bytes, suffix: str) -> DisplayAssetPreview:
         token = secrets.token_hex(16)
         path = Path("display-previews") / f"{token}.bin"
-        conversion = self.converter.convert_in_memory(path.with_suffix(suffix), path)
-        preview = DisplayAssetPreview(token, name, path, conversion)
+        source = path.with_suffix(suffix.lower())
+        conversion = self.converter.convert_in_memory(source, path)
+        preview = DisplayAssetPreview(token, name, path, conversion, source)
         with self._lock:
             now = self.monotonic()
-            for key, (_, deadline, _) in list(self._entries.items()):
+            for key, (_, deadline, _, _) in list(self._entries.items()):
                 if deadline <= now and key not in self._leased:
                     del self._entries[key]
             if conversion.ok:
-                self._entries[token] = (preview, now + PREVIEW_TTL_SECONDS, self.converter.content)
+                self._entries[token] = (preview, now + PREVIEW_TTL_SECONDS, self.converter.content, content)
         return preview
 
     @contextlib.contextmanager
@@ -859,10 +866,28 @@ class FakeDisplayAssetPreviews(DisplayAssetPreviewsPort):
         with self._lock:
             return self._entries[path.stem][2]
 
+    @contextlib.contextmanager
+    def save_original(self, name: str, preview: DisplayAssetPreview) -> Iterator[None]:
+        with self._lock:
+            content = self._entries[preview.token][3]
+        media_type = DISPLAY_ASSET_SOURCE_MEDIA_TYPES[preview.source_path.suffix]
+        yield
+        with self._lock:
+            self._originals[name] = content, media_type
+
+    def delete_original(self, name: str) -> None:
+        with self._lock:
+            self._originals.pop(name, None)
+
+    def read_original(self, name: str) -> tuple[bytes, str] | None:
+        with self._lock:
+            return self._originals.get(name)
+
 
 @dataclass
 class FakeStandardAssetsPort(StandardAssetsPort):
     names: tuple[str, ...] = ("happy", "sad")
+    sources: dict[str, bytes] = field(default_factory=dict)
     catalog: dict[str, Any] = field(
         default_factory=lambda: {
             "schema": 1,
@@ -883,6 +908,9 @@ class FakeStandardAssetsPort(StandardAssetsPort):
 
     def read_catalog(self) -> dict[str, Any]:
         return self.catalog
+
+    def read_source(self, name: str) -> bytes | None:
+        return self.sources.get(name)
 
 
 @dataclass

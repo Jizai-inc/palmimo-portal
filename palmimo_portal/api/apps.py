@@ -47,7 +47,7 @@ from typing import Any, Literal, NoReturn, cast
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import (
     BaseModel,
     Field,
@@ -207,6 +207,34 @@ router = APIRouter(
     tags=["apps"],
     dependencies=[Depends(require_provisioned), Depends(require_auth), Depends(require_full_session)],
 )
+
+
+@router.get(
+    "/{name}/assets/{asset_name}/source",
+    response_class=Response,
+    responses={200: {"content": {media: {} for media in ("image/png", "image/jpeg", "image/gif", "application/json")}}},
+)
+def get_app_asset_source(
+    name: str,
+    asset_name: str,
+    state_store: StateStore = Depends(get_state_store),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> Response:
+    """Return a declared original up to 16 MiB, rejecting symlinks and missing sources with 404."""
+    try:
+        with state_store.lock_apps():
+            record = state_store.read_apps_state().apps.get(name)
+            if record is None:
+                raise PortalError(404, "app_not_found")
+            source = apps_jobs.read_asset_source_for_app(ctx, record, asset_name)
+            if source is None:
+                raise PortalError(404, "display_asset_unknown")
+    except AppsLockTimeoutError as error:
+        raise PortalError(409, "app_busy") from error
+    content, media_type = source
+    return Response(
+        content, media_type=media_type, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    )
 
 
 def _raise_for_start_error(error: Exception) -> NoReturn:
@@ -388,6 +416,7 @@ class AppSummary(PublicAvailabilityResponse):
     display_firmware: DisplayFirmwareNeed | None = None
     display_firmware_managed: bool = False
     display_assets: DisplayAssetsInfo | None = None
+    display_asset_names: list[str] = Field(default_factory=list)
 
 
 class AppsListResponse(BaseModel):
@@ -468,6 +497,7 @@ class AppDetailResponse(PublicAvailabilityResponse):
     display_firmware: DisplayFirmwareNeed | None = None
     display_firmware_managed: bool = False
     display_assets: DisplayAssetsInfo | None = None
+    display_asset_names: list[str] = Field(default_factory=list)
 
 
 class ManifestPreviewResponse(BaseModel):
@@ -812,6 +842,7 @@ def _summary(
         display_firmware=record.display_firmware,
         display_firmware_managed=manages_display_firmware(record.display_firmware, firmware_manifest),
         display_assets=_display_assets_for(deps.apps_job_ctx, record, manifest),
+        display_asset_names=sorted(manifest.assets) if manifest is not None else [],
     )
 
 
@@ -909,6 +940,7 @@ def _detail(
         display_firmware=record.display_firmware,
         display_firmware_managed=manages_display_firmware(record.display_firmware, manifest),
         display_assets=_display_assets_for(ctx, record, manifest),
+        display_asset_names=sorted(manifest.assets) if manifest is not None else [],
     )
 
 

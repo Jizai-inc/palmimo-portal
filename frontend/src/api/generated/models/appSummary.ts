@@ -23,6 +23,7 @@ export interface AppSummary {
   autostart: boolean;
   broken_reason: string | null;
   credential_rejected: boolean;
+  display_asset_names?: string[];
   display_assets?: DisplayAssetsInfo | null;
   display_firmware?: AppSummaryDisplayFirmware;
   display_firmware_managed?: boolean;

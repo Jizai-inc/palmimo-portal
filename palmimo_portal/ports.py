@@ -1850,6 +1850,14 @@ class DisplayAssetConverterPort(Protocol):
 
 
 PREVIEW_TTL_SECONDS = 600
+DISPLAY_ASSET_SOURCE_MAX_BYTES = 16 * 1024 * 1024
+DISPLAY_ASSET_SOURCE_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".json": "application/json",
+}
 
 
 @dataclass(frozen=True)
@@ -1858,6 +1866,7 @@ class DisplayAssetPreview:
     name: str
     path: Path
     conversion: DisplayAssetConversion
+    source_path: Path
 
 
 class DisplayAssetPreviewsPort(Protocol):
@@ -1868,6 +1877,14 @@ class DisplayAssetPreviewsPort(Protocol):
         ...
 
     def delete(self, token: str) -> None: ...
+
+    def save_original(self, name: str, preview: DisplayAssetPreview) -> AbstractContextManager[None]:
+        """Prepare before the override; publish the original only when the override succeeds."""
+        ...
+
+    def delete_original(self, name: str) -> None: ...
+
+    def read_original(self, name: str) -> tuple[bytes, str] | None: ...
 
 
 class DisplaySyncPort(Protocol):
@@ -1884,6 +1901,8 @@ class DisplaySyncPort(Protocol):
 
 
 class AppEnvironmentPort(Protocol):
+    def read_asset_source(self, project_dir: Path, path: str) -> tuple[bytes, str] | None: ...
+
     def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
         """Strict mode propagates transient I/O errors. Invalid declarations fall back to protocol 1."""
         ...
@@ -1895,6 +1914,8 @@ class StandardAssetsPort(Protocol):
         ...
 
     def read_catalog(self) -> dict[str, Any]: ...
+
+    def read_source(self, name: str) -> bytes | None: ...
 
 
 DisplayFirmwareOutcome = Literal[

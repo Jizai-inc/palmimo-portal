@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -115,6 +116,15 @@ class JsonSecretsStore(SecretsStore):
             all_bindings = self._read_json(self._bindings_path, key="bindings")
             all_bindings[app] = dict(bindings)
             self._write_json(self._bindings_path, key="bindings", payload=all_bindings)
+
+    def prune_bindings(self, app: str, requests: Collection[str]) -> None:
+        with self._lock:
+            all_bindings = self._read_json(self._bindings_path, key="bindings")
+            bindings = all_bindings.get(app, {})
+            kept = {name: secret for name, secret in bindings.items() if name in requests}
+            if kept != bindings:
+                all_bindings[app] = kept
+                self._write_json(self._bindings_path, key="bindings", payload=all_bindings)
 
     def delete_bindings(self, app: str) -> None:
         with self._lock:

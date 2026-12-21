@@ -17,7 +17,7 @@ import shutil
 import threading
 import time
 import uuid as uuid_module
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -995,6 +995,12 @@ class FakeSecretsStore(SecretsStore):
         if unknown:
             raise UnknownSecretNameError(f"unregistered secret name(s): {unknown}")
         self._bindings[app] = dict(bindings)
+
+    def prune_bindings(self, app: str, requests: Collection[str]) -> None:
+        bindings = self._bindings.get(app, {})
+        kept = {name: secret for name, secret in bindings.items() if name in requests}
+        if kept != bindings:
+            self._bindings[app] = kept
 
     def delete_bindings(self, app: str) -> None:
         self._bindings.pop(app, None)

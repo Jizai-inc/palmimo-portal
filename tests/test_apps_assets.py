@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from palmimo_portal.adapters.secrets import JsonSecretsStore
 from palmimo_portal.api.app import create_app
 from palmimo_portal.core.apps_job_runner import AppsJobRunner
 from palmimo_portal.core.apps_jobs import AppsJobContext, commit_install, prepare_install_git, prepare_install_zip
@@ -794,6 +795,30 @@ def test_startup_recovers_tree_of_interrupted_update(asset_app: FastAPI, env: As
     assert len(adapters.platform.replace_display_assets_calls) == (2 if registered else 1)
 
 
+@pytest.mark.parametrize("store", ["fake", "json"])
+def test_startup_drops_bindings_removed_by_a_registered_interrupted_update(
+    asset_app: FastAPI, env: AssetEnv, tmp_path: Path, store: str
+) -> None:
+    ctx, adapters, runner = env
+    if store == "json":
+        ctx.secrets = JsonSecretsStore(tmp_path / "secrets")
+    assert runner.start_install(prepare_install_zip(ctx, archive(env="KEPT_TOKEN"))).state == "done"
+    ctx.secrets.set_secret("TOKEN", "stored value")
+    ctx.secrets.write_bindings(APP_ID, {"KEPT_TOKEN": "TOKEN", "OLD_TOKEN": "TOKEN"})
+
+    ledger = adapters.state.read_apps_state()
+    job = AppJob(ctx.new_id(), "update", "running", "register", None, 1.0, None)
+    record = replace(ledger.apps[APP_ID], last_job=replace(job, state="done", dropped_bindings=("OLD_TOKEN",)))
+    adapters.state.write_apps_state(replace(ledger, apps={APP_ID: record}, current_job=job, current_job_app=APP_ID))
+    manifest_path = ctx.app_dir(APP_ID) / "palmimo.toml"
+    with manifest_path.open("a") as manifest:
+        manifest.write('[env.OLD_TOKEN]\ndescription="Reintroduced in the working tree"\n')
+
+    for _ in range(2):
+        with TestClient(asset_app):
+            assert ctx.secrets.read_bindings(APP_ID) == {"KEPT_TOKEN": "TOKEN"}
+
+
 def test_status_failure_is_pending_without_forgetting_deterministic_failure(
     asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1248,7 +1273,7 @@ def test_startup_cleans_staging_without_trusting_the_ledger(asset_app: FastAPI, 
 
 
 @pytest.mark.parametrize("origin", ["autostart", "resume"])
-@pytest.mark.parametrize("manual_action", ["none", "stop", "start"])
+@pytest.mark.parametrize("manual_action", ["none", "stop", "start", "unknown_stop"])
 def test_startup_waits_for_assets_and_honors_manual_stop(
     asset_app: FastAPI, env: AssetEnv, origin: str, manual_action: str
 ) -> None:
@@ -1281,8 +1306,12 @@ def test_startup_waits_for_assets_and_honors_manual_stop(
             client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
             adapters.saved_networks.save("home", "", first=False)
             login_session(client, "hunter2")
-            response = client.post(f"/api/v1/apps/{APP_ID}/{manual_action}", headers=CSRF_HEADERS)
-            assert response.status_code == (202 if manual_action == "stop" else 409)
+            if manual_action == "unknown_stop":
+                response = client.post("/api/v1/apps/zip.unknown/stop", headers=CSRF_HEADERS)
+                assert response.status_code == 404
+            else:
+                response = client.post(f"/api/v1/apps/{APP_ID}/{manual_action}", headers=CSRF_HEADERS)
+                assert response.status_code == (202 if manual_action == "stop" else 409)
         adapters.asset_converter.error = None
         for _ in range(3):
             adapters.clock.monotonic_value += 60

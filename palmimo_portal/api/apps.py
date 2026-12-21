@@ -1529,8 +1529,7 @@ def stop_app_endpoint(
     """
     _ensure_not_corrupt(state_store)
     try:
-        request.app.state.deferred_startup.cancel()
-        stop_app(deps, name)
+        stop_app(deps, name, on_accepted=request.app.state.deferred_startup.cancel)
     except AppNotFoundError as error:
         raise PortalError(404, "app_not_found") from error
     except PolkitDeniedError as error:

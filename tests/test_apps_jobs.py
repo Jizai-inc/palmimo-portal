@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from palmimo_portal.core import apps_jobs
 from palmimo_portal.core.apps_jobs import (
     AppsJobContext,
     check_git_update,
@@ -140,8 +141,7 @@ def test_install_zip_removes_staging_directory_on_failure(harness: Harness) -> N
 def test_purge_path_escalates_with_a_fresh_trash_token_for_the_installed_platform(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, version: int, base: str, outcome: str
 ) -> None:
-    from palmimo_portal.core import apps_jobs
-
+    monkeypatch.setattr(apps_jobs, "DEFAULT_APPS_DIR", harness.ctx.apps_dir)
     path = harness.ctx.apps_dir / base / "Foo_bar"
     path.mkdir(parents=True)
     (path / "untrusted").write_text("x")
@@ -174,6 +174,28 @@ def test_purge_path_escalates_with_a_fresh_trash_token_for_the_installed_platfor
     assert leftover == (None if outcome == "removed" else str(target))
 
 
+@pytest.mark.parametrize("base", [".staging", ".trash"])
+def test_purge_path_leaves_custom_root_leftovers_without_starting_a_unit(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    path = harness.ctx.apps_dir / base / "orphan"
+    path.mkdir(parents=True)
+    harness.ctx.platform = FakePlatformPort(installed=PlatformInstalled(15, "2026-01-01T00:00:00Z", "0" * 64))
+    harness.sync_unit.trash_dir = harness.ctx.trash_dir
+
+    def deny_portal_removal(_: Path) -> None:
+        raise PermissionError("owned by palmimo-app")
+
+    monkeypatch.setattr(apps_jobs, "_remove", deny_portal_removal)
+
+    leftover = purge_path(harness.ctx, path)
+
+    assert harness.sync_unit.purge_calls == []
+    assert harness.sync_unit.start_calls == []
+    assert leftover == str(path)
+    assert path.is_dir()
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can unlink from a read-only directory")
 def test_purge_path_preserves_symlink_target_mode_in_a_read_only_directory(harness: Harness, tmp_path: Path) -> None:
     canary = tmp_path / "canary"
@@ -197,6 +219,7 @@ def test_purge_path_preserves_symlink_target_mode_in_a_read_only_directory(harne
 def test_purge_path_preserves_container_modes_when_a_child_cannot_be_removed(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, base: str
 ) -> None:
+    monkeypatch.setattr(apps_jobs, "DEFAULT_APPS_DIR", harness.ctx.apps_dir)
     containers = (harness.ctx.staging_dir, harness.ctx.trash_dir)
     for directory in containers:
         directory.mkdir(parents=True)
@@ -232,6 +255,7 @@ def test_purge_path_preserves_container_modes_when_a_child_cannot_be_removed(
 def test_purge_path_escalates_when_a_directory_cannot_be_opened(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(apps_jobs, "DEFAULT_APPS_DIR", harness.ctx.apps_dir)
     path = harness.ctx.trash_dir / "orphan"
     locked = path / "locked"
     locked.mkdir(parents=True)
@@ -258,8 +282,6 @@ def test_purge_path_escalates_when_a_directory_cannot_be_opened(
 def test_purge_path_continues_removing_portal_owned_files_after_a_permission_denied_child(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from palmimo_portal.core import apps_jobs
-
     path = harness.ctx.staging_dir / "mixed-owners"
     locked = path / "app-owned" / "locked"
     git_file = path / ".git" / "config"
@@ -631,7 +653,6 @@ def test_update_git_registers_the_new_record_before_purging_the_old_tree(
     state, record = install_git(harness.ctx, AppsState(), url="https://example.com/repo", ref="main", ref_kind="branch")
     harness.git.next_commit = "v2"
     registered: list[AppRecord] = []
-    from palmimo_portal.core import apps_jobs
 
     original_purge = apps_jobs.purge_path
 

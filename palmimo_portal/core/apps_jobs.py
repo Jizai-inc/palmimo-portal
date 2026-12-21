@@ -101,6 +101,7 @@ from palmimo_portal.settings import (
     BINDINGS_FILENAME,
     DEFAULT_APP_DATA_DIR,
     DEFAULT_APP_DATA_TRASH_DIR,
+    DEFAULT_APPS_DIR,
     DEFAULT_RUN_DIR,
     DEFAULT_SECRETS_DIR,
 )
@@ -622,6 +623,10 @@ def purge_path(ctx: AppsJobContext, path: Path) -> str | None:
 
     installed = ctx.platform.read_installed() if ctx.platform is not None else None
     use_purge_unit = installed is not None and installed.version >= APP_PURGE_MIN_PLATFORM_VERSION
+    if use_purge_unit and ctx.trash_dir != DEFAULT_APPS_DIR / ".trash":
+        logger.warning("apps: purge left a leftover path=%s outside the purge unit's trash directory", path)
+        return str(path)
+
     if use_purge_unit or path.parent == ctx.staging_dir:
         # Platform 14 grants app-sync write access to trash, so existing names need not be valid tokens.
         moved_path = ctx.trash_dir / ctx.new_id()
@@ -1282,18 +1287,10 @@ def disk_state_checks(ctx: AppsJobContext, state: AppsState) -> tuple[Callable[[
     return manifest_exists, venv_exists
 
 
-def cleanup_staging_and_trash(ctx: AppsJobContext) -> None:
-    """Remove every leftover ``.staging/*``/``.trash/*`` entry -- called at startup finalize.
-
-    A leftover that even :func:`purge_path`'s privileged escalation cannot
-    remove is logged at WARNING and left in place -- there is no job or
-    response to attach it to at startup, so the log is the only signal.
-    """
-    for base in (ctx.trash_dir, ctx.staging_dir):
-        if not base.is_dir():
-            continue
-        for child in list(base.iterdir()):
-            purge_path(ctx, child)
+def cleanup_staging_and_trash(ctx: AppsJobContext) -> list[str]:
+    """Leave new staging requests available to any purge unit still reading them."""
+    children = [child for base in (ctx.trash_dir, ctx.staging_dir) if base.is_dir() for child in base.iterdir()]
+    return [leftover for child in children if (leftover := purge_path(ctx, child)) is not None]
 
 
 def sweep_orphan_app_dirs(ctx: AppsJobContext, state: AppsState) -> None:

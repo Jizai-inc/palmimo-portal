@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -160,6 +161,40 @@ def test_reset_platform_empties_apps_and_uv_cache_directories_without_removing_t
     assert list(ctx.uv_cache_dir.iterdir()) == []
 
 
+@pytest.mark.parametrize("entrypoint", ["startup", "reset"])
+def test_cleanup_preserves_the_request_of_a_purge_unit_that_could_not_be_stopped(
+    ctx: AppsJobContext, monkeypatch: pytest.MonkeyPatch, entrypoint: str
+) -> None:
+    path = ctx.trash_dir / "orphan"
+    path.mkdir()
+    ctx.platform = FakePlatformPort(installed=PlatformInstalled(14, "2026-01-01T00:00:00Z", "0" * 64))
+    ctx.app_data_roots_valid = False
+    sync_unit = ctx.sync_unit
+    assert isinstance(sync_unit, FakeSyncUnitPort)
+    sync_unit.raise_on_wait = TimeoutError()
+    sync_unit.raise_on_stop = TimeoutError()
+    remove = apps_jobs._remove
+
+    def deny_trash_removal(target: Path) -> None:
+        if target == path:
+            raise PermissionError("owned by palmimo-app")
+        remove(target)
+
+    monkeypatch.setattr(apps_jobs, "_remove", deny_trash_removal)
+
+    if entrypoint == "startup":
+        apps_jobs.cleanup_staging_and_trash(ctx)
+    else:
+        result = reset_platform(FakeStateStore(), ctx, FakeAppUnitPort(), FakeRunDirPort(), FakeSecretsStore())
+        assert result.leftover_paths == [str(path)]
+
+    (instance,) = sync_unit.start_calls
+    assert sync_unit.stop_calls == [instance]
+    request = ctx.staging_dir / instance / "sync.json"
+    assert request.is_file()
+    assert json.loads(request.read_text()) == {"purge": str(path)}
+
+
 def test_reset_platform_moves_an_undeletable_app_dir_into_trash_and_purges_it_there(
     monkeypatch: pytest.MonkeyPatch, ctx: AppsJobContext
 ) -> None:
@@ -195,6 +230,7 @@ def test_reset_platform_moves_an_undeletable_app_dir_into_trash_and_purges_it_th
 def test_reset_platform_reports_the_current_path_and_purges_each_leftover_once(
     ctx: AppsJobContext, monkeypatch: pytest.MonkeyPatch, base: str
 ) -> None:
+    monkeypatch.setattr(apps_jobs, "DEFAULT_APPS_DIR", ctx.apps_dir)
     path = ctx.apps_dir / base / "orphan"
     path.mkdir()
     (path / "protected").touch()

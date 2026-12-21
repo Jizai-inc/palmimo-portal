@@ -97,6 +97,7 @@ PLATFORM_UPDATE_STATE_FILENAME = "platform_update.json"
 PLATFORM_LOCK_FILENAME = "platform.lock"
 HOME_FILENAME = "home.json"
 DISPLAY_SYNC_FILENAME = "display_sync.json"
+DISPLAY_ASSET_REPAIRS_FILENAME = "display_asset_repairs.json"
 
 _LEGACY_APP_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 
@@ -320,6 +321,26 @@ class JsonFileStateStore(StateStore):
                 fsync_dir(path.parent)
         else:
             atomic_write_text(path, json.dumps({"schema": 1, **asdict(pending)}))
+
+    def read_display_asset_repairs(self) -> set[str]:
+        path = self._state_dir / DISPLAY_ASSET_REPAIRS_FILENAME
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return set()
+        if (
+            not isinstance(data, dict)
+            or type(data.get("schema")) is not int
+            or data["schema"] != 1
+            or not isinstance(data.get("apps"), list)
+            or any(not isinstance(app_id, str) or APP_ID_RE.fullmatch(app_id) is None for app_id in data["apps"])
+        ):
+            raise ValueError("invalid display asset repair record")
+        return set(data["apps"])
+
+    def write_display_asset_repairs(self, app_ids: set[str]) -> None:
+        path = self._state_dir / DISPLAY_ASSET_REPAIRS_FILENAME
+        atomic_write_text(path, json.dumps({"schema": 1, "apps": sorted(app_ids)}))
 
     def read_preempted_app(self) -> PreemptedApp | None:
         try:

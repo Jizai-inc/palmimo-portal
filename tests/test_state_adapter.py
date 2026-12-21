@@ -23,11 +23,25 @@ from palmimo_portal.ports import (
     AuthAlreadyExistsError,
     AuthFileState,
     AuthState,
+    DisplaySyncPending,
     Release,
     UpdateJob,
     UpdateState,
     WifiAttempt,
 )
+
+
+def test_display_asset_repairs_survive_reload_and_clearing_pending_sync(tmp_path: Path) -> None:
+    store = JsonFileStateStore(tmp_path)
+    assert store.read_display_asset_repairs() == set()
+    with store.lock_apps():
+        store.write_display_asset_repairs({"zip.face", "zip.other"})
+    store.write_display_sync(DisplaySyncPending(True, None, None))
+    store.write_display_sync(None)
+
+    reloaded = JsonFileStateStore(tmp_path)
+    assert reloaded.read_display_sync() is None
+    assert reloaded.read_display_asset_repairs() == {"zip.face", "zip.other"}
 
 
 def test_read_auth_is_none_before_first_write(tmp_path: Path) -> None:

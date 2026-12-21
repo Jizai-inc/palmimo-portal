@@ -24,6 +24,7 @@ from palmimo_portal.api.deps import (
 from palmimo_portal.api.errors import PortalError
 from palmimo_portal.core import update as update_core
 from palmimo_portal.core.apps_start import find_running_app
+from palmimo_portal.core.display_sync import pending_display_sync
 from palmimo_portal.core.identity import compute_auth_state
 from palmimo_portal.ports import (
     AdapterUnavailableError,
@@ -165,7 +166,7 @@ def get_status(
     last_attempt = state.read_last_wifi_attempt()
     settings: Settings = request.app.state.settings
     wifi_setup = request.app.state.wifi_setup.status()
-    pending = state.read_display_sync()
+    pending = pending_display_sync(state)
     display_sync = getattr(request.app.state, "display_sync", None) or request.app.state.adapters.display_sync
     return SystemStatus(
         state=wifi_status.state.value,

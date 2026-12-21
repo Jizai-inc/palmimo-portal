@@ -5,6 +5,6 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export interface BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost {
+export type PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody = {
   file: Blob | File;
-}
+};

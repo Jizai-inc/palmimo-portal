@@ -1039,20 +1039,6 @@
         "title": "BindingsRequest",
         "type": "object"
       },
-      "Body_preview_standard_asset_api_v1_display_assets_standard__name__preview_post": {
-        "properties": {
-          "file": {
-            "contentMediaType": "application/octet-stream",
-            "title": "File",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "title": "Body_preview_standard_asset_api_v1_display_assets_standard__name__preview_post",
-        "type": "object"
-      },
       "ChangePasswordRequest": {
         "properties": {
           "current_password": {
@@ -5594,7 +5580,16 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_preview_standard_asset_api_v1_display_assets_standard__name__preview_post"
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
               }
             }
           },

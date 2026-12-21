@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import FastAPI
+from starlette.datastructures import UploadFile
 from starlette.testclient import TestClient
 
 from palmimo_portal.api.app import create_app
@@ -272,6 +274,43 @@ def test_oversized_upload_is_rejected_before_conversion(client: TestClient, adap
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "display_asset_invalid"
+    assert adapters.asset_converter.convert_calls == []
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+async def test_preview_bounds_temporary_uploads_without_content_length(
+    client: TestClient, app: FastAPI, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch, multiple: bool
+) -> None:
+    limit = 16 * 1024 * 1024
+    first_size = 2 * 1024 * 1024 if multiple else limit + 1
+    files = [("file", ("one.gif", b"x" * first_size))]
+    if multiple:
+        files.append(("file", ("two.gif", b"x" * first_size)))
+    encoded = client.build_request("POST", f"{BASE}/standard/happy/preview", files=files, headers=HEADERS)
+    headers = encoded.headers.copy()
+    del headers["content-length"]
+    written = 0
+    write = UploadFile.write
+
+    async def track_write(file: UploadFile, data: bytes) -> None:
+        nonlocal written
+        before = file.file.tell()
+        await write(file, data)
+        written += file.file.tell() - before
+
+    async def chunks() -> AsyncIterator[bytes]:
+        assert isinstance(encoded.stream, httpx.SyncByteStream)
+        for part in encoded.stream:
+            for offset in range(0, len(part), 64 * 1024):
+                yield part[offset : offset + 64 * 1024]
+
+    monkeypatch.setattr(UploadFile, "write", track_write)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as streaming:
+        response = await streaming.post(encoded.url, headers=headers, content=chunks())
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "display_asset_invalid"
+    assert written <= (first_size if multiple else limit)
     assert adapters.asset_converter.convert_calls == []
 
 

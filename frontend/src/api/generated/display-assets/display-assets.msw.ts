@@ -18,11 +18,11 @@ import type {
 } from 'msw';
 
 import type {
-  BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost,
   DisplayAssetPreviewResponse,
   DisplayAssetPutRequest,
   DisplayAssetSavedResponse,
   DisplaySyncResult,
+  PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody,
   StandardAssetsResponse
 } from '../models';
 
@@ -78,8 +78,8 @@ export const getPutStandardAssetApiV1DisplayAssetsStandardNamePutMockHandler = (
   }, options)
 }
 
-export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMockHandler = (overrideResponse?: DisplayAssetPreviewResponse | ((info: Parameters<HttpResponseResolver<{ name: string }, BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>[0]) => Promise<DisplayAssetPreviewResponse> | DisplayAssetPreviewResponse), options?: RequestHandlerOptions) => {
-  return http.post<{ name: string }, BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>('*/api/v1/display-assets/standard/:name/preview', async (info: Parameters<HttpResponseResolver<{ name: string }, BodyPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPost>>[0]) => {
+export const getPreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostMockHandler = (overrideResponse?: DisplayAssetPreviewResponse | ((info: Parameters<HttpResponseResolver<{ name: string }, PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody>>[0]) => Promise<DisplayAssetPreviewResponse> | DisplayAssetPreviewResponse), options?: RequestHandlerOptions) => {
+  return http.post<{ name: string }, PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody>('*/api/v1/display-assets/standard/:name/preview', async (info: Parameters<HttpResponseResolver<{ name: string }, PreviewStandardAssetApiV1DisplayAssetsStandardNamePreviewPostBody>>[0]) => {
 
 
     return HttpResponse.json(overrideResponse !== undefined

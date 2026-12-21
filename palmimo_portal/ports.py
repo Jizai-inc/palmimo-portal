@@ -691,6 +691,12 @@ class StateStore(Protocol):
         """None clears the pending-sync record."""
         ...
 
+    def read_display_asset_repairs(self) -> set[str]: ...
+
+    def write_display_asset_repairs(self, app_ids: set[str]) -> None:
+        """The caller must hold apps.lock."""
+        ...
+
     def read_auth(self) -> AuthState | None:
         """Return the stored auth material, or ``None`` if absent or corrupt.
 
@@ -1375,11 +1381,13 @@ class SyncUnitPort(Protocol):
 
 
 class DiskPort(Protocol):
-    """Reports free disk space. See :class:`~palmimo_portal.adapters.disk.OsDiskPort`."""
+    """Filesystem capacity and temporary directories."""
 
     def free_bytes(self, path: Path) -> int:
         """Return the free space, in bytes, on the filesystem containing ``path``."""
         ...
+
+    def temporary_directory(self, parent: Path) -> AbstractContextManager[Path]: ...
 
 
 class RunLockTimeoutError(Exception):

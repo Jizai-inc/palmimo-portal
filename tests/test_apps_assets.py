@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
 
 from palmimo_portal.api.app import create_app
 from palmimo_portal.core.apps_job_runner import AppsJobRunner
@@ -47,10 +49,15 @@ def archive(names: tuple[str, ...] = ("welcome",), *, device: bool = True, slot:
 
 
 @pytest.fixture
-def env(tmp_path: Path) -> tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner]:
+def asset_app(tmp_path: Path) -> FastAPI:
+    platform_dir = tmp_path / "platform"
+    (platform_dir / "current").mkdir(parents=True)
+    (platform_dir / "current" / "install.sh").touch()
     app = create_app(
         Settings(
+            allowed_hosts=frozenset({"testserver"}),
             apps_dir=tmp_path / "apps",
+            platform_dir=platform_dir,
             uv_cache_dir=tmp_path / "cache",
             apps_run_in_thread=False,
             periodic_enabled=False,
@@ -58,7 +65,13 @@ def env(tmp_path: Path) -> tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunne
     )
     adapters: FakeAdapterBundle = app.state.adapters
     adapters.app_environment.display_firmware_need = "2"
-    return app.state.apps_job_context, adapters, app.state.apps_job_runner
+    app.state.platform_verify_diffs = []
+    return app
+
+
+@pytest.fixture
+def env(asset_app: FastAPI) -> tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner]:
+    return asset_app.state.apps_job_context, asset_app.state.adapters, asset_app.state.apps_job_runner
 
 
 @pytest.mark.parametrize("failure", ["conversion", "firmware", "device", "slot", "kind", "replace", "tool-capacity"])
@@ -263,10 +276,15 @@ def test_asset_job_error_survives_state_reload(
 
 @pytest.mark.parametrize("failure", [None, "busy", "lock"])
 def test_asset_delete_uninstalls_after_unregister_and_tolerates_failure(
-    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner], monkeypatch: pytest.MonkeyPatch, failure: str | None
+    env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner],
+    asset_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str | None,
 ) -> None:
     ctx, adapters, runner = env
     assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    stored_assets = {APP_ID: AppAssetsStatus(4096, 4096, ("welcome",))}
+    adapters.platform.display_assets = replace(adapters.platform.display_assets, apps=stored_assets)
     calls = []
 
     def uninstall(app_id: str) -> None:
@@ -274,8 +292,9 @@ def test_asset_delete_uninstalls_after_unregister_and_tolerates_failure(
         with pytest.raises(RunLockTimeoutError), adapters.state.lock_run():
             pass
         calls.append(app_id)
-        if failure == "busy":
+        if failure == "busy" and len(calls) == 1:
             raise DisplayBusyError()
+        del stored_assets[app_id]
 
     monkeypatch.setattr(adapters.platform, "uninstall_display_assets", uninstall)
     original = adapters.state.lock_run
@@ -289,10 +308,21 @@ def test_asset_delete_uninstalls_after_unregister_and_tolerates_failure(
 
     if failure == "lock":
         monkeypatch.setattr(adapters.state, "lock_run", lock_run)
-    assert runner.start_delete(APP_ID).state == "done"
+    job = runner.start_delete(APP_ID)
+    assert job.state == "done"
     assert calls == ([] if failure == "lock" else [APP_ID])
     assert APP_ID not in adapters.state.read_apps_state().apps
     assert not ctx.app_dir(APP_ID).exists()
+    if failure is None:
+        assert job.error is None
+    else:
+        assert job.error and APP_ID in job.error
+        assert APP_ID in adapters.platform.display_assets_status().apps
+        monkeypatch.setattr(adapters.state, "lock_run", original)
+        with TestClient(asset_app):
+            asset_app.state.periodic_scheduler.tick()
+        assert calls == ([APP_ID] if failure == "lock" else [APP_ID, APP_ID])
+    assert APP_ID not in adapters.platform.display_assets_status().apps
 
 
 def test_asset_stage_is_skipped_without_old_or_new_assets(
@@ -365,6 +395,7 @@ def test_asset_sources_changed_by_sync_are_rejected_before_conversion(
 @pytest.mark.parametrize("failure", ["old-rename", "new-rename", "lock", "rollback"])
 def test_failed_update_restores_old_asset_set(
     env: tuple[AppsJobContext, FakeAdapterBundle, AppsJobRunner],
+    asset_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     old_names: tuple[str, ...],
     failure: str,
@@ -423,7 +454,16 @@ def test_failed_update_restores_old_asset_set(
     if old_names:
         assert (ctx.app_dir(APP_ID) / "old.json").read_text() == '{"old":true}'
         assert any(src.name == "old.json" for src, _ in adapters.asset_converter.convert_calls[conversions_before:])
-    assert (adapters.state.read_display_sync() is not None) == (failure == "rollback")
+    sync = asset_app.state.display_sync
+    with TestClient(asset_app) as client:
+        assert client.get("/api/v1/system/status").json()["display_sync"]["pending"] == (failure == "rollback")
+        if failure == "rollback":
+            assert sync.sync().result == "synced"
+            assert client.get("/api/v1/system/status").json()["display_sync"]["pending"]
+            assert sets == [{"new"}, set(old_names)]
+            sync.retry_pending()
+            assert sets == [{"new"}, set(old_names), set(old_names)]
+            assert not client.get("/api/v1/system/status").json()["display_sync"]["pending"]
 
 
 @pytest.mark.parametrize("phase", ["swap", "register"])

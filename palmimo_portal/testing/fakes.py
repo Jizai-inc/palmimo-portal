@@ -20,6 +20,7 @@ import uuid as uuid_module
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
 
 from palmimo_portal.core.auth import AUTH_LOCK_TIMEOUT_SECONDS
@@ -525,12 +526,19 @@ class FakeStateStore(StateStore):
             self._run_lock.release()
 
     _display_sync: DisplaySyncPending | None = None
+    _display_asset_repairs: set[str] = field(default_factory=set)
 
     def read_display_sync(self) -> DisplaySyncPending | None:
         return self._display_sync
 
     def write_display_sync(self, pending: DisplaySyncPending | None) -> None:
         self._display_sync = pending
+
+    def read_display_asset_repairs(self) -> set[str]:
+        return self._display_asset_repairs.copy()
+
+    def write_display_asset_repairs(self, app_ids: set[str]) -> None:
+        self._display_asset_repairs = app_ids.copy()
 
     _preempted_app: PreemptedApp | None = None
 
@@ -1174,6 +1182,12 @@ class FakeDiskPort(DiskPort):
         if self.raise_on_free_bytes is not None:
             raise self.raise_on_free_bytes
         return self.free_bytes_value
+
+    @contextlib.contextmanager
+    def temporary_directory(self, parent: Path) -> Iterator[Path]:
+        parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=parent) as work:
+            yield Path(work)
 
 
 @dataclass

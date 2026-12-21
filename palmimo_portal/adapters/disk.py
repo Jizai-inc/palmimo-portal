@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from palmimo_portal.ports import DiskPort
 
@@ -15,3 +18,9 @@ class OsDiskPort(DiskPort):
         # (StateDirectory=palmimo -- see design doc 2.1).
         stats = os.statvfs(path)
         return stats.f_bavail * stats.f_frsize
+
+    @contextmanager
+    def temporary_directory(self, parent: Path) -> Iterator[Path]:
+        parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=parent) as work:
+            yield Path(work)

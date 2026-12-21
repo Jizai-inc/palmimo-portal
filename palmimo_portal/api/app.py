@@ -63,6 +63,7 @@ from palmimo_portal.core.apps_jobs import (
     AppsJobContext,
     cleanup_staging_and_trash,
     disk_state_checks,
+    repair_app_display_assets,
     sweep_orphan_app_dirs,
 )
 from palmimo_portal.core.apps_layout import resolve_layout
@@ -90,7 +91,7 @@ from palmimo_portal.core.display_firmware import (
     retry_preempted_app,
     run_display_firmware,
 )
-from palmimo_portal.core.display_sync import DisplaySyncService
+from palmimo_portal.core.display_sync import DisplaySyncService, pending_display_sync
 from palmimo_portal.core.periodic import build_scheduler
 from palmimo_portal.core.platform import (
     PlatformJobRunner,
@@ -758,6 +759,10 @@ def _startup_sequence(
         logger.exception("wifi-setup: monitor could not start")
     ctx: AppsJobContext = app.state.apps_job_context
     threading.Thread(target=sweep_app_data, args=(ctx, stopped), daemon=True, name="palmimo-app-data-sweep").start()
+    if not stopped.is_set():
+        pending = pending_display_sync(adapters.state)
+        if pending is not None and pending.pending:
+            app.state.periodic_scheduler.trigger("display_sync")
 
 
 def _run_autostart(app: FastAPI) -> AppJob | None:
@@ -909,7 +914,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.startup_recovery_complete = threading.Event()
     app.state.display_sync = DisplaySyncService(
-        adapters.state, adapters.platform, platform_ready=_platform_ready, monotonic=adapters.clock.monotonic
+        adapters.state,
+        adapters.platform,
+        platform_ready=_platform_ready,
+        monotonic=adapters.clock.monotonic,
+        repair_app_assets=partial(repair_app_display_assets, app.state.apps_job_context),
     )
     app.state.periodic_scheduler = build_scheduler(
         clock=adapters.clock,

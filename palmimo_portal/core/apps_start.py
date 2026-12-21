@@ -13,7 +13,7 @@ from palmimo_portal.core.app_data import app_data_supported
 from palmimo_portal.core.apps_jobs import AppsJobContext, read_manifest_for_app
 from palmimo_portal.core.apps_layout import LayoutPaths, resolve_layout
 from palmimo_portal.core.display_firmware_activity import DisplayFirmwareActivity
-from palmimo_portal.core.display_sync import DisplaySyncService, record_display_sync
+from palmimo_portal.core.display_sync import DisplaySyncService, pending_display_sync, record_display_sync
 from palmimo_portal.core.manifest import (
     Manifest,
     ManifestValidationError,
@@ -520,7 +520,7 @@ def stop_app(deps: StartDeps, name: str) -> None:
         _stop_app_locked(deps, name)
     finally:
         lock_cm.__exit__(None, None, None)
-    pending = deps.state.read_display_sync()
+    pending = pending_display_sync(deps.state)
     if pending is not None and pending.pending:
         deps.trigger_display_sync()
 

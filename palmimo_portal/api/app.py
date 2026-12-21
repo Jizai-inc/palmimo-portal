@@ -516,10 +516,12 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     orphans_stopped = _stop_orphan_sync_units(adapters, ctx)
     try:
         apps_state, apps_file_state = adapters.state.read_apps_state_with_status()
-        if apps_file_state in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}:
-            if orphans_stopped:
-                recover_interrupted_update_swap(ctx, apps_state)
-                cleanup_staging_and_trash(ctx)
+        trusted_ledger = apps_file_state in {AppsStateFileState.ABSENT, AppsStateFileState.PRESENT}
+        if trusted_ledger:
+            recover_interrupted_update_swap(ctx, apps_state)
+        if orphans_stopped:
+            cleanup_staging_and_trash(ctx)
+        if trusted_ledger:
             sweep_orphan_app_dirs(ctx, apps_state)
         elif apps_file_state is AppsStateFileState.LEGACY:
             logger.error("apps: legacy ledger; skipping the orphan app directory sweep")
@@ -722,7 +724,7 @@ def _startup_sequence(
         if resume is not None and not skip_autostart:
             skip_autostart = True
             try:
-                app.state.display_reconcile.reconcile(ctx, {resume})
+                app.state.display_reconcile.reconcile(ctx, {resume}, wait_for_locks=True)
                 job = app.state.start_job_runner.start(resume, host=socket.gethostname(), origin="resume")
                 scheduled_display = job.state == "running" and job.step == "firmware"
             except Exception:
@@ -793,7 +795,7 @@ def _run_autostart(app: FastAPI) -> AppJob | None:
 
     logger.info("autostart: selected name=%s", selected)
     try:
-        app.state.display_reconcile.reconcile(app.state.apps_job_context, {selected})
+        app.state.display_reconcile.reconcile(app.state.apps_job_context, {selected}, wait_for_locks=True)
         return app.state.start_job_runner.start(selected, host=socket.gethostname(), origin="autostart")
     except AppNotFoundError as error:
         logger.warning("autostart: failed reason=%s", error)
@@ -920,7 +922,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return bool(status["ready"])
 
     app.state.startup_recovery_complete = threading.Event()
-    reconciler = DisplayReconciler(platform_ready=_platform_ready, monotonic=adapters.clock.monotonic)
+    reconciler = DisplayReconciler(
+        platform_ready=_platform_ready, monotonic=adapters.clock.monotonic, sleep=adapters.clock.sleep
+    )
     app.state.display_reconcile = reconciler
     app.state.apps_job_context.display_reconcile = reconciler
     app.state.display_sync = DisplaySyncService(

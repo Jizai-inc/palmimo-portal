@@ -77,7 +77,7 @@ def prepare_display_assets(
     on_step: Callable[[str], None],
     status: DisplayAssetsStatus | None = None,
 ) -> Iterator[tuple[DisplayFirmwareNeed | None, Path | None]]:
-    """A supplied status is protected by the caller's run.lock."""
+    """A supplied status lets callers preflight capacity from a snapshot."""
     need = ctx.app_environment.read_display_firmware_need(project_dir / ".venv") if ctx.app_environment else None
     if not manifest.assets and not had_assets:
         yield need, None

@@ -1,5 +1,6 @@
 import contextlib
 import io
+import shutil
 import threading
 import zipfile
 from collections.abc import Iterator
@@ -18,6 +19,7 @@ from palmimo_portal.core.apps_reset import reset_platform
 from palmimo_portal.ports import (
     AppAssetsStatus,
     AppJob,
+    AppsLockTimeoutError,
     AppsState,
     DisplayAssetConversion,
     DisplayAssetMessage,
@@ -471,7 +473,7 @@ def test_asset_sources_changed_by_sync_are_rejected_before_conversion(
         (True, True, None, "same", True, False),
         (True, True, "invalid", "same", True, False),
         (False, True, "old", "old", False, True),
-        (False, True, "invalid", "old", True, False),
+        (False, True, "invalid", "old", False, True),
         (False, False, "invalid", None, False, True),
         (False, False, None, None, False, False),
         (False, True, None, None, False, False),
@@ -501,7 +503,7 @@ def test_reconcile_converges_to_ledger(
     asset_app.state.display_reconcile.reconcile(ctx, {APP_ID})
     assert bool(adapters.platform.replace_display_assets_calls) is replaced
     assert bool(adapters.platform.uninstall_display_assets_calls) is removed
-    assert asset_app.state.display_reconcile.state_of(APP_ID).state == "verified"
+    assert asset_app.state.display_reconcile.state_of(APP_ID).state == ("verified" if installed else "pending")
     if installed:
         entry = adapters.platform.display_assets.apps.get(APP_ID)
         assert adapters.state.read_apps_state().apps[APP_ID].display_assets_digest == (entry.digest if entry else None)
@@ -612,8 +614,9 @@ def test_install_checkpoints_before_replace_and_reconciles_warning(
     )
 
 
+@pytest.mark.parametrize("contended", [False, True])
 def test_startup_reconciles_autostart_before_launch_and_defers_other_apps(
-    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, contended: bool
 ) -> None:
     ctx, adapters, runner = env
     assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
@@ -639,11 +642,26 @@ def test_startup_reconciles_autostart_before_launch_and_defers_other_apps(
         assert job is not None
         return job
 
+    lock_apps = adapters.state.lock_apps
+    blocked = False
+
+    @contextlib.contextmanager
+    def contend_once() -> Iterator[None]:
+        nonlocal blocked
+        if contended and not blocked and asset_app.state.display_reconcile.running:
+            blocked = True
+            raise AppsLockTimeoutError()
+        with lock_apps():
+            yield
+
+    monkeypatch.setattr(adapters.state, "lock_apps", contend_once)
     monkeypatch.setattr(asset_app.state.start_job_runner, "start", start)
     with TestClient(asset_app):
         assert launched == [APP_ID]
         asset_app.state.periodic_scheduler.tick()
     assert other in adapters.platform.display_assets.apps
+    assert blocked is contended
+    assert adapters.clock.monotonic() == (0.5 if contended else 0.0)
 
 
 def test_new_request_during_replace_survives_completion(
@@ -688,24 +706,33 @@ def test_tick_checks_all_apps_after_display_becomes_available(
     assert adapters.platform.uninstall_display_assets_calls == ["zip.stale"]
 
 
-@pytest.mark.parametrize("lock", ["apps", "run"])
-def test_tick_backs_off_busy_app_and_processes_next_app(asset_app: FastAPI, env: AssetEnv, lock: str) -> None:
+def test_tick_processes_next_app_when_only_one_app_commit_is_contended(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ctx, adapters, _ = env
     ids = {APP_ID, "zip.other"}
     for app_id in ids:
         adapters.platform.display_assets.apps[app_id] = AppAssetsStatus(0, 0, (), invalid=True)
     reconciler = asset_app.state.display_reconcile
     reconciler.request(ids)
-    lock_cm = adapters.state.lock_apps if lock == "apps" else adapters.state.lock_run
-    with lock_cm():
-        reconciler.tick(ctx)
+    original = adapters.state.lock_run
+    attempts = 0
+
+    @contextlib.contextmanager
+    def lock_run(timeout_s: float = 0) -> Iterator[None]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            raise RunLockTimeoutError()
+        with original(timeout_s=timeout_s):
+            yield
+
+    monkeypatch.setattr(adapters.state, "lock_run", lock_run)
+    reconciler.tick(ctx)
     assert not adapters.platform.uninstall_display_assets_calls
     reconciler.tick(ctx)
     assert adapters.platform.uninstall_display_assets_calls == ["zip.other"]
-    adapters.clock.monotonic_value = 59
-    reconciler.tick(ctx)
-    assert adapters.platform.uninstall_display_assets_calls == ["zip.other"]
-    adapters.clock.monotonic_value = 60
+    adapters.clock.monotonic_value = 5
     reconciler.tick(ctx)
     assert adapters.platform.uninstall_display_assets_calls == ["zip.other", APP_ID]
 
@@ -978,3 +1005,233 @@ def test_system_status_reports_reconciliation_while_it_runs(
         monkeypatch.setattr(adapters.platform, "display_assets_status", read_status)
         reconciler.reconcile(ctx, {APP_ID})
         assert not client.get("/api/v1/system/status").json()["display_reconcile"]["running"]
+
+
+@pytest.mark.parametrize("change", ["reset", "put", "app_delete"])
+def test_capacity_change_retries_unchanged_capacity_failure(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from tests.conftest import CSRF_HEADERS, login_session
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    if change == "app_delete":
+        assert runner.start_install(prepare_install_zip(ctx, archive()), requested_name="other").state == "done"
+    python = ctx.app_dir(APP_ID) / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    reconciler = asset_app.state.display_reconcile
+    adapters.platform.display_assets.apps.pop(APP_ID)
+    adapters.asset_converter.result = replace(adapters.asset_converter.result, bytes=4096)
+    large = StandardAssetStatus("happy", 12288, "vector", (), True, 4096, "vector", ())
+    adapters.platform.display_assets = DisplayAssetsStatus(16384, (large,), adapters.platform.display_assets.apps, ())
+    adapters.standard_assets.names = ("happy",)
+
+    def free_capacity() -> None:
+        restored = replace(large, bytes=large.default_bytes, overridden=False)
+        adapters.platform.display_assets = replace(adapters.platform.display_assets, standard=(restored,))
+
+    def modify_standard(name: str, path: Path | None) -> None:
+        assert name == "happy" and (path is None) == (change == "reset")
+        free_capacity()
+
+    uninstall = adapters.platform.uninstall_display_assets
+
+    def remove_app(app_id: str) -> None:
+        assert app_id == "zip.other"
+        uninstall(app_id)
+        free_capacity()
+
+    monkeypatch.setattr(adapters.platform, "override_display_asset", modify_standard)
+    monkeypatch.setattr(adapters.platform, "uninstall_display_assets", remove_app)
+    with TestClient(asset_app) as client:
+        client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+        adapters.saved_networks.save("home", "", first=False)
+        login_session(client, "hunter2")
+        reconciler.reconcile(ctx, {APP_ID})
+        assert reconciler.state_of(APP_ID).kind == "capacity"
+        endpoint = "/api/v1/display-assets/standard/happy"
+        if change == "reset":
+            response = client.delete(endpoint, headers=CSRF_HEADERS)
+            assert response.status_code == 200, response.text
+        elif change == "put":
+            preview = client.post(f"{endpoint}/preview", files={"file": ("face.gif", b"source")}, headers=CSRF_HEADERS)
+            assert preview.status_code == 200, preview.text
+            response = client.put(endpoint, json={"token": preview.json()["token"]}, headers=CSRF_HEADERS)
+            assert response.status_code == 200, response.text
+        else:
+            assert runner.start_delete("zip.other").state == "done"
+        asset_app.state.periodic_scheduler.tick()
+    assert reconciler.state_of(APP_ID).state == "verified"
+    assert APP_ID in adapters.platform.display_assets.apps
+
+
+def test_reconcile_checks_matching_apps_with_one_status_call(asset_app: FastAPI, env: AssetEnv) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    assert runner.start_install(prepare_install_zip(ctx, archive()), requested_name="other").state == "done"
+    reconciler = asset_app.state.display_reconcile
+    reconciler.request()
+    count = adapters.platform.display_assets_status_calls
+    reconciler.tick(ctx)
+    assert adapters.platform.display_assets_status_calls == count + 1
+    assert reconciler.state_of(APP_ID).state == reconciler.state_of("zip.other").state == "verified"
+    assert len(adapters.platform.replace_display_assets_calls) == 2
+
+
+@pytest.mark.parametrize("changed", ["ledger", "store"])
+def test_reconcile_discards_conversion_when_inputs_change(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    original = adapters.asset_converter.convert
+
+    def convert(source: Path, target: Path) -> DisplayAssetConversion:
+        with adapters.state.lock_apps(), adapters.state.lock_run():
+            if changed == "ledger":
+                adapters.state.update_apps_state(
+                    lambda state: replace(state, apps={APP_ID: replace(state.apps[APP_ID], installed_at=123)})
+                )
+            else:
+                adapters.platform.display_assets.apps[APP_ID] = AppAssetsStatus(4096, 4096, ("external",), "other")
+        return original(source, target)
+
+    monkeypatch.setattr(adapters.asset_converter, "convert", convert)
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "pending"
+    assert len(adapters.platform.replace_display_assets_calls) == 1
+    if changed == "ledger":
+        assert adapters.state.read_apps_state().apps[APP_ID].installed_at == 123
+    else:
+        assert adapters.platform.display_assets.apps[APP_ID].digest == "other"
+    monkeypatch.setattr(adapters.asset_converter, "convert", original)
+    adapters.clock.monotonic_value += 5
+    reconciler.tick(ctx)
+    assert reconciler.state_of(APP_ID).state == "verified"
+
+
+@pytest.mark.parametrize("lock", ["apps", "run"])
+def test_lock_contention_retries_without_increasing_failure_backoff(
+    asset_app: FastAPI, env: AssetEnv, lock: str
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    reconciler = asset_app.state.display_reconcile
+    reconciler.request({APP_ID})
+    lock_cm = adapters.state.lock_apps if lock == "apps" else adapters.state.lock_run
+    with lock_cm():
+        reconciler.tick(ctx)
+    count = adapters.platform.display_assets_status_calls
+    adapters.clock.monotonic_value = 4
+    reconciler.tick(ctx)
+    assert adapters.platform.display_assets_status_calls == count
+    adapters.clock.monotonic_value = 5
+    adapters.asset_converter.error = DisplayBusyError()
+    reconciler.tick(ctx)
+    assert reconciler.state_of(APP_ID).state == "pending"
+    adapters.asset_converter.error = None
+    adapters.clock.monotonic_value = 64
+    reconciler.tick(ctx)
+    assert APP_ID not in adapters.platform.display_assets.apps
+    adapters.clock.monotonic_value = 65
+    reconciler.tick(ctx)
+    assert reconciler.state_of(APP_ID).state == "verified"
+
+
+def test_reconcile_does_not_poll_deterministic_failures_or_keep_deleted_apps(asset_app: FastAPI, env: AssetEnv) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    adapters.asset_converter.result = replace(adapters.asset_converter.result, ok=False)
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+    count = adapters.platform.display_assets_status_calls
+    adapters.clock.monotonic_value += 900
+    reconciler.tick(ctx)
+    assert adapters.platform.display_assets_status_calls == count
+    assert reconciler.state_of(APP_ID).state == "unfixable"
+    assert runner.start_delete(APP_ID).state == "done"
+    assert reconciler.state_of(APP_ID).state == "pending"
+    assert not reconciler.failures()
+
+
+@pytest.mark.parametrize("with_warning", [False, True])
+def test_completion_write_failure_marks_install_failed_and_clears_running_job(
+    env: AssetEnv, monkeypatch: pytest.MonkeyPatch, with_warning: bool
+) -> None:
+    ctx, adapters, runner = env
+    original = adapters.state.write_apps_state
+    failed_once = False
+
+    def write(state: AppsState) -> None:
+        nonlocal failed_once
+        if APP_ID in state.apps and state.current_job is None and not failed_once:
+            failed_once = True
+            raise OSError("cannot record completion")
+        original(state)
+
+    def busy(app_id: str, path: Path) -> str:
+        raise DisplayBusyError()
+
+    monkeypatch.setattr(adapters.state, "write_apps_state", write)
+    if with_warning:
+        monkeypatch.setattr(adapters.platform, "replace_display_assets", busy)
+    job = runner.start_install(prepare_install_zip(ctx, archive()))
+    assert job.state == "failed"
+    assert adapters.state.read_apps_state().current_job is None
+
+
+@pytest.mark.parametrize(
+    "old_tree_exists, live_exists, orphan_stopped",
+    [
+        (False, True, True),
+        (True, False, True),
+        (True, True, False),
+    ],
+)
+def test_startup_restores_interrupted_swap_before_clearing_job(
+    asset_app: FastAPI, env: AssetEnv, old_tree_exists: bool, live_exists: bool, orphan_stopped: bool
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    job = AppJob(ctx.new_id(), "update", "running", "swap", None, 1.0, None)
+    live = ctx.app_dir(APP_ID)
+    backup = ctx.trash_dir / job.id
+    backup.parent.mkdir(parents=True)
+    if old_tree_exists:
+        live.rename(backup)
+        (backup / "old-marker").touch()
+    else:
+        shutil.rmtree(live)
+        backup.mkdir()
+    if live_exists:
+        live.mkdir()
+        (live / "new-marker").touch()
+    if not orphan_stopped:
+        adapters.sync_unit.active_instances.add("junrelated")
+        adapters.sync_unit.raise_on_stop = OSError("dbus unavailable")
+    adapters.state.update_apps_state(lambda state: replace(state, current_job=job, current_job_app=APP_ID))
+    with TestClient(asset_app):
+        assert adapters.state.read_apps_state().current_job is None
+        assert live.exists() is old_tree_exists
+        if old_tree_exists:
+            assert (live / "old-marker").exists()
+            assert not (live / "new-marker").exists()
+
+
+@pytest.mark.parametrize("problem", ["apps_state_legacy", "apps_state_corrupt"])
+def test_startup_cleans_staging_without_trusting_the_ledger(asset_app: FastAPI, env: AssetEnv, problem: str) -> None:
+    ctx, adapters, _ = env
+    setattr(adapters.state, problem, True)
+    staged = ctx.staging_dir / "jleftover"
+    staged.mkdir(parents=True)
+    trash = ctx.trash_dir / "jleftover"
+    trash.mkdir(parents=True)
+    with TestClient(asset_app):
+        assert not staged.exists()
+        assert not trash.exists()
+        assert adapters.platform.display_assets_status_calls == 0

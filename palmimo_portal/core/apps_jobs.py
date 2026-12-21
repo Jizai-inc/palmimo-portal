@@ -1212,7 +1212,7 @@ def update_git(
             purge_path(ctx, staging_container)
 
 
-def _restore_app_tree(ctx: AppsJobContext, backup: Path, dest: Path, *, had_tree: bool = True) -> None:
+def _restore_app_tree(ctx: AppsJobContext, backup: Path, dest: Path, *, had_tree: bool) -> None:
     if had_tree:
         backup.rename(dest)
     else:
@@ -1318,7 +1318,7 @@ def _remove_app_display_assets(ctx: AppsJobContext, name: str, record: AppRecord
             return f"display assets for {name}"
     else:
         if reconciler is not None and ticket is not None:
-            reconciler.verified(name, ticket)
+            reconciler.forget(name, ticket)
     return None
 
 
@@ -1463,10 +1463,11 @@ def recover_interrupted_update_swap(ctx: AppsJobContext, state: AppsState) -> No
     old_tree = ctx.trash_dir / job.id
     if not old_tree.is_dir() or old_tree.is_symlink():
         return
+    had_tree = any(old_tree.iterdir())
     live = ctx.app_dir(app_id)
     if live.exists() or live.is_symlink():
         live.rename(ctx.trash_dir / ctx.new_id())
-    _restore_app_tree(ctx, old_tree, live)
+    _restore_app_tree(ctx, old_tree, live, had_tree=had_tree)
 
 
 def cleanup_staging_and_trash(ctx: AppsJobContext) -> list[str]:

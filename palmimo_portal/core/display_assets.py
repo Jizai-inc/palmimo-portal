@@ -59,7 +59,8 @@ class DisplayAssetsService:
     platform: PlatformPort
     standards: StandardAssetsPort
     previews: DisplayAssetPreviewsPort
-    before_sync: Callable[[], None] = lambda: None
+    schedule_reconcile: Callable[[], None] = lambda: None
+    capacity_changed: Callable[[], None] = lambda: None
 
     def require_standard(self, name: str) -> None:
         if name not in self.standards.list_standard_names():
@@ -105,6 +106,7 @@ class DisplayAssetsService:
                 if not capacity.ok:
                     raise DisplayCapacityError(capacity.short_by)
                 self.platform.override_display_asset(name, preview.path)
+                self.capacity_changed()
             try:
                 return self._sync_saved(sync)
             finally:
@@ -116,6 +118,7 @@ class DisplayAssetsService:
             if name not in names and name not in self.platform.display_assets_status().orphan_overrides:
                 raise UnknownDisplayAssetError(name)
             self.platform.override_display_asset(name, None)
+            self.capacity_changed()
             return self._sync_saved(sync)
 
     def _sync_saved(self, sync: DisplaySyncPort) -> DisplaySyncResult:
@@ -131,5 +134,7 @@ class DisplayAssetsService:
             return DisplaySyncResult("failed", (), (), reason)
 
     def sync(self, sync: DisplaySyncPort) -> DisplaySyncResult:
-        self.before_sync()
-        return sync.sync()
+        try:
+            return sync.sync()
+        finally:
+            self.schedule_reconcile()

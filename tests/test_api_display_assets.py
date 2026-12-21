@@ -535,8 +535,12 @@ def test_asset_operations_require_ready_platform_before_calling_tools(
 
 
 @pytest.mark.parametrize("uninstall_fails", [False, True])
-def test_manual_sync_checks_orphan_sets_before_flash_sync(
-    client: TestClient, adapters: FakeAdapterBundle, monkeypatch: pytest.MonkeyPatch, uninstall_fails: bool
+def test_manual_sync_queues_orphan_cleanup_and_runs_only_flash_sync_in_request(
+    client: TestClient,
+    app: FastAPI,
+    adapters: FakeAdapterBundle,
+    monkeypatch: pytest.MonkeyPatch,
+    uninstall_fails: bool,
 ) -> None:
     actions: list[str] = []
     original_uninstall = adapters.platform.uninstall_display_assets
@@ -556,6 +560,8 @@ def test_manual_sync_checks_orphan_sets_before_flash_sync(
     monkeypatch.setattr(adapters.platform, "sync_display_assets", sync)
     result = client.post(f"{BASE}/sync", headers=HEADERS)
     assert result.status_code == 200
-    assert actions == ["zip.small", "sync"]
+    assert actions == ["sync"]
+    app.state.periodic_scheduler.tick()
+    assert actions == ["sync", "zip.small"]
     assert ("zip.small" in adapters.platform.display_assets.apps) is uninstall_fails
     assert adapters.state.read_display_sync() is None

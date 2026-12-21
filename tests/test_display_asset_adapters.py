@@ -20,9 +20,9 @@ def invoke(port: SudoPlatformPort, operation: str) -> Any:
         case "sync" | "sync-standard":
             return port.sync_display_assets("app.example" if operation == "sync" else None)
         case "replace":
-            return port.replace_display_assets("app.example", Path("/stage"))
+            return port.replace_display_assets("-app.example", Path("/stage"))
         case "uninstall":
-            return port.uninstall_display_assets("app.example")
+            return port.uninstall_display_assets("-app.example")
         case "override" | "reset":
             return port.override_display_asset("happy", Path("/new.bin") if operation == "override" else None)
         case "status":
@@ -43,11 +43,11 @@ def invoke(port: SudoPlatformPort, operation: str) -> Any:
         ("sync-standard", ["assets", "sync", "--json"], 300, {"result": "skipped"}),
         (
             "replace",
-            ["assets", "replace", "app.example", "/stage", "--json"],
+            ["assets", "replace", "--json", "--", "-app.example", "/stage"],
             150,
             {"ok": True, "digest": "tool-digest"},
         ),
-        ("uninstall", ["assets", "uninstall", "app.example", "--json"], 150, {"ok": True}),
+        ("uninstall", ["assets", "uninstall", "--json", "--", "-app.example"], 150, {"ok": True}),
         ("override", ["assets", "override", "happy", "/new.bin", "--json"], 150, {"ok": True}),
         ("reset", ["assets", "override", "--reset", "happy", "--json"], 150, {"ok": True}),
         (

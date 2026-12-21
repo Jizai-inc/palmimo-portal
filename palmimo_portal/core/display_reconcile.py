@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from palmimo_portal.core.apps import resolve_subdir
@@ -17,13 +19,17 @@ from palmimo_portal.core.apps_assets import (
 from palmimo_portal.core.manifest import ManifestValidationError, manifest_from_snapshot
 from palmimo_portal.core.secrets import mask_authorization_lines
 from palmimo_portal.ports import (
+    AppAssetsStatus,
     AppRecord,
     AppsLockTimeoutError,
+    AppsState,
     AppsStateFileState,
     DisplayAssetsStatus,
+    DisplayFirmwareNeed,
     DisplayToolError,
     InvalidManifestSourceError,
     RunLockTimeoutError,
+    StateStore,
 )
 
 
@@ -32,6 +38,7 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger("palmimo_portal")
+_LOCK_RETRY_SECONDS = 5.0
 _TRUSTED_LEDGER = {AppsStateFileState.PRESENT, AppsStateFileState.ABSENT}
 Fingerprint = tuple[float | None, str | None, str | None, str | None]
 FailureKind = Literal["conversion", "missing", "capacity"]
@@ -57,10 +64,33 @@ class _Entry:
     delay: float = 60.0
 
 
+@dataclass(frozen=True)
+class _Work:
+    app_id: str
+    entry: _Entry
+    record: AppRecord | None
+    stored: AppAssetsStatus | None
+
+    @property
+    def declared(self) -> bool:
+        return bool(self.record and self.record.manifest and self.record.manifest.get("assets"))
+
+
+def _fingerprint(record: AppRecord, stored: AppAssetsStatus | None) -> Fingerprint:
+    return record.installed_at, record.source.commit, record.display_assets_digest, stored.digest if stored else None
+
+
 class DisplayReconciler:
-    def __init__(self, *, platform_ready: Callable[[], bool], monotonic: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        *,
+        platform_ready: Callable[[], bool],
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._ready = platform_ready
         self._monotonic = monotonic
+        self._sleep = sleep
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}
         self._generation = 0
@@ -98,6 +128,13 @@ class DisplayReconciler:
                 for app_id in apps:
                     self._enqueue(app_id, ticket)
 
+    def retry_capacity_failures(self) -> None:
+        with self._lock:
+            for app_id, entry in self._entries.items():
+                if entry.failure is not None and entry.failure[1].kind == "capacity":
+                    self._generation += 1
+                    self._entries[app_id] = _Entry(self._generation)
+
     def begin_change(self, app_id: str) -> int:
         with self._lock:
             self._generation += 1
@@ -109,6 +146,12 @@ class DisplayReconciler:
             entry = self._entries.get(app_id)
             if entry is not None and entry.generation == ticket:
                 self._entries[app_id] = _Entry(ticket, _VERIFIED, due=None)
+
+    def forget(self, app_id: str, ticket: int) -> None:
+        with self._lock:
+            entry = self._entries.get(app_id)
+            if entry is not None and entry.generation == ticket:
+                del self._entries[app_id]
 
     def _enqueue(self, app_id: str, generation: int) -> None:
         entry = self._entries.get(app_id)
@@ -130,11 +173,13 @@ class DisplayReconciler:
             logger.debug("display reconciliation readiness check failed: %s", error)
             return False
 
-    def reconcile(self, ctx: AppsJobContext, apps: Iterable[str] | None = None) -> None:
+    def reconcile(
+        self, ctx: AppsJobContext, apps: Iterable[str] | None = None, *, wait_for_locks: bool = False
+    ) -> None:
         targets = set(apps) if apps is not None else None
         self.request(targets)
         if self.available(ctx):
-            self._run(ctx, targets, one=False)
+            self._run(ctx, targets, one=False, wait_for_locks=wait_for_locks)
 
     def tick(self, ctx: AppsJobContext) -> None:
         available = self.available(ctx)
@@ -146,143 +191,218 @@ class DisplayReconciler:
         if available:
             self._run(ctx, None, one=True)
 
-    def _run(self, ctx: AppsJobContext, targets: set[str] | None, *, one: bool) -> None:
+    @contextmanager
+    def _locks(self, state: StateStore, wait: bool) -> Iterator[None]:
+        attempts = 3 if wait else 1
+        for attempt in range(attempts):
+            with ExitStack() as locks:
+                try:
+                    locks.enter_context(state.lock_apps())
+                    locks.enter_context(state.lock_run())
+                except (AppsLockTimeoutError, RunLockTimeoutError):
+                    if attempt + 1 == attempts:
+                        raise
+                else:
+                    yield
+                    return
+            self._sleep(0.5)
+
+    def _due(self, targets: set[str] | None, now: float) -> dict[str, _Entry]:
+        return {
+            app_id: entry
+            for app_id, entry in self._entries.items()
+            if (targets is None or app_id in targets) and entry.due is not None and entry.due <= now
+        }
+
+    def _run(self, ctx: AppsJobContext, targets: set[str] | None, *, one: bool, wait_for_locks: bool = False) -> None:
+        assert ctx.state is not None and ctx.platform is not None
         with self._lock:
+            now = self._monotonic()
+            discovery = self._discovery if targets is None and self._discovery_due <= now else None
+            due = self._due(targets, now)
+            if discovery is None and not due:
+                return
             self._running += 1
         try:
-            if targets is None:
-                self._discover(ctx)
-            now = self._monotonic()
-            with self._lock:
-                ready = [
-                    (app_id, entry)
-                    for app_id, entry in self._entries.items()
-                    if (targets is None or app_id in targets) and entry.due is not None and entry.due <= now
-                ]
-            ready.sort(key=lambda item: (item[1].due or 0.0, item[1].generation, item[0]))
-            for app_id, entry in ready[:1] if one else ready:
-                self._check(ctx, app_id, entry)
+            try:
+                with self._locks(ctx.state, wait_for_locks):
+                    ledger, file_state = ctx.state.read_apps_state_with_status()
+                    if file_state not in _TRUSTED_LEDGER:
+                        return
+                    status = ctx.platform.display_assets_status()
+                    snapshot = replace(status, apps=status.apps.copy())
+                    work = self._observe(ledger, snapshot, targets, discovery)
+            except (AppsLockTimeoutError, RunLockTimeoutError):
+                self._defer_scan(due, discovery, contention=True)
+                return
+            except Exception as error:
+                logger.warning("display reconciliation status failed: %s", mask_authorization_lines(str(error)))
+                self._defer_scan(due, discovery, contention=False)
+                return
+            for item in work[:1] if one else work:
+                self._apply(ctx, item, snapshot, wait_for_locks)
         finally:
             with self._lock:
                 self._running -= 1
 
-    def _discover(self, ctx: AppsJobContext) -> None:
-        assert ctx.state is not None and ctx.platform is not None
+    def _observe(
+        self, ledger: AppsState, status: DisplayAssetsStatus, targets: set[str] | None, discovery: int | None
+    ) -> list[_Work]:
         with self._lock:
-            ticket = self._discovery
-            if ticket is None or self._discovery_due > self._monotonic():
-                return
-        try:
-            with ctx.state.lock_apps():
-                ledger, file_state = ctx.state.read_apps_state_with_status()
-                if file_state not in _TRUSTED_LEDGER:
-                    return
-                with ctx.state.lock_run():
-                    ids = ledger.apps.keys() | ctx.platform.display_assets_status().apps.keys()
-        except (AppsLockTimeoutError, RunLockTimeoutError):
-            return
-        except Exception as error:
-            logger.warning("display reconciliation discovery failed: %s", mask_authorization_lines(str(error)))
-            with self._lock:
-                if ticket == self._discovery:
-                    self._discovery_due = self._monotonic() + self._discovery_delay
-                    self._discovery_delay = min(self._discovery_delay * 2, 900.0)
-            return
-        with self._lock:
-            if ticket == self._discovery:
+            if discovery is not None and discovery == self._discovery:
                 self._discovery = None
-            for app_id in ids | self._entries.keys():
-                self._enqueue(app_id, ticket)
-
-    def _check(self, ctx: AppsJobContext, app_id: str, entry: _Entry) -> None:
-        assert ctx.state is not None and ctx.platform is not None
-        result = _PENDING
-        failure = entry.failure
-        try:
-            with ctx.state.lock_apps():
-                with self._lock:
-                    if self._entries.get(app_id) != entry:
-                        return
-                ledger, file_state = ctx.state.read_apps_state_with_status()
-                if file_state not in _TRUSTED_LEDGER:
-                    return
+                for app_id in ledger.apps.keys() | status.apps.keys():
+                    self._enqueue(app_id, discovery)
+            now = self._monotonic()
+            for app_id, entry in list(self._entries.items()):
+                if targets is not None and app_id not in targets:
+                    continue
                 record = ledger.apps.get(app_id)
-                with ctx.state.lock_run():
+                stored = status.apps.get(app_id)
+                if record is None and stored is None:
+                    del self._entries[app_id]
+                elif entry.failure is not None and (record is None or entry.failure[0] != _fingerprint(record, stored)):
+                    self._entries[app_id] = _Entry(entry.generation, due=now)
+
+            work = []
+            due = self._due(targets, now)
+            for app_id, entry in sorted(
+                due.items(), key=lambda item: (item[1].due or 0.0, item[1].generation, item[0])
+            ):
+                record = ledger.apps.get(app_id)
+                stored = status.apps.get(app_id)
+                item = _Work(app_id, entry, record, stored)
+                if entry.failure is not None:
+                    self._entries[app_id] = replace(entry, result=entry.failure[1], due=None, delay=60.0)
+                elif self._matches(item):
+                    self._entries[app_id] = _Entry(entry.generation, _VERIFIED, due=None)
+                else:
+                    work.append(item)
+            return work
+
+    @staticmethod
+    def _matches(item: _Work) -> bool:
+        record, stored = item.record, item.stored
+        if record is None:
+            return False
+        if not item.declared:
+            return stored is None and record.display_assets_digest is None
+        return (
+            stored is not None
+            and not stored.invalid
+            and record.display_assets_digest is not None
+            and record.display_assets_digest == stored.digest
+        )
+
+    def _defer_scan(self, due: dict[str, _Entry], discovery: int | None, *, contention: bool) -> None:
+        for app_id, entry in due.items():
+            self._defer(app_id, entry, contention=contention)
+        with self._lock:
+            if discovery is not None and discovery == self._discovery:
+                delay = _LOCK_RETRY_SECONDS if contention else self._discovery_delay
+                self._discovery_due = self._monotonic() + delay
+                if not contention:
+                    self._discovery_delay = min(delay * 2, 900.0)
+
+    def _defer(self, app_id: str, entry: _Entry, *, contention: bool) -> None:
+        with self._lock:
+            if self._entries.get(app_id) is entry:
+                delay = _LOCK_RETRY_SECONDS if contention else entry.delay
+                self._entries[app_id] = replace(
+                    entry,
+                    result=_PENDING,
+                    due=self._monotonic() + delay,
+                    delay=entry.delay if contention else min(delay * 2, 900.0),
+                )
+
+    def _apply(self, ctx: AppsJobContext, item: _Work, snapshot: DisplayAssetsStatus, wait: bool) -> None:
+        assert ctx.state is not None and ctx.platform is not None
+        app_id, entry, record = item.app_id, item.entry, item.record
+        try:
+            with ExitStack() as scratch:
+                directory = None
+                failure = None
+                if item.declared:
+                    assert record is not None
+                    try:
+                        _, directory = scratch.enter_context(self._prepare(ctx, app_id, record, snapshot))
+                    except (MissingDisplayAssetError, InvalidManifestSourceError, FileNotFoundError) as error:
+                        failure = DisplayReconcileState("unfixable", str(error), "missing")
+                    except (DisplayAssetConversionError, DisplayAssetsRequireV2Error, ManifestValidationError) as error:
+                        failure = DisplayReconcileState("unfixable", str(error), "conversion")
+                    except DisplayToolError as error:
+                        if error.short_by is None:
+                            raise
+                        failure = DisplayReconcileState("unfixable", str(error), "capacity")
+
+                with self._locks(ctx.state, wait):
+                    with self._lock:
+                        if self._entries.get(app_id) is not entry:
+                            return
+                    ledger, file_state = ctx.state.read_apps_state_with_status()
+                    if file_state not in _TRUSTED_LEDGER:
+                        return
+                    current = ledger.apps.get(app_id)
+                    if current != record:
+                        self._defer(app_id, entry, contention=True)
+                        return
                     status = ctx.platform.display_assets_status()
-                    stored = status.apps.get(app_id)
-                    stored_digest = stored.digest if stored is not None else None
-                    if record is None:
-                        failure = None
-                        if stored is not None:
-                            ctx.platform.uninstall_display_assets(app_id)
-                        result = _VERIFIED
-                    else:
-                        fingerprint = (
-                            record.installed_at,
-                            record.source.commit,
-                            record.display_assets_digest,
-                            stored_digest,
-                        )
-                        if failure is not None and failure[0] == fingerprint:
-                            result = failure[1]
-                        else:
-                            failure = None
-                            result = self._check_installed(ctx, app_id, record, status)
-                            if result.state == "unfixable":
-                                failure = (fingerprint, result)
+                    if status.apps.get(app_id) != item.stored or (
+                        item.declared and (status.capacity, status.standard) != (snapshot.capacity, snapshot.standard)
+                    ):
+                        self._defer(app_id, entry, contention=True)
+                        return
+                    if failure is None:
+                        try:
+                            self._store(ctx, item, directory)
+                        except DisplayToolError as error:
+                            if not item.declared or error.short_by is None:
+                                raise
+                            failure = DisplayReconcileState("unfixable", str(error), "capacity")
+                    self._complete(item, failure)
         except (AppsLockTimeoutError, RunLockTimeoutError):
-            pass
+            self._defer(app_id, entry, contention=True)
         except Exception as error:
             logger.warning("display reconciliation failed app=%s: %s", app_id, mask_authorization_lines(str(error)))
+            self._defer(app_id, entry, contention=False)
+
+    def _complete(self, item: _Work, failure: DisplayReconcileState | None) -> None:
         with self._lock:
-            if self._entries.get(app_id) != entry:
+            if self._entries.get(item.app_id) is not item.entry:
                 return
-            if result == _VERIFIED:
-                self._entries[app_id] = _Entry(entry.generation, result, due=None)
+            if item.record is None:
+                del self._entries[item.app_id]
+            elif failure is None:
+                self._entries[item.app_id] = _Entry(item.entry.generation, _VERIFIED, due=None)
             else:
-                self._entries[app_id] = _Entry(
-                    entry.generation,
-                    result,
-                    failure,
-                    self._monotonic() + entry.delay,
-                    min(entry.delay * 2, 900.0),
+                self._entries[item.app_id] = _Entry(
+                    item.entry.generation, failure, (_fingerprint(item.record, item.stored), failure), due=None
                 )
 
-    def _check_installed(
-        self, ctx: AppsJobContext, app_id: str, record: AppRecord, status: DisplayAssetsStatus
-    ) -> DisplayReconcileState:
+    def _store(self, ctx: AppsJobContext, item: _Work, directory: Path | None) -> None:
         assert ctx.state is not None and ctx.platform is not None
-        stored = status.apps.get(app_id)
-        digest = record.display_assets_digest
-        declared = bool(record.manifest and record.manifest.get("assets"))
-        if declared and stored is not None and not stored.invalid and digest is not None and stored.digest == digest:
-            return _VERIFIED
-        if declared or (stored is not None and stored.invalid):
-            try:
-                saved = self._rebuild(ctx, app_id, record, status)
-                digest = saved if declared else None
-            except (MissingDisplayAssetError, InvalidManifestSourceError, FileNotFoundError) as error:
-                return DisplayReconcileState("unfixable", str(error), "missing")
-            except (DisplayAssetConversionError, DisplayAssetsRequireV2Error, ManifestValidationError) as error:
-                return DisplayReconcileState("unfixable", str(error), "conversion")
-            except DisplayToolError as error:
-                if error.short_by is None:
-                    raise
-                return DisplayReconcileState("unfixable", str(error), "capacity")
-        else:
-            if stored is not None:
-                ctx.platform.uninstall_display_assets(app_id)
-            digest = None
-        if digest != record.display_assets_digest:
+        digest = None
+        if directory is not None:
+            digest = ctx.platform.replace_display_assets(item.app_id, directory)
+            if not isinstance(digest, str) or not digest:
+                raise ValueError("invalid replacement digest")
+        elif item.stored is not None:
+            ctx.platform.uninstall_display_assets(item.app_id)
+            self.retry_capacity_failures()
+        if item.record is not None and digest != item.record.display_assets_digest:
             ctx.state.update_apps_state(
                 lambda state: replace(
-                    state, apps={**state.apps, app_id: replace(state.apps[app_id], display_assets_digest=digest)}
+                    state,
+                    apps={
+                        **state.apps,
+                        item.app_id: replace(state.apps[item.app_id], display_assets_digest=digest),
+                    },
                 )
             )
-        return _VERIFIED
 
-    def _rebuild(self, ctx: AppsJobContext, app_id: str, record: AppRecord, status: DisplayAssetsStatus) -> str:
-        assert ctx.platform is not None
+    def _prepare(
+        self, ctx: AppsJobContext, app_id: str, record: AppRecord, status: DisplayAssetsStatus
+    ) -> AbstractContextManager[tuple[DisplayFirmwareNeed | None, Path | None]]:
         if record.manifest is None:
             raise MissingDisplayAssetError(["installed manifest snapshot is missing"])
         if record.broken_reason:
@@ -294,12 +414,4 @@ class DisplayReconciler:
         if not project.is_dir():
             raise MissingDisplayAssetError(["installed project is missing"])
         manifest = manifest_from_snapshot(record.manifest)
-        with prepare_display_assets(ctx, manifest, project, had_assets=True, on_step=lambda _: None, status=status) as (
-            _,
-            directory,
-        ):
-            assert directory is not None
-            digest = ctx.platform.replace_display_assets(app_id, directory)
-            if not isinstance(digest, str) or not digest:
-                raise ValueError("invalid replacement digest")
-            return digest
+        return prepare_display_assets(ctx, manifest, project, had_assets=True, on_step=lambda _: None, status=status)

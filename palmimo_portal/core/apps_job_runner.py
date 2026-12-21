@@ -453,6 +453,8 @@ class AppsJobRunner:
                         last_orphan_job_app=name,
                     )
                 )
+                if self._ctx.display_reconcile is not None:
+                    self._ctx.display_reconcile.retry_capacity_failures()
                 result["job"] = done
             except Exception as error:
                 logger.warning(
@@ -500,12 +502,7 @@ class AppsJobRunner:
             registered = replace(final.apps[name], last_job=record.last_job)
             return AppsState(apps={**final.apps, name: registered})
 
-        try:
-            self._state.update_apps_state(finish)
-        except OSError as error:
-            if record.last_job is None or not record.last_job.error:
-                raise
-            logger.warning("apps: could not persist completion warning name=%s: %s", name, error)
+        self._state.update_apps_state(finish)
 
     def _write_own_record(self, name: str, record: AppRecord, *, clear_credential_for_host_owner: bool = False) -> None:
         """Merge ``record`` into a freshly re-read ledger, rather than writing back the

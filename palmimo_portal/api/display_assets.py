@@ -96,12 +96,22 @@ class DisplayAssetSavedResponse(BaseModel):
 def get_display_assets(request: Request) -> DisplayAssetsService:
     state = request.app.state
     adapters = state.adapters
+
+    def schedule_reconcile() -> None:
+        state.display_reconcile.request()
+        state.periodic_scheduler.trigger("display_reconcile")
+
+    def capacity_changed() -> None:
+        state.display_reconcile.retry_capacity_failures()
+        state.periodic_scheduler.trigger("display_reconcile")
+
     return DisplayAssetsService(
         adapters.state,
         adapters.platform,
         adapters.standard_assets,
         adapters.display_previews,
-        before_sync=lambda: state.display_reconcile.reconcile(state.apps_job_context),
+        schedule_reconcile=schedule_reconcile,
+        capacity_changed=capacity_changed,
     )
 
 

@@ -823,7 +823,13 @@
       "failed": "Some apps have face assets that need attention.",
       "recoverGit": "Update or delete the app.",
       "recoverZip": "Delete and reinstall the app.",
-      "recoverCapacity": "Reset the standard asset overrides or delete another app."
+      "capacity": "The face assets exceed the display storage capacity.",
+      "conversion": "The face assets could not be converted.",
+      "missing": "The face asset files could not be found.",
+      "recoverCapacityGit": "Reset the standard asset overrides or update the app with smaller face assets.",
+      "recoverCapacityZip": "Reset the standard asset overrides or reinstall the app with smaller face assets.",
+      "platformPending": "Face assets will be checked when the platform is ready.",
+      "verificationFailed": "Face assets could not be verified. Try again in a moment."
     },
     "firmware": {
       "legacy": "Legacy SDK",

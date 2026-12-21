@@ -15,9 +15,14 @@ export function ApiErrorAlert({ error }: { error: unknown }) {
     return null;
   }
   const message = platformUpdating ? t("update.platformUpdating") : apiErrorMessage(t, error);
+  const detail = error instanceof PortalApiError && error.code === "display_assets_unavailable"
+    && typeof error.params.reason === "string" ? error.params.reason : null;
   return (
     <Alert variant="destructive">
-      <AlertDescription>{message}</AlertDescription>
+      <AlertDescription>
+        <p>{message}</p>
+        {detail ? <p className="text-xs [overflow-wrap:anywhere]">{detail}</p> : null}
+      </AlertDescription>
     </Alert>
   );
 }

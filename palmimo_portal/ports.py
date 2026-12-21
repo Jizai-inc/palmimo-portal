@@ -1880,8 +1880,8 @@ class DisplaySyncPort(Protocol):
 
 
 class AppEnvironmentPort(Protocol):
-    def read_display_firmware_need(self, venv: Path) -> DisplayFirmwareNeed:
-        """Fall back to protocol 1 when the installed environment cannot be read."""
+    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
+        """Raise OSError on an unreadable declaration in strict mode, otherwise fall back to protocol 1."""
         ...
 
 

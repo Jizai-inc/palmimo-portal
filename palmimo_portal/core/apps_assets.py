@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -58,12 +59,15 @@ def asset_source_path(project_dir: Path, path: str) -> Path:
         candidate = project_dir.resolve()
         for part in Path(path).parts:
             candidate = candidate / part
-            if candidate.is_symlink():
+            mode = candidate.lstat().st_mode
+            if stat.S_ISLNK(mode):
                 raise ValueError("asset paths cannot follow symlinks")
-        if not candidate.is_file():
+        if not stat.S_ISREG(candidate.lstat().st_mode):
             raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"])
         return candidate
-    except (OSError, ValueError) as error:
+    except FileNotFoundError as error:
+        raise MissingDisplayAssetError([f"asset source {path!r} must be an existing regular file"]) from error
+    except ValueError as error:
         raise ManifestValidationError([f"invalid asset source {path!r}: {error}"]) from error
 
 
@@ -76,9 +80,14 @@ def prepare_display_assets(
     had_assets: bool,
     on_step: Callable[[str], None],
     status: DisplayAssetsStatus | None = None,
+    strict_environment: bool = False,
 ) -> Iterator[tuple[DisplayFirmwareNeed | None, Path | None]]:
     """A supplied status lets callers preflight capacity from a snapshot."""
-    need = ctx.app_environment.read_display_firmware_need(project_dir / ".venv") if ctx.app_environment else None
+    need = (
+        ctx.app_environment.read_display_firmware_need(project_dir / ".venv", strict=strict_environment)
+        if ctx.app_environment
+        else None
+    )
     if not manifest.assets and not had_assets:
         yield need, None
         return

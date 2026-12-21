@@ -661,10 +661,9 @@ def test_startup_reconciles_autostart_before_launch_and_defers_other_apps(
         asset_app.state.periodic_scheduler.tick()
     assert other in adapters.platform.display_assets.apps
     assert blocked is contended
-    assert adapters.clock.monotonic() == (0.5 if contended else 0.0)
 
 
-def test_new_request_during_replace_survives_completion(
+def test_repeated_request_during_replace_coalesces_with_completion(
     asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx, adapters, runner = env
@@ -681,9 +680,8 @@ def test_new_request_during_replace_survives_completion(
     monkeypatch.setattr(adapters.platform, "replace_display_assets", save)
     reconciler.reconcile(ctx, {APP_ID})
     assert not reconciler.running
-    assert reconciler.state_of(APP_ID).state == "pending"
-    reconciler.tick(ctx)
     assert reconciler.state_of(APP_ID).state == "verified"
+    assert APP_ID in adapters.platform.display_assets.apps
 
 
 @pytest.mark.parametrize("unavailable", ["platform", "tool"])
@@ -837,7 +835,7 @@ def test_reset_schedules_orphan_asset_cleanup(asset_app: FastAPI, env: AssetEnv)
 
 @pytest.mark.parametrize("outcome", ["pending", "transient", "unfixable"])
 def test_start_refuses_unverified_assets_before_display_release(
-    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, outcome: str
+    asset_app: FastAPI, env: AssetEnv, outcome: str
 ) -> None:
     from palmimo_portal.core.apps_start_job import StartJobRunner
     from tests.conftest import CSRF_HEADERS, login_session
@@ -856,6 +854,7 @@ def test_start_refuses_unverified_assets_before_display_release(
         client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
         adapters.saved_networks.save("home", "", first=False)
         login_session(client, "hunter2")
+        asset_app.state.periodic_scheduler.tick()
         adapters.platform.display_assets.apps.clear()
         if outcome == "unfixable":
             adapters.asset_converter.result = replace(adapters.asset_converter.result, ok=False)
@@ -864,12 +863,11 @@ def test_start_refuses_unverified_assets_before_display_release(
             adapters.asset_converter.error = DisplayBusyError()
             reconciler.reconcile(ctx, {APP_ID})
         else:
-            reconciler.request({APP_ID})
+            adapters.asset_converter.error = OSError("temporarily unreadable")
+            reconciler.reconcile(ctx, {APP_ID})
         status_count = adapters.platform.display_assets_status_calls
         desires = list(adapters.platform.desire_display_firmware_calls)
         reset_firmware_calls = adapters.platform.display_firmware_calls
-        requested: list[set[str]] = []
-        monkeypatch.setattr(reconciler, "request", requested.append)
         path = f"/api/v1/apps/{APP_ID}"
         response = client.post(f"{path}/start", headers=CSRF_HEADERS)
         assert response.status_code == 409
@@ -889,12 +887,15 @@ def test_start_refuses_unverified_assets_before_display_release(
         assert f"code={code}" in diagnostics.text
         if outcome == "unfixable":
             assert "kind=conversion" in diagnostics.text
-        assert requested == ([] if outcome == "unfixable" else [{APP_ID}])
         assert adapters.platform.display_assets_status_calls == status_count
         assert adapters.platform.desire_display_firmware_calls == desires
         assert adapters.platform.display_firmware_calls == reset_firmware_calls
         assert released == []
         assert not adapters.app_unit.start_calls
+        if outcome != "unfixable":
+            adapters.asset_converter.error = None
+            reconciler.tick(ctx)
+            assert reconciler.state_of(APP_ID).state == "verified"
 
 
 @pytest.mark.parametrize("unfixable", [False, True])
@@ -996,14 +997,18 @@ def test_system_status_reports_reconciliation_while_it_runs(
     assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
     reconciler = asset_app.state.display_reconcile
     original = adapters.platform.display_assets_status
+    observed: list[bool] = []
     with TestClient(asset_app) as client:
 
         def read_status() -> DisplayAssetsStatus:
-            assert client.get("/api/v1/system/status").json()["display_reconcile"]["running"]
+            observed.append(client.get("/api/v1/system/status").json()["display_reconcile"]["running"])
+            adapters.clock.monotonic_value += 1
+            observed.append(client.get("/api/v1/system/status").json()["display_reconcile"]["running"])
             return original()
 
         monkeypatch.setattr(adapters.platform, "display_assets_status", read_status)
         reconciler.reconcile(ctx, {APP_ID})
+        assert observed == [False, True]
         assert not client.get("/api/v1/system/status").json()["display_reconcile"]["running"]
 
 
@@ -1061,6 +1066,7 @@ def test_capacity_change_retries_unchanged_capacity_failure(
             assert response.status_code == 200, response.text
         else:
             assert runner.start_delete("zip.other").state == "done"
+        assert reconciler.state_of(APP_ID).state == "unfixable"
         asset_app.state.periodic_scheduler.tick()
     assert reconciler.state_of(APP_ID).state == "verified"
     assert APP_ID in adapters.platform.display_assets.apps
@@ -1130,7 +1136,7 @@ def test_lock_contention_retries_without_increasing_failure_backoff(
     reconciler.tick(ctx)
     assert adapters.platform.display_assets_status_calls == count
     adapters.clock.monotonic_value = 5
-    adapters.asset_converter.error = DisplayBusyError()
+    adapters.asset_converter.error = OSError("asset unreadable")
     reconciler.tick(ctx)
     assert reconciler.state_of(APP_ID).state == "pending"
     adapters.asset_converter.error = None
@@ -1182,6 +1188,7 @@ def test_completion_write_failure_marks_install_failed_and_clears_running_job(
         monkeypatch.setattr(adapters.platform, "replace_display_assets", busy)
     job = runner.start_install(prepare_install_zip(ctx, archive()))
     assert job.state == "failed"
+    assert job.error and "app is installed" in job.error
     assert adapters.state.read_apps_state().current_job is None
 
 
@@ -1235,3 +1242,198 @@ def test_startup_cleans_staging_without_trusting_the_ledger(asset_app: FastAPI, 
         assert not staged.exists()
         assert not trash.exists()
         assert adapters.platform.display_assets_status_calls == 0
+
+
+@pytest.mark.parametrize("origin", ["autostart", "resume"])
+@pytest.mark.parametrize("manual_action", ["none", "stop", "start"])
+def test_startup_waits_for_assets_and_honors_manual_stop(
+    asset_app: FastAPI, env: AssetEnv, origin: str, manual_action: str
+) -> None:
+    from palmimo_portal.core.apps_start_job import StartJobRunner
+    from tests.conftest import CSRF_HEADERS, login_session
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    python = ctx.app_dir(APP_ID) / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    adapters.platform.boot_id = "boot"
+    ledger = adapters.state.read_apps_state()
+    if origin == "resume":
+        adapters.state.write_apps_state(
+            replace(
+                ledger,
+                current_job=AppJob("jresume", "start", "running", "firmware", None, 1, None, boot_id="boot"),
+                current_job_app=APP_ID,
+            )
+        )
+    else:
+        adapters.state.write_apps_state(replace(ledger, apps={APP_ID: replace(ledger.apps[APP_ID], autostart=True)}))
+    adapters.platform.display_assets.apps.clear()
+    adapters.asset_converter.error = DisplayBusyError()
+    asset_app.state.start_job_runner = StartJobRunner(asset_app.state.start_deps, run_in_thread=False)
+    with TestClient(asset_app) as client:
+        assert not adapters.app_unit.start_calls
+        if manual_action != "none":
+            client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+            adapters.saved_networks.save("home", "", first=False)
+            login_session(client, "hunter2")
+            response = client.post(f"/api/v1/apps/{APP_ID}/{manual_action}", headers=CSRF_HEADERS)
+            assert response.status_code == (202 if manual_action == "stop" else 409)
+        adapters.asset_converter.error = None
+        for _ in range(3):
+            adapters.clock.monotonic_value += 60
+            asset_app.state.periodic_scheduler.tick()
+        assert asset_app.state.display_reconcile.state_of(APP_ID).state == "verified"
+        assert adapters.app_unit.start_calls == ([APP_ID] if manual_action == "none" else [])
+
+
+def test_start_refusal_during_conversion_keeps_the_result(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.conftest import CSRF_HEADERS, login_session
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    python = ctx.app_dir(APP_ID) / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    with TestClient(asset_app) as client:
+        client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+        adapters.saved_networks.save("home", "", first=False)
+        login_session(client, "hunter2")
+        adapters.platform.display_assets.apps.clear()
+        original = adapters.asset_converter.convert
+        refusals = []
+
+        def convert(source: Path, target: Path) -> DisplayAssetConversion:
+            refusals.append(client.post(f"/api/v1/apps/{APP_ID}/start", headers=CSRF_HEADERS))
+            return original(source, target)
+
+        monkeypatch.setattr(adapters.asset_converter, "convert", convert)
+        asset_app.state.display_reconcile.reconcile(ctx, {APP_ID})
+        assert [response.json()["error"]["code"] for response in refusals] == ["display_assets_pending"]
+        assert asset_app.state.display_reconcile.state_of(APP_ID).state == "verified"
+        assert APP_ID in adapters.platform.display_assets.apps
+
+
+@pytest.mark.parametrize("unreadable", ["source", "venv"])
+def test_reconcile_leaves_unreadable_inputs_pending(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, unreadable: str
+) -> None:
+    import errno
+
+    from palmimo_portal.adapters.display_assets import AppEnvironment
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    source = ctx.app_dir(APP_ID) / "welcome.json"
+    venv = ctx.app_dir(APP_ID) / ".venv"
+    original = Path.lstat
+
+    def lstat(path: Path) -> Any:
+        if path == source:
+            raise OSError(errno.EIO, "read error")
+        return original(path)
+
+    if unreadable == "source":
+        monkeypatch.setattr(Path, "lstat", lstat)
+    else:
+        (venv / "lib/python3.12/site-packages/palmimo_sdk-2.dist-info").mkdir(parents=True)
+        ctx = replace(ctx, app_environment=AppEnvironment())
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "pending"
+
+
+@pytest.mark.parametrize("changed", ["capacity", "standard"])
+def test_discovery_retries_when_capacity_inputs_change(asset_app: FastAPI, env: AssetEnv, changed: str) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    standard = StandardAssetStatus("happy", 8192, "vector", (), True, 4096, "vector", ())
+    adapters.platform.display_assets = DisplayAssetsStatus(16384, (standard,), {}, ())
+    adapters.asset_converter.result = replace(adapters.asset_converter.result, bytes=4096)
+    reconciler = asset_app.state.display_reconcile
+    reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).kind == "capacity"
+    if changed == "capacity":
+        adapters.platform.display_assets = replace(adapters.platform.display_assets, capacity=20480)
+    else:
+        adapters.platform.display_assets = replace(
+            adapters.platform.display_assets, standard=(replace(standard, bytes=4096),)
+        )
+    reconciler.request()
+    reconciler.tick(ctx)
+    assert reconciler.state_of(APP_ID).state == "verified"
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_pending_api_reports_unavailable_display_or_repeated_failure(
+    asset_app: FastAPI, env: AssetEnv, unavailable: bool
+) -> None:
+    from tests.conftest import CSRF_HEADERS, login_session
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    python = ctx.app_dir(APP_ID) / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    with TestClient(asset_app) as client:
+        client.post("/api/v1/auth/setup", json={"password": "hunter2"}, headers=CSRF_HEADERS)
+        adapters.saved_networks.save("home", "", first=False)
+        login_session(client, "hunter2")
+        adapters.platform.display_assets.apps.clear()
+        reconciler = asset_app.state.display_reconcile
+        if unavailable:
+            reconciler.request({APP_ID})
+            adapters.platform.display_firmware_available = False
+        else:
+            adapters.asset_converter.error = OSError("read failed")
+            for _ in range(3):
+                reconciler.reconcile(ctx, {APP_ID})
+        data = client.get(f"/api/v1/apps/{APP_ID}").json()["display_assets"]
+        assert data["state"] == "pending"
+        assert data["reason"] == ("display_unavailable" if unavailable else "verification_failed")
+
+
+@pytest.mark.parametrize("stage", ["status", "replace"])
+def test_display_busy_retries_on_the_next_tick(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    adapters.platform.display_assets.apps.clear()
+    reconciler = asset_app.state.display_reconcile
+
+    def busy(*args: Any) -> Any:
+        raise DisplayBusyError()
+
+    name = "display_assets_status" if stage == "status" else "replace_display_assets"
+    with monkeypatch.context() as patch:
+        patch.setattr(adapters.platform, name, busy)
+        reconciler.reconcile(ctx, {APP_ID})
+    assert reconciler.state_of(APP_ID).state == "pending"
+    adapters.clock.monotonic_value += 5
+    reconciler.tick(ctx)
+    assert reconciler.state_of(APP_ID).state == "verified"
+
+
+def test_discovery_counts_status_failures_before_the_first_asset_inventory(
+    asset_app: FastAPI, env: AssetEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from palmimo_portal.core.display_reconcile import DisplayReconciler
+
+    ctx, adapters, runner = env
+    assert runner.start_install(prepare_install_zip(ctx, archive())).state == "done"
+    reconciler = DisplayReconciler(platform_ready=lambda: True, monotonic=adapters.clock.monotonic)
+
+    def fail_status() -> DisplayAssetsStatus:
+        raise OSError("status unavailable")
+
+    monkeypatch.setattr(adapters.platform, "display_assets_status", fail_status)
+    reconciler.request()
+    for _ in range(3):
+        reconciler.tick(ctx)
+        adapters.clock.monotonic_value += 240
+    assert reconciler.state_of(APP_ID).reason == "verification_failed"

@@ -1064,7 +1064,8 @@ it("starts an app with unmanaged firmware without showing firmware guidance or c
 it.each([
   ["git", "conversion", "Update or delete the app."],
   ["zip", "missing", "Delete and reinstall the app."],
-  ["zip", "capacity", "Reset the standard asset overrides or delete another app."],
+  ["git", "capacity", "Reset the standard asset overrides or update the app with smaller face assets."],
+  ["zip", "capacity", "Reset the standard asset overrides or reinstall the app with smaller face assets."],
 ] as const)("shows the face asset reason and recovery for %s with %s", async (type, kind, recovery) => {
   const app = detail();
   const reason = "The source asset is unavailable";
@@ -1079,9 +1080,11 @@ it.each([
     getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
   );
   renderWithRouter(<AppDetailPanel id={app.id} />);
-  expect(await screen.findByText(new RegExp(recovery, "u"))).toHaveTextContent(reason);
+  expect(await screen.findByText(new RegExp(recovery, "u"))).not.toHaveTextContent(reason);
+  expect(screen.getByText(reason)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Start" }));
-  expect(await screen.findByText(new RegExp(startReason, "u"))).toHaveTextContent(recovery);
+  expect(await screen.findByText(startReason)).not.toHaveTextContent(recovery);
+  expect(screen.getByText(new RegExp(recovery, "u"))).toBeInTheDocument();
   expect(screen.queryByText(new RegExp(reason, "u"))).not.toBeInTheDocument();
 });
 
@@ -1100,4 +1103,41 @@ it("shows pending face assets quietly and explains a temporary start refusal", a
   expect(await screen.findByRole("status", { name: "Preparing face assets" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Start" }));
   expect(await screen.findByText("Preparing face assets. Wait a moment and try again.")).toBeInTheDocument();
+});
+
+
+it.each([
+  ["display_unavailable", "Face assets will be checked when the platform is ready."],
+  ["verification_failed", "Face assets could not be verified. Try again in a moment."],
+])("shows why face assets remain pending when %s", async (reason, message) => {
+  const app = detail();
+  server.use(
+    http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+      ...app, display_assets: { state: "pending", kind: null, reason },
+    })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+  );
+  renderWithRouter(<AppDetailPanel id={app.id} />);
+  expect(await screen.findByText(message)).toBeInTheDocument();
+});
+
+it("clears the start refusal when face assets become verified", async () => {
+  const app = detail();
+  let state = "pending";
+  server.use(
+    http.get("*/api/v1/apps/palmimo.teleop", () => HttpResponse.json({
+      ...app, display_assets: { state, kind: null, reason: null },
+    })),
+    http.post("*/api/v1/apps/palmimo.teleop/start", () => HttpResponse.json({
+      error: { code: "display_assets_pending", params: {} },
+    }, { status: 409 })),
+    getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+  );
+  const { queryClient } = renderWithRouter(<AppDetailPanel id={app.id} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Start" }));
+  const refusal = "Preparing face assets. Wait a moment and try again.";
+  expect(await screen.findByText(refusal)).toBeInTheDocument();
+  state = "verified";
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: ["/api/v1/apps/palmimo.teleop"] }); });
+  await waitFor(() => expect(screen.queryByText(refusal)).not.toBeInTheDocument());
 });

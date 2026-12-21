@@ -774,7 +774,10 @@ def _display_assets_for(ctx: AppsJobContext, record: AppRecord, manifest: Manife
     if reconciler is None:
         return DisplayAssetsInfo(state="pending", kind=None, reason=None)
     status = reconciler.state_of(record.id)
-    return DisplayAssetsInfo(state=status.state, kind=status.kind, reason=status.reason)
+    reason = status.reason
+    if status.state == "pending" and not reconciler.available(ctx):
+        reason = "display_unavailable"
+    return DisplayAssetsInfo(state=status.state, kind=status.kind, reason=reason)
 
 
 def _summary(
@@ -1495,6 +1498,7 @@ def start_app_endpoint(
     """
     _ensure_not_corrupt(state_store)
     try:
+        request.app.state.deferred_startup.cancel()
         job = request.app.state.start_job_runner.start(name, host=_request_host(request), origin="api")
     except AppNotFoundError as error:
         raise PortalError(404, "app_not_found") from error
@@ -1510,7 +1514,10 @@ def start_app_endpoint(
 
 @router.post("/{name}/stop", status_code=202)
 def stop_app_endpoint(
-    name: str, state_store: StateStore = Depends(get_state_store), deps: StartDeps = Depends(get_start_deps)
+    name: str,
+    request: Request,
+    state_store: StateStore = Depends(get_state_store),
+    deps: StartDeps = Depends(get_start_deps),
 ) -> StopResponse:
     """Stop ``name`` and remove its run directory once ``StopUnit`` completes.
 
@@ -1521,6 +1528,7 @@ def stop_app_endpoint(
     """
     _ensure_not_corrupt(state_store)
     try:
+        request.app.state.deferred_startup.cancel()
         stop_app(deps, name)
     except AppNotFoundError as error:
         raise PortalError(404, "app_not_found") from error

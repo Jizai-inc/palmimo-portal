@@ -13,12 +13,14 @@ from palmimo_portal.core.apps_start import (
     AppBusyError,
     AppJobInProgressStartError,
     AppStartError,
+    DisplayAssetsPendingError,
     StartDeps,
     _continue_start_locked,
     _plan_start,
     _release_start,
     app_unit_name,
 )
+from palmimo_portal.core.display_reconcile import DisplayReconciler
 from palmimo_portal.core.secrets import collect_registered_secret_values, mask_known_values
 from palmimo_portal.ports import AppJob, AppsLockTimeoutError, AppsState, PolkitDeniedError, RunLockTimeoutError
 
@@ -156,3 +158,48 @@ class StartJobRunner:
         else:
             run()
         return result
+
+
+class DeferredStartup:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._stopped = False
+        self._pending: tuple[str, Literal["autostart", "resume"]] | None = None
+
+    def generation(self) -> int:
+        with self._lock:
+            return self._generation
+
+    def cancel(self, *, stopping: bool = False) -> None:
+        with self._lock:
+            self._generation += 1
+            self._stopped |= stopping
+            self._pending = None
+
+    def start(
+        self, runner: StartJobRunner, name: str, *, host: str, origin: Literal["autostart", "resume"], generation: int
+    ) -> AppJob | None:
+        with self._lock:
+            if self._stopped or generation != self._generation:
+                return None
+        try:
+            return runner.start(name, host=host, origin=origin)
+        except DisplayAssetsPendingError:
+            with self._lock:
+                if generation == self._generation:
+                    self._pending = (name, origin)
+            return None
+
+    def retry(self, runner: StartJobRunner, reconciler: DisplayReconciler, *, host: str) -> None:
+        with self._lock:
+            if self._pending is None:
+                return
+            name, origin = self._pending
+            if reconciler.state_of(name).state == "pending":
+                return
+            self._pending = None
+        try:
+            runner.start(name, host=host, origin=origin)
+        except Exception:
+            logger.exception("startup: deferred %s failed app=%s", origin, name)

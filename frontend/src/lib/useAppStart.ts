@@ -1,13 +1,13 @@
 import { PortalApiError } from "@/api/client";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { getGetAppApiV1AppsNameGetQueryKey, getListAppsApiV1AppsGetQueryKey, useStartAppEndpointApiV1AppsNameStartPost } from "@/api/generated/apps/apps";
 import type { AppJobInfo, AppSummary } from "@/api/generated/models";
 import { getGetPlatformApiV1PlatformGetQueryKey, useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platform";
 import { getGetStatusApiV1SystemStatusGetQueryKey } from "@/api/generated/system/system";
 
-export type StartableApp = Pick<AppSummary, "id" | "name" | "display_firmware" | "display_firmware_managed">;
+export type StartableApp = Pick<AppSummary, "id" | "name" | "display_firmware" | "display_firmware_managed" | "display_assets">;
 
 export function useAppStart(apps: StartableApp[]) {
   const client = useQueryClient();
@@ -42,10 +42,16 @@ export function useAppStart(apps: StartableApp[]) {
     },
     onSettled: () => { inFlight.current = false; },
   } });
+  const { error, reset, variables } = mutation;
+  const assetState = apps.find((app) => app.id === variables?.name)?.display_assets?.state;
+  useEffect(() => {
+    if (error && assetState !== requestedApp.current?.display_assets?.state) reset();
+  }, [assetState, error, reset]);
+
   const launch = (app: StartableApp) => {
     if (inFlight.current) return;
     inFlight.current = true;
-    requestedApp.current = app;
+    requestedApp.current = apps.find((current) => current.id === app.id) ?? app;
     mutation.mutate({ name: app.id });
   };
   return {

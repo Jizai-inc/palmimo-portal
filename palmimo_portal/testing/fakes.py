@@ -775,7 +775,7 @@ class FakeAppEnvironmentPort(AppEnvironmentPort):
     needs: dict[Path, DisplayFirmwareNeed] = field(default_factory=dict)
     calls: list[Path] = field(default_factory=list)
 
-    def read_display_firmware_need(self, venv: Path) -> DisplayFirmwareNeed:
+    def read_display_firmware_need(self, venv: Path, *, strict: bool = False) -> DisplayFirmwareNeed:
         self.calls.append(venv)
         return self.needs.get(venv, self.display_firmware_need)
 

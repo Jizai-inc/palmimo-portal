@@ -502,7 +502,10 @@ class AppsJobRunner:
             registered = replace(final.apps[name], last_job=record.last_job)
             return AppsState(apps={**final.apps, name: registered})
 
-        self._state.update_apps_state(finish)
+        try:
+            self._state.update_apps_state(finish)
+        except OSError as error:
+            raise OSError(f"The app is installed, but job completion could not be recorded. {error}") from error
 
     def _write_own_record(self, name: str, record: AppRecord, *, clear_credential_for_host_owner: bool = False) -> None:
         """Merge ``record`` into a freshly re-read ledger, rather than writing back the

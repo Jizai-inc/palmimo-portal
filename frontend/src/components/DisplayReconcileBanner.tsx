@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { DisplayReconcileInfo } from "@/api/generated/models";
@@ -8,9 +9,18 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 export function DisplayReconcileBanner({ status }: { status?: DisplayReconcileInfo }) {
   const { t } = useTranslation();
   const count = status?.failure_count ?? 0;
-  if (!count && !status?.running) return null;
+  const running = status?.running === true;
+  const [indicator, setIndicator] = useState({ running, elapsed: false });
+  if (indicator.running !== running) setIndicator({ running, elapsed: false });
+  useEffect(() => {
+    if (!running) return;
+    const timer = setTimeout(() => setIndicator({ running: true, elapsed: true }), 500);
+    return () => clearTimeout(timer);
+  }, [running]);
+  const showRunning = running && indicator.elapsed;
+  if (!count && !showRunning) return null;
   return <div className="flex flex-col gap-2">
-    {status?.running ? (
+    {showRunning ? (
       <Alert role="status" aria-label={t("display.assets.preparing")}>
         <Loader2 className="size-4 animate-spin" aria-hidden />
         <AlertDescription>{t("display.assets.preparing")}</AlertDescription>

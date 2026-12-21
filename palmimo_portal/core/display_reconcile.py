@@ -25,6 +25,7 @@ from palmimo_portal.ports import (
     AppsState,
     AppsStateFileState,
     DisplayAssetsStatus,
+    DisplayBusyError,
     DisplayFirmwareNeed,
     DisplayToolError,
     InvalidManifestSourceError,
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("palmimo_portal")
 _LOCK_RETRY_SECONDS = 5.0
 _TRUSTED_LEDGER = {AppsStateFileState.PRESENT, AppsStateFileState.ABSENT}
-Fingerprint = tuple[float | None, str | None, str | None, str | None]
+Fingerprint = tuple[float | None, str | None, str | None, str | None, tuple[int, int, int] | None]
 FailureKind = Literal["conversion", "missing", "capacity"]
 
 
@@ -52,6 +53,7 @@ class DisplayReconcileState:
 
 
 _PENDING = DisplayReconcileState("pending")
+_VERIFICATION_FAILED = DisplayReconcileState("pending", "verification_failed")
 _VERIFIED = DisplayReconcileState("verified")
 
 
@@ -62,6 +64,7 @@ class _Entry:
     failure: tuple[Fingerprint, DisplayReconcileState] | None = None
     due: float | None = 0.0
     delay: float = 60.0
+    transient_failures: int = 0
 
 
 @dataclass(frozen=True)
@@ -76,8 +79,23 @@ class _Work:
         return bool(self.record and self.record.manifest and self.record.manifest.get("assets"))
 
 
-def _fingerprint(record: AppRecord, stored: AppAssetsStatus | None) -> Fingerprint:
-    return record.installed_at, record.source.commit, record.display_assets_digest, stored.digest if stored else None
+def _fingerprint(
+    record: AppRecord,
+    stored: AppAssetsStatus | None,
+    status: DisplayAssetsStatus,
+    kind: FailureKind | None,
+) -> Fingerprint:
+    capacity = None
+    if kind == "capacity":
+        sizes = [(asset.bytes + 4095) // 4096 * 4096 for asset in status.standard]
+        capacity = (status.capacity, sum(sizes), max(sizes, default=0))
+    return (
+        record.installed_at,
+        record.source.commit,
+        record.display_assets_digest,
+        stored.digest if stored else None,
+        capacity,
+    )
 
 
 class DisplayReconciler:
@@ -99,11 +117,16 @@ class DisplayReconciler:
         self._discovery_delay = 60.0
         self._was_available: bool | None = None
         self._running = 0
+        self._running_since = 0.0
 
     @property
     def running(self) -> bool:
         with self._lock:
             return self._running > 0
+
+    def running_for(self, seconds: float) -> bool:
+        with self._lock:
+            return self._running > 0 and self._monotonic() - self._running_since >= seconds
 
     def state_of(self, app_id: str) -> DisplayReconcileState:
         with self._lock:
@@ -133,7 +156,7 @@ class DisplayReconciler:
             for app_id, entry in self._entries.items():
                 if entry.failure is not None and entry.failure[1].kind == "capacity":
                     self._generation += 1
-                    self._entries[app_id] = _Entry(self._generation)
+                    self._entries[app_id] = _Entry(self._generation, entry.failure[1])
 
     def begin_change(self, app_id: str) -> int:
         with self._lock:
@@ -158,7 +181,13 @@ class DisplayReconciler:
         if entry is None:
             self._entries[app_id] = _Entry(generation)
         elif entry.generation < generation:
-            result = entry.result if entry.result.state == "unfixable" else _PENDING
+            if (
+                entry.failure is None
+                and entry.result.state == "pending"
+                and (entry.due is not None and entry.due <= self._monotonic())
+            ):
+                return
+            result = _PENDING if entry.result.state == "verified" else entry.result
             self._entries[app_id] = replace(entry, generation=generation, result=result, due=0.0)
 
     def available(self, ctx: AppsJobContext) -> bool:
@@ -222,6 +251,8 @@ class DisplayReconciler:
             due = self._due(targets, now)
             if discovery is None and not due:
                 return
+            if self._running == 0:
+                self._running_since = now
             self._running += 1
         try:
             try:
@@ -229,11 +260,20 @@ class DisplayReconciler:
                     ledger, file_state = ctx.state.read_apps_state_with_status()
                     if file_state not in _TRUSTED_LEDGER:
                         return
+                    if discovery is not None:
+                        with self._lock:
+                            if discovery == self._discovery:
+                                for app_id in ledger.apps:
+                                    self._enqueue(app_id, discovery)
+                                due = self._due(targets, self._monotonic())
                     status = ctx.platform.display_assets_status()
                     snapshot = replace(status, apps=status.apps.copy())
                     work = self._observe(ledger, snapshot, targets, discovery)
             except (AppsLockTimeoutError, RunLockTimeoutError):
                 self._defer_scan(due, discovery, contention=True)
+                return
+            except DisplayBusyError:
+                self._defer_scan(due, discovery, contention=True, busy=True)
                 return
             except Exception as error:
                 logger.warning("display reconciliation status failed: %s", mask_authorization_lines(str(error)))
@@ -261,8 +301,11 @@ class DisplayReconciler:
                 stored = status.apps.get(app_id)
                 if record is None and stored is None:
                     del self._entries[app_id]
-                elif entry.failure is not None and (record is None or entry.failure[0] != _fingerprint(record, stored)):
-                    self._entries[app_id] = _Entry(entry.generation, due=now)
+                elif entry.failure is not None:
+                    fingerprint, failure = entry.failure
+                    if record is None or fingerprint != _fingerprint(record, stored, status, failure.kind):
+                        result = failure if record is not None and failure.kind == "capacity" else _PENDING
+                        self._entries[app_id] = _Entry(entry.generation, result, due=now)
 
             work = []
             due = self._due(targets, now)
@@ -294,9 +337,11 @@ class DisplayReconciler:
             and record.display_assets_digest == stored.digest
         )
 
-    def _defer_scan(self, due: dict[str, _Entry], discovery: int | None, *, contention: bool) -> None:
+    def _defer_scan(
+        self, due: dict[str, _Entry], discovery: int | None, *, contention: bool, busy: bool = False
+    ) -> None:
         for app_id, entry in due.items():
-            self._defer(app_id, entry, contention=contention)
+            self._defer(app_id, entry, contention=contention, busy=busy)
         with self._lock:
             if discovery is not None and discovery == self._discovery:
                 delay = _LOCK_RETRY_SECONDS if contention else self._discovery_delay
@@ -304,15 +349,20 @@ class DisplayReconciler:
                 if not contention:
                     self._discovery_delay = min(delay * 2, 900.0)
 
-    def _defer(self, app_id: str, entry: _Entry, *, contention: bool) -> None:
+    def _defer(self, app_id: str, entry: _Entry, *, contention: bool, busy: bool = False) -> None:
         with self._lock:
             if self._entries.get(app_id) is entry:
                 delay = _LOCK_RETRY_SECONDS if contention else entry.delay
+                failures = entry.transient_failures + int(busy or not contention)
+                result = _VERIFICATION_FAILED if failures >= 3 else _PENDING
+                if entry.failure is None and entry.result.kind == "capacity":
+                    result = entry.result
                 self._entries[app_id] = replace(
                     entry,
-                    result=_PENDING,
+                    result=result,
                     due=self._monotonic() + delay,
                     delay=entry.delay if contention else min(delay * 2, 900.0),
+                    transient_failures=failures,
                 )
 
     def _apply(self, ctx: AppsJobContext, item: _Work, snapshot: DisplayAssetsStatus, wait: bool) -> None:
@@ -359,14 +409,16 @@ class DisplayReconciler:
                             if not item.declared or error.short_by is None:
                                 raise
                             failure = DisplayReconcileState("unfixable", str(error), "capacity")
-                    self._complete(item, failure)
+                    self._complete(item, failure, status)
         except (AppsLockTimeoutError, RunLockTimeoutError):
             self._defer(app_id, entry, contention=True)
+        except DisplayBusyError:
+            self._defer(app_id, entry, contention=True, busy=True)
         except Exception as error:
             logger.warning("display reconciliation failed app=%s: %s", app_id, mask_authorization_lines(str(error)))
             self._defer(app_id, entry, contention=False)
 
-    def _complete(self, item: _Work, failure: DisplayReconcileState | None) -> None:
+    def _complete(self, item: _Work, failure: DisplayReconcileState | None, status: DisplayAssetsStatus) -> None:
         with self._lock:
             if self._entries.get(item.app_id) is not item.entry:
                 return
@@ -376,7 +428,10 @@ class DisplayReconciler:
                 self._entries[item.app_id] = _Entry(item.entry.generation, _VERIFIED, due=None)
             else:
                 self._entries[item.app_id] = _Entry(
-                    item.entry.generation, failure, (_fingerprint(item.record, item.stored), failure), due=None
+                    item.entry.generation,
+                    failure,
+                    (_fingerprint(item.record, item.stored, status, failure.kind), failure),
+                    due=None,
                 )
 
     def _store(self, ctx: AppsJobContext, item: _Work, directory: Path | None) -> None:
@@ -414,4 +469,6 @@ class DisplayReconciler:
         if not project.is_dir():
             raise MissingDisplayAssetError(["installed project is missing"])
         manifest = manifest_from_snapshot(record.manifest)
-        return prepare_display_assets(ctx, manifest, project, had_assets=True, on_step=lambda _: None, status=status)
+        return prepare_display_assets(
+            ctx, manifest, project, had_assets=True, on_step=lambda _: None, status=status, strict_environment=True
+        )

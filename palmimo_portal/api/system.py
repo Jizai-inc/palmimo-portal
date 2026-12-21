@@ -133,7 +133,7 @@ def _display_reconcile_for(request: Request, state: StateStore) -> DisplayReconc
     full_session = _has_full_session(request)
     reconciler = request.app.state.display_reconcile
     ctx = request.app.state.apps_job_context
-    running = reconciler.running
+    running = reconciler.running_for(0.5)
     failures = reconciler.failures()
     result = DisplayReconcileInfo(failed_apps=[] if full_session else None)
     if not (running or failures) or not reconciler.available(ctx):

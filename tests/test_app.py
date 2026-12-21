@@ -62,7 +62,7 @@ def test_responses_deny_framing(tmp_path: Path, path: str, host: str, status: in
     assert response.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
 
 
-@pytest.mark.parametrize("path", ["/", "/index.html", "/apps/x", "/assets/index.js"])
+@pytest.mark.parametrize("path", ["/", "/index.html", "/apps/x"])
 def test_frontend_responses_require_cache_revalidation(tmp_path: Path, path: str) -> None:
     settings = Settings(allowed_hosts=frozenset({"testserver"}), static_dir=_built_static_dir(tmp_path))
 

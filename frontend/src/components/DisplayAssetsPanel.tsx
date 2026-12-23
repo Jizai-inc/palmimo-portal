@@ -25,7 +25,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { appText } from "@/lib/appText";
-import { DISPLAY_ASSET_GROUPS, displayAssetGroup } from "@/lib/displayAssetGroup";
+import { DISPLAY_ASSET_GROUPS, type DisplayAssetGroup, displayAssetGroup } from "@/lib/displayAssetGroup";
 import { displayAssetName } from "@/lib/displayAssetName";
 import { formatBytes } from "@/lib/formatBytes";
 
@@ -104,6 +104,11 @@ export function DisplayAssetsPanel() {
   const description = dialog?.mode === "reset" ? t("settings.display.resetDescription")
     : dialog?.mode === "delete-orphan" ? t("settings.display.deleteDescription")
     : asset ? describe(asset) : "";
+  const groupText: Record<DisplayAssetGroup, { title: string; description: string }> = {
+    feelings: { title: t("settings.display.groups.feelings.title"), description: t("settings.display.groups.feelings.description") },
+    answers: { title: t("settings.display.groups.answers.title"), description: t("settings.display.groups.answers.description") },
+    system: { title: t("settings.display.groups.system.title"), description: t("settings.display.groups.system.description") },
+  };
 
   return (
     <div className="flex flex-col gap-8">
@@ -118,7 +123,7 @@ export function DisplayAssetsPanel() {
         {DISPLAY_ASSET_GROUPS.map((group) => {
           const faces = list.data.standard.filter((face) => displayAssetGroup(face.name) === group);
           return faces.length > 0 && <section key={group} className="flex flex-col gap-3">
-            <SectionHeader title={t(`settings.display.groups.${group}.title`)} description={t(`settings.display.groups.${group}.description`)} />
+            <SectionHeader title={groupText[group].title} description={groupText[group].description} />
             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 lg:gap-4">
               {faces.map((face) => {
                 const faceName = displayAssetName(t, face.name);
@@ -130,7 +135,7 @@ export function DisplayAssetsPanel() {
                     <p className="text-muted-foreground [overflow-wrap:anywhere]">{describe(face)}</p>
                     <button
                       type="button"
-                      aria-label={t(face.overridden ? "settings.display.changeFace" : "settings.display.replaceFace", { name: faceName })}
+                      aria-label={face.overridden ? t("settings.display.changeFace", { name: faceName }) : t("settings.display.replaceFace", { name: faceName })}
                       onClick={() => show({ mode: "choose", asset: face })}
                       className="mt-auto w-fit cursor-pointer pt-1 font-medium underline underline-offset-2 outline-none after:absolute after:inset-0"
                     >

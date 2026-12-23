@@ -1,8 +1,7 @@
-import { AppOfficialBadge } from "@/components/AppOfficialBadge";
 import { refreshAppQueries } from "@/lib/refreshAppQueries";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Info, Loader2, Package } from "lucide-react";
+import { Info, Package } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -17,12 +16,16 @@ import type { AppSummary, PalmimoPortalApiAppsResetResponse } from "@/api/genera
 import { getGetStatusApiV1SystemStatusGetQueryKey } from "@/api/generated/system/system";
 import { PortalApiError } from "@/api/client";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
-import { AppIdLabel, appIdNamePart } from "@/components/AppIdLabel";
+import { appIdNamePart } from "@/components/AppIdLabel";
+import { AppMetaLine } from "@/components/AppMetaLine";
+import { AppFailedNotice, AppNotice, AppUpdateNotice } from "@/components/AppNotice";
+import { AppStatus } from "@/components/AppStatus";
 import { AppTitle } from "@/components/AppTitle";
 import { AppStartDialogs } from "@/components/AppStartDialogs";
 import { DisplayFirmwareAlert } from "@/components/DisplayFirmwareAlert";
 import { useAppStart } from "@/lib/useAppStart";
 import { AppJobDialog } from "@/components/AppJobDialog";
+import { OpenAppButton } from "@/components/OpenAppButton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -33,11 +36,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { supportsAppData } from "@/lib/appData";
-import { appStatusLabel, appStatusTone, isAppJobStatus, isAppStatusBusy, shouldPollAppStatus } from "@/lib/appStatus";
-import { formatSourceSummary } from "@/lib/appSourceSummary";
+import { isAppJobStatus, isAppProcessActive, shouldPollAppStatus } from "@/lib/appStatus";
 import { usePlatformUpdate } from "@/lib/usePlatformUpdate";
 
 /** Poll cadence while any app is mid-transition (design doc 3.7) or running (see `shouldPollAppStatus`). */
@@ -83,6 +84,9 @@ export function AppsListPanel() {
 
   const ready = platform?.ready ?? true;
   const apps = data?.apps ?? [];
+  const activeApp = apps.find((app) => isAppProcessActive(app.status));
+  const orderedApps = activeApp ? [activeApp, ...apps.filter((app) => app !== activeApp)] : apps;
+  const oneAppHint = activeApp ? t("apps.oneAppHint", { name: activeApp.label ?? appIdNamePart(activeApp.id) }) : undefined;
   const jobInProgress = apps.some((app) => isAppJobStatus(app.status));
   const ledgerRecovery =
     error instanceof PortalApiError && (error.code === "ledger_legacy" || error.code === "platform_state_corrupt")
@@ -149,33 +153,37 @@ export function AppsListPanel() {
           </Button>
         </div>
       ) : (
-        <ul className="flex flex-col gap-2">
-          {apps.map((app) => (
-            <AppRow
-              key={app.id}
-              app={app}
-              isDefault={data?.default_app === app.id}
-              disabledForPlatform={!ready}
-              disabledForJob={jobInProgress || startApp.isPending}
-              onStart={() => startApp.request(app)}
-              onStop={() => stopApp.mutate({ name: app.id })}
-              onRepair={() =>
-                app.source.type === "git"
-                  ? repairApp.mutate({ name: app.id }, { onSuccess: (data) => setRepairJob({ jobId: data.job.id, name: app.name }) })
-                  : undefined
-              }
-              startPending={startApp.isPending && startApp.variables?.name === app.id}
-              stopPending={stopApp.isPending && stopApp.variables?.name === app.id}
-              rowError={
-                startApp.variables?.name === app.id
-                  ? startApp.error
-                  : stopApp.variables?.name === app.id
-                    ? stopApp.error
+        <>
+          {oneAppHint ? <p className="text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{oneAppHint}</p> : null}
+          <ul className="flex flex-col gap-2">
+            {orderedApps.map((app) => (
+              <AppRow
+                key={app.id}
+                app={app}
+                isDefault={data?.default_app === app.id}
+                disabledForPlatform={!ready}
+                disabledForJob={jobInProgress || startApp.isPending}
+                activeAppHint={oneAppHint}
+                onStart={() => startApp.request(app)}
+                onStop={() => stopApp.mutate({ name: app.id })}
+                onRepair={() =>
+                  app.source.type === "git"
+                    ? repairApp.mutate({ name: app.id }, { onSuccess: (data) => setRepairJob({ jobId: data.job.id, name: app.name }) })
                     : undefined
-              }
-            />
-          ))}
-        </ul>
+                }
+                startPending={startApp.isPending && startApp.variables?.name === app.id}
+                stopPending={stopApp.isPending && stopApp.variables?.name === app.id}
+                rowError={
+                  startApp.variables?.name === app.id
+                    ? startApp.error
+                    : stopApp.variables?.name === app.id
+                      ? stopApp.error
+                      : undefined
+                }
+              />
+            ))}
+          </ul>
+        </>
       )}
 
       <AppStartDialogs start={startApp} />
@@ -231,6 +239,7 @@ function AppRow({
   isDefault,
   disabledForPlatform,
   disabledForJob,
+  activeAppHint,
   onStart,
   onStop,
   onRepair,
@@ -242,6 +251,7 @@ function AppRow({
   isDefault: boolean;
   disabledForPlatform: boolean;
   disabledForJob: boolean;
+  activeAppHint: string | undefined;
   onStart: () => void;
   onStop: () => void;
   onRepair: () => void;
@@ -250,65 +260,57 @@ function AppRow({
   rowError: unknown;
 }) {
   const { t } = useTranslation();
-  const tone = appStatusTone(app.status);
-  const busy = isAppStatusBusy(app.status);
+  const canStart = app.status === "stopped" || app.status === "failed";
   const needsRepair = app.status === "needs_repair" || app.status === "broken";
   const startDisabledTitle = disabledForPlatform
     ? t("apps.platformActionDisabledTooltip")
     : disabledForJob
       ? t("apps.jobInProgressDisabledTooltip")
-      : undefined;
+      : activeAppHint;
 
   return (
-    <li className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 md:flex-row md:items-center md:gap-4">
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+    <li className="relative flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-border-strong hover:bg-secondary/50 md:flex-row md:items-center md:gap-4">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted" aria-hidden>
         <Package className="size-5" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link to="/apps/$id" params={{ id: app.id }} className="min-w-0 truncate hover:underline">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Link
+            to="/apps/$id"
+            params={{ id: app.id }}
+            className="min-w-0 truncate outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          >
             <AppTitle app={app} />
           </Link>
-          <Badge
-            variant={tone === "green" ? "default" : tone === "red" ? "destructive" : tone === "muted" ? "secondary" : "outline"}
-            className="flex items-center gap-1"
-          >
-            {busy ? <Loader2 className="size-3 animate-spin" /> : null}
-            {appStatusLabel(t, app.status, app.exit_code)}
-          </Badge>
-          <AppOfficialBadge official={app.source.official} publicAppId={app.source.public_app_id} />
-          {isDefault ? <Badge variant="outline">{t("apps.defaultBadge")}</Badge> : null}
-          {app.missing_env && app.missing_env.length > 0 ? (
-            <Link to="/apps/$id" params={{ id: app.id }}>
-              <Badge variant="destructive">{t("apps.missingKeysBadge")}</Badge>
-            </Link>
-          ) : null}
-          {app.public_app_available === false ? <Badge variant="outline">{app.source.legacy_official === "retired" ? t("apps.officialRetired") : t("apps.publicAppUnavailable")}</Badge> : null}
-          {app.public_app_available !== false && app.update_available ? <Badge variant="outline">{t("apps.updateAvailableChip")}</Badge> : null}
-          {app.credential_rejected ? <Badge variant="destructive">{t("apps.credentialRejectedBadge")}</Badge> : null}
+          <AppStatus status={app.status} />
         </div>
-        {app.label ? <AppIdLabel id={app.id} className="truncate font-mono text-xs" /> : null}
-        {app.name !== appIdNamePart(app.id) ? <p className="truncate text-xs text-muted-foreground">{app.name}</p> : null}
-        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{formatSourceSummary(app.source)}</p>
+        <AppMetaLine app={app} isDefault={isDefault} />
+        <AppFailedNotice app={app} />
+        {app.missing_env && app.missing_env.length > 0 ? (
+          <AppNotice tone="danger" action={<Link to="/apps/$id" params={{ id: app.id }}>{t("apps.addKey")}</Link>}>
+            {t("apps.missingKeysBadge")}
+          </AppNotice>
+        ) : null}
+        {app.credential_rejected ? <AppNotice tone="danger">{t("apps.credentialRejectedBadge")}</AppNotice> : null}
+        {app.public_app_available === false ? (
+          <AppNotice tone="muted">
+            {app.source.legacy_official === "retired" ? t("apps.officialRetired") : t("apps.publicAppUnavailable")}
+          </AppNotice>
+        ) : null}
+        <AppUpdateNotice app={app} />
         <DisplayFirmwareAlert firmware={app.display_firmware_managed ? app.display_firmware : null} />
         <ApiErrorAlert error={rowError} />
       </div>
-      <div className="flex shrink-0 flex-wrap gap-2" title={startDisabledTitle}>
+      <div className="relative z-10 flex shrink-0 flex-wrap gap-2" title={canStart ? startDisabledTitle : undefined}>
         {app.status === "running" ? (
           <>
-            {app.url ? (
-              <Button variant="outline" asChild>
-                <a href={app.url} target="_blank" rel="noreferrer">
-                  {t("apps.openButton")}
-                </a>
-              </Button>
-            ) : null}
+            {app.url ? <OpenAppButton url={app.url} /> : null}
             <Button variant="outline" onClick={onStop} disabled={stopPending}>
               {t("apps.stopButton")}
             </Button>
           </>
-        ) : app.status === "stopped" || app.status === "failed" ? (
-          <Button onClick={onStart} disabled={startPending || disabledForPlatform || disabledForJob}>
+        ) : canStart ? (
+          <Button variant="outline" onClick={onStart} disabled={startPending || disabledForPlatform || disabledForJob || activeAppHint !== undefined}>
             {t("apps.startButton")}
           </Button>
         ) : needsRepair ? (

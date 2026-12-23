@@ -1,21 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { formatSourceSummary } from "@/lib/appSourceSummary";
+import i18n from "@/i18n";
+import { appSourceLabel } from "@/lib/appSourceSummary";
 
-describe("formatSourceSummary", () => {
-  it("summarizes a git source as owner/repo, subdir, and ref", () => {
-    expect(
-      formatSourceSummary({ type: "git", url: "https://github.com/alice/teleop", subdir: "examples/teleop", ref: "main" }),
-    ).toBe("git: alice/teleop (examples/teleop) @main");
-  });
-
-  it("omits the subdir segment when the source has none", () => {
-    expect(formatSourceSummary({ type: "git", url: "https://github.com/alice/teleop", subdir: null, ref: "main" })).toBe(
-      "git: alice/teleop @main",
-    );
-  });
-
-  it("summarizes a zip source as plain 'zip'", () => {
-    expect(formatSourceSummary({ type: "zip", url: null, subdir: null, ref: null })).toBe("zip");
+describe("appSourceLabel", () => {
+  it.each([
+    [{ type: "git", url: "https://github.com/alice/teleop.git" }, "From GitHub: alice/teleop"],
+    [{ type: "git", url: "https://gitlab.com/alice/teleop" }, "From alice/teleop"],
+    [{ type: "git", url: "not a url" }, "From not a url"],
+    [{ type: "zip", url: null }, "Uploaded as a ZIP"],
+  ] as const)("describes %o as %s", (source, expected) => {
+    expect(appSourceLabel(i18n.t.bind(i18n), source)).toBe(expected);
   });
 });

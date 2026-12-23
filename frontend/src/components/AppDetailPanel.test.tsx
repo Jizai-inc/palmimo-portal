@@ -92,6 +92,9 @@ function platformAt(installed_version: number) {
   });
 }
 
+const SHOW_DETAILS = "Show technical details";
+const AUTOSTART = "Start when Palmimo turns on";
+
 describe("AppDetailPanel", () => {
   // LogsSection always fetches on mount regardless of which behavior a test targets; give every
   // test a default empty response so only the logs-specific tests need to know its shape.
@@ -486,9 +489,9 @@ describe("AppDetailPanel", () => {
   });
 
   it.each([
-    ["Make default", null, { id: "palmimo.teleop" }],
-    ["Remove as default", "palmimo.teleop", { id: null }],
-  ])("%s sends PUT /apps/default", async (label, currentDefault, expectedBody) => {
+    ["on", null, { id: "palmimo.teleop" }],
+    ["off", "palmimo.teleop", { id: null }],
+  ])("switching autostart %s sends PUT /apps/default", async (_next, currentDefault, expectedBody) => {
     const user = userEvent.setup();
     let putBody: unknown;
     server.use(
@@ -502,20 +505,78 @@ describe("AppDetailPanel", () => {
     );
     renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
 
-    await user.click(await screen.findByRole("button", { name: label }));
+    const autostart = await screen.findByRole("switch", { name: AUTOSTART });
+    await waitFor(() => expect(autostart).toBeEnabled());
+    expect(autostart).toHaveAttribute("aria-checked", String(currentDefault !== null));
+    await user.click(autostart);
 
     await waitFor(() => expect(putBody).toEqual(expectedBody));
   });
 
-  it("disables Make default for a broken app", async () => {
+  it("names the app that currently starts when Palmimo turns on", async () => {
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(detail()),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+      getListAppsApiV1AppsGetMockHandler({ apps: [summary(), summary({ id: "alice.dance", label: "Living room" })], default_app: "alice.dance", autostart_conflict: [] }),
+    );
+    renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+    expect(await screen.findByText("Only one app can do this. Right now it is Living room.")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: AUTOSTART })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("hides Parameters when the app declares none", async () => {
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(detail({ params: {}, manifest: { devices: [], env: [], params: [] } })),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    );
+    renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+    await screen.findByRole("heading", { name: "Setup" });
+    expect(screen.queryByRole("heading", { name: "Parameters" })).not.toBeInTheDocument();
+  });
+
+  it("keeps technical details closed until asked for", async () => {
+    const user = userEvent.setup();
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(detail()),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+    );
+    renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+    const toggle = await screen.findByRole("button", { name: SHOW_DETAILS });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("abc123")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("abc123")).toBeInTheDocument();
+  });
+
+  it.each([[13, false], [14, true]])("on platform %i, says deleting removes saved data: %s", async (version, shown) => {
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(detail()),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+      getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler({ available: true, bytes: 36, files: 1, truncated: false, unreadable_dirs: 0 }),
+      platformAt(version),
+    );
+    renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+    await screen.findByText(shown ? "Open data" : i18n.t("appData.needsPlatform"));
+    expect(screen.queryAllByText("Deleting palmimo-teleop also deletes its saved data.")).toHaveLength(shown ? 1 : 0);
+  });
+
+  it("disables the autostart switch for a broken app", async () => {
     server.use(
       getGetAppApiV1AppsNameGetMockHandler(detail({ broken_reason: "venv_missing" })),
       getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
       getListAppsApiV1AppsGetMockHandler({ apps: [summary()], default_app: null, autostart_conflict: [] }),
     );
-    renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+    const { queryClient } = renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Make default" })).toBeDisabled());
+    await screen.findByText("Only one app can do this.");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.getByRole("switch", { name: AUTOSTART })).toBeDisabled();
   });
 
   it("warns about a required key the server reports missing even when a binding is saved", async () => {
@@ -771,6 +832,7 @@ describe("AppDetailPanel", () => {
     );
     renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
 
+    await user.click(await screen.findByRole("button", { name: SHOW_DETAILS }));
     await user.click(await screen.findByRole("button", { name: "Check for updates" }));
     await user.click(await screen.findByRole("button", { name: "Update" }));
 
@@ -992,7 +1054,7 @@ it.each(["tag", "branch"])("does not allow ref edits for an official public %s a
   const record = detail({ source: { ...detail().source, public_app_id: "public-id", official: true, ref_kind: kind } });
   server.use(getGetAppApiV1AppsNameGetMockHandler(record), getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }), getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }));
   renderWithRouter(<AppDetailPanel id={record.id} />);
-  await screen.findByText(record.description);
+  await userEvent.click(await screen.findByRole("button", { name: SHOW_DETAILS }));
   expect(screen.queryByRole("button", { name: i18n.t("appDetail.sourceEditRefButton") })).not.toBeInTheDocument();
 });
 
@@ -1028,7 +1090,8 @@ it("warns that saving a community ref opts out of catalog updates", async () => 
   server.use(getGetAppApiV1AppsNameGetMockHandler(record), getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }), getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }));
   const user = userEvent.setup();
   renderWithRouter(<AppDetailPanel id={record.id} />);
-  await user.click(await screen.findByRole("button", { name: i18n.t("appDetail.sourceEditRefButton") }));
+  await user.click(await screen.findByRole("button", { name: SHOW_DETAILS }));
+  await user.click(screen.getByRole("button", { name: i18n.t("appDetail.sourceEditRefButton") }));
   expect(screen.getByRole("note")).toHaveTextContent(i18n.t("appDetail.publicRefOptOut"));
 });
 
@@ -1083,7 +1146,8 @@ it("explains that unknown public catalog state prevents ref editing", async () =
   const record = detail({ source: { ...detail().source, public_app_id: "public-id", official: null }, update_available: null, public_app_available: null });
   server.use(getGetAppApiV1AppsNameGetMockHandler(record), getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }), getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }));
   renderWithRouter(<AppDetailPanel id={record.id} />);
-  expect(await screen.findByRole("note")).toHaveTextContent(i18n.t("appDetail.sourceCatalogUnknown"));
+  await userEvent.click(await screen.findByRole("button", { name: SHOW_DETAILS }));
+  expect(screen.getByRole("note")).toHaveTextContent(i18n.t("appDetail.sourceCatalogUnknown"));
   expect(screen.queryByText(i18n.t("appDetail.sourceOfficialTagManaged"))).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: i18n.t("appDetail.sourceEditRefButton") })).not.toBeInTheDocument();
 });
@@ -1097,6 +1161,7 @@ it.each(["stopped", "broken", "needs_repair"] as const)("offers retired official
   }));
   renderWithRouter(<AppDetailPanel id={record.id} />);
   expect(await screen.findByRole("status")).toHaveTextContent(i18n.t("apps.officialRetired"));
+  await userEvent.click(screen.getByRole("button", { name: SHOW_DETAILS }));
   expect(screen.getByText(i18n.t("appAdd.catalogOfficialBadge"))).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: i18n.t("appDetail.updateButton") })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: i18n.t("appDetail.checkForUpdatesButton") })).not.toBeInTheDocument();

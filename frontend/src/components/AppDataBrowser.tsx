@@ -33,11 +33,11 @@ export function AppDataBrowser({ id, onMissing, openDataLinkRef }: {
   if (!usage.data) return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
 
   return (
-    <>
+    <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-muted-foreground">{formatAppDataUsage(t, i18n.language, usage.data)}</p>
-      <Button size="sm" className="w-fit" asChild>
+      <Button variant="outline" size="sm" asChild>
         <Link ref={openDataLinkRef} to="/apps/$id" params={{ id }} search={{ data: "" }} state={{ appDataOpenedFrom: id }} resetScroll={false}>{t("appData.open")}</Link>
       </Button>
-    </>
+    </div>
   );
 }

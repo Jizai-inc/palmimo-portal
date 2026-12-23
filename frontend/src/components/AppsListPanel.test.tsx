@@ -83,18 +83,19 @@ describe("AppsListPanel", () => {
     }
   });
 
-  it("shows an Open button only when a running app has a url", async () => {
+  it("opens a running app from its button without showing the url", async () => {
     server.use(
       getListAppsApiV1AppsGetMockHandler({ apps: [app({ status: "running", url: "http://palmimo.local:8765" })] }),
       getGetPlatformApiV1PlatformGetMockHandler(READY_PLATFORM),
     );
     renderWithRouter(<AppsListPanel />);
 
-    const openLink = await screen.findByRole("link", { name: "Open" });
+    const openLink = await screen.findByRole("link", { name: "Open app" });
     expect(openLink).toHaveAttribute("href", "http://palmimo.local:8765");
+    expect(screen.queryByText("http://palmimo.local:8765")).not.toBeInTheDocument();
   });
 
-  it("shows the Default and update-available badges", async () => {
+  it("marks the default app and links an available update to the app page", async () => {
     server.use(
       getListAppsApiV1AppsGetMockHandler({ apps: [app({ update_available: true })], default_app: "zip.palmimo-teleop", autostart_conflict: [] }),
       getGetPlatformApiV1PlatformGetMockHandler(READY_PLATFORM),
@@ -102,18 +103,31 @@ describe("AppsListPanel", () => {
     renderWithRouter(<AppsListPanel />);
 
     await screen.findByText("palmimo-teleop");
-    expect(screen.getByText("Default")).toBeInTheDocument();
+    expect(screen.getByText("Starts when Palmimo turns on")).toBeInTheDocument();
     expect(screen.getByText("Update available")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update" })).toHaveAttribute("href", "/apps/zip.palmimo-teleop#about");
   });
 
-  it("links a Needs API key badge to the app page when a required key is missing", async () => {
+  it("links a failed app to its logs", async () => {
+    server.use(
+      getListAppsApiV1AppsGetMockHandler({ apps: [app({ status: "failed", exit_code: 1 })] }),
+      getGetPlatformApiV1PlatformGetMockHandler(READY_PLATFORM),
+    );
+    renderWithRouter(<AppsListPanel />);
+
+    expect(await screen.findByText("Stopped because of an error (exit code 1)")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View logs" })).toHaveAttribute("href", "/apps/zip.palmimo-teleop/logs");
+  });
+
+  it("links to the app page to add a key when a required key is missing", async () => {
     server.use(
       getListAppsApiV1AppsGetMockHandler({ apps: [app({ missing_env: ["API_KEY"] })], default_app: null, autostart_conflict: [] }),
       getGetPlatformApiV1PlatformGetMockHandler(READY_PLATFORM),
     );
     renderWithRouter(<AppsListPanel />);
 
-    expect(await screen.findByRole("link", { name: "Needs API key" })).toHaveAttribute("href", "/apps/zip.palmimo-teleop");
+    expect(await screen.findByText("Needs an API key before it can start")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add key" })).toHaveAttribute("href", "/apps/zip.palmimo-teleop");
   });
 
   // credential was rejected (e.g. revoked token) and needs re-registering before it can update.
@@ -160,10 +174,10 @@ describe("AppsListPanel", () => {
     const officialRow = rows.find((row) => row && within(row).queryByRole("link", { name: /palmimo\.teleop/ }));
     expect(officialRow && within(officialRow).getByRole("link", { name: /palmimo\.teleop/ })).toBeInTheDocument();
     expect(officialRow && within(officialRow).getByText("Official")).toBeInTheDocument();
-    expect(officialRow && within(officialRow).getByText(/github.com\/Jizai-inc\/palmimo-devkit|Jizai-inc\/palmimo-devkit/)).toBeInTheDocument();
 
     const forkRow = rows.find((row) => row !== officialRow);
     expect(forkRow && within(forkRow).getByRole("link", { name: /alice\.teleop/ })).toBeInTheDocument();
+    expect(forkRow && within(forkRow).getByText("From GitHub: alice/teleop")).toBeInTheDocument();
     expect(forkRow && within(forkRow).queryByText("Official")).not.toBeInTheDocument();
   });
 

@@ -28,7 +28,8 @@
     "togglePasswordVisibility": "パスワードの表示・非表示を切り替え",
     "learnMore": "詳しく見る",
     "edit": "編集",
-    "elapsed": "経過時間 {{time}}"
+    "elapsed": "経過時間 {{time}}",
+    "notifications": "通知"
   },
   "nav": {
     "primaryNavigation": "メインナビゲーション",
@@ -597,7 +598,12 @@
       "stepAssets": "顔アセットを転送中",
       "stepLaunch": "起動中"
     },
-    "jobLargeAppHint": "大きなアプリは 10 分ほどかかることがあります。"
+    "jobLargeAppHint": "大きなアプリは 10 分ほどかかることがあります。",
+    "installToastDone": "{{name}} をインストールしました",
+    "installToastFailed": "{{name}} をインストールできませんでした",
+    "installToastWarning": "{{name}} をインストールしましたが、確認が必要です",
+    "installToastOpen": "アプリを見る",
+    "installToastDetails": "詳細を見る"
   },
   "appAdd": {
     "findMoreApps": "もっとアプリを見つける",
@@ -607,7 +613,7 @@
     "tabCatalog": "アプリ一覧",
     "tabGithub": "GitHub URL",
     "tabZip": "Zip",
-    "catalogEmptyState": "この種類のアプリは現在ありません。",
+    "catalogEmptyState": "アプリは現在ありません。",
     "catalogStaleBanner": "最新のカタログを取得できなかったため、前回取得した内容を表示しています。",
     "catalogStaleReasonOffline": "最新のカタログを取得できなかったため、前回取得した内容を表示しています（この端末はオフラインのようです）。",
     "catalogStaleReasonClockUnsynced": "最新のカタログを取得できなかったため、前回取得した内容を表示しています（この端末の時計がまだ同期されていません）。",
@@ -620,13 +626,8 @@
     "catalogShowMore": "もっと見る（残り {{count}} 件）",
     "catalogTagsLabel": "タグで絞り込み",
     "catalogThumbnail": "{{name}}のサムネイル",
-    "catalogFilterLabel": "アプリの一覧",
-    "catalogPublicOption": "コミュニティ",
-    "communityNotice": "公式アプリではありません。Jizai は中身を確認していません。",
     "catalogLastFetched": "最終取得:",
     "catalogNeverFetched": "アプリの一覧をまだ取得できていません。",
-    "publicWarning": "{{namespace}} が公開したアプリです。Jizai は内容を確認していません。公開者と取得元を信頼できる場合にのみインストールしてください。",
-    "publicSourceLink": "取得元のリポジトリを見る",
     "publicPageLink": "Palmimo Apps で見る",
     "openInstalledButton": "インストール済みのアプリを開く",
     "installedBadge": "インストール済み",

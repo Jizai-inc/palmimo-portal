@@ -20,6 +20,7 @@ import { getGetPlatformApiV1PlatformGetMockHandler } from "@/api/generated/platf
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
 import type { AppDetailResponse, AppSummary } from "@/api/generated/models";
 import { AppDetailPanel } from "@/components/AppDetailPanel";
+import { Toaster } from "@/components/ui/toaster";
 import { renderWithRouter } from "@/test/render";
 import { chooseOption, selectedOptionIndex } from "@/test/select";
 import { startJob } from "@/test/startJob";
@@ -356,6 +357,23 @@ describe("AppDetailPanel", () => {
     await user.click(screen.getByRole("button", { name: "Save parameters" }));
 
     await waitFor(() => expect(putBody).toEqual({ params: expected }));
+  });
+
+  it.each([
+    ["bindings", "Save bindings", "Bindings saved"],
+    ["params", "Save parameters", "Parameters saved"],
+  ])("confirms saved %s with a toast", async (path, button, message) => {
+    const user = userEvent.setup();
+    server.use(
+      getGetAppApiV1AppsNameGetMockHandler(detail()),
+      getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+      http.put(`*/api/v1/apps/palmimo.teleop/${path}`, () => HttpResponse.json(detail())),
+    );
+    renderWithRouter(<><AppDetailPanel id="palmimo.teleop" /><Toaster /></>);
+
+    await user.click(await screen.findByRole("button", { name: button }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
   it("renames the app and shows the new label with the id beneath it", async () => {

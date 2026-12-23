@@ -29,6 +29,7 @@ import type { GitInstallSource, InstallSource } from "@/lib/appInstall";
 import { installApp, previewApp } from "@/lib/appInstall";
 import { isValidAppNamePart } from "@/lib/appNamePart";
 import { appText } from "@/lib/appText";
+import { watchInstall } from "@/lib/backgroundInstalls";
 import { formatLocalTimestamp } from "@/lib/formatTimestamp";
 import { refreshAppQueries } from "@/lib/refreshAppQueries";
 import { deviceLabel } from "@/lib/deviceLabel";
@@ -111,6 +112,7 @@ export function AddAppPanel({
         jobId={installJob?.jobId ?? null}
         title={t("appAdd.installingTitle", { name: installJob?.name ?? "" })}
         onClose={finishInstall}
+        onCloseRunning={() => installJob && watchInstall(installJob)}
         onDone={handleJobDone}
       />
     </div>
@@ -325,10 +327,6 @@ function InstallFlow({
   );
 }
 
-function catalogAppTitle(app: PublicCatalogAppInfo): string {
-  return app.public.official ? app.name : `${app.public.namespace}/${app.name}`;
-}
-
 function tagKey(tag: string): string {
   return tag.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
@@ -337,7 +335,7 @@ function CatalogThumbnail({ app }: { app: PublicCatalogAppInfo }) {
   const { t } = useTranslation();
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const thumbnail = app.thumbnail;
-  const label = t("appAdd.catalogThumbnail", { name: catalogAppTitle(app) });
+  const label = t("appAdd.catalogThumbnail", { name: app.name });
   return <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-card text-muted-foreground">
     {thumbnail && "emoji" in thumbnail ? <span role="img" aria-label={label} className="text-4xl">{thumbnail.emoji}</span>
       : thumbnail && "image_url" in thumbnail && thumbnail.image_url !== failedUrl ? <img src={thumbnail.image_url} alt={label} loading="lazy" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailedUrl(thumbnail.image_url)} />
@@ -349,7 +347,6 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { data, error, isLoading } = useGetPublicCatalogApiV1CatalogPublicGet();
-  const [kind, setKind] = useState("official");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(CATALOG_PAGE_SIZE);
   const [tagsExpanded, setTagsExpanded] = useState(false);
@@ -357,7 +354,7 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
   const [installError, setInstallError] = useState<unknown>(null);
   const install = useInstallPublicApiV1AppsInstallPublicPost({ mutation: {
     onSuccess: (response) => {
-      const title = selected ? catalogAppTitle(selected) : "";
+      const title = selected?.name ?? "";
       setSelected(null);
       onInstalled(response.job.id, title);
     },
@@ -374,9 +371,9 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
     if (data) void queryClient.invalidateQueries({ queryKey: getListAppsApiV1AppsGetQueryKey() });
   }, [data, queryClient]);
   const catalog = error ? undefined : data;
-  const categoryApps = (catalog?.apps ?? []).filter((app) => app.public.official === (kind === "official"));
+  const officialApps = (catalog?.apps ?? []).filter((app) => app.public.official);
   const tagCounts = new Map<string, { key: string; label: string; count: number }>();
-  for (const app of categoryApps) {
+  for (const app of officialApps) {
     const seen = new Set<string>();
     for (const tag of app.tags ?? []) {
       const key = tagKey(tag);
@@ -390,7 +387,7 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
   const tags = [...tagCounts.values()].sort((a, b) => b.count - a.count);
   const activeTag = selectedTag !== null && tagCounts.has(selectedTag) ? selectedTag : null;
   const visibleTags = tags.filter((tag, index) => tagsExpanded || index < 12 || tag.key === activeTag);
-  const apps = categoryApps.filter((app) => activeTag === null || (app.tags ?? []).some((tag) => tagKey(tag) === activeTag));
+  const apps = officialApps.filter((app) => activeTag === null || (app.tags ?? []).some((tag) => tagKey(tag) === activeTag));
   const remainingCount = Math.max(0, apps.length - visibleCount);
 
   function selectTag(tag: string | null) {
@@ -400,19 +397,6 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="catalog-kind">{t("appAdd.catalogFilterLabel")}</Label>
-        <Select value={kind} onValueChange={(next) => { setKind(next); setSelectedTag(null); setVisibleCount(CATALOG_PAGE_SIZE); }}>
-          <SelectTrigger id="catalog-kind" className="w-fit">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="official">{t("appAdd.catalogOfficialBadge")}</SelectItem>
-            <SelectItem value="public">{t("appAdd.catalogPublicOption")}</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-      {kind === "public" ? <p className="text-sm text-destructive">{t("appAdd.communityNotice")}</p> : null}
       {tags.length > 0 ? <div role="group" aria-label={t("appAdd.catalogTagsLabel")} className="flex flex-wrap gap-2">
         <button type="button" aria-pressed={activeTag === null} onClick={() => selectTag(null)} className="rounded-md focus-visible:outline-2 focus-visible:outline-ring">
           <Badge variant={activeTag === null ? "default" : "outline"}>{t("appAdd.catalogAllTags")}</Badge>
@@ -450,9 +434,9 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
                   <CatalogThumbnail app={app} />
                   <div className="flex min-w-0 flex-col gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <h3 className="max-w-full font-semibold [overflow-wrap:anywhere]">{catalogAppTitle(app)}</h3>
+                      <h3 className="max-w-full font-semibold [overflow-wrap:anywhere]">{app.name}</h3>
                       {installed ? <Badge variant="outline">{t("appAdd.installedBadge")}</Badge> : null}
-                      {app.public.official ? <Badge>{t("appAdd.catalogOfficialBadge")}</Badge> : null}
+                      <Badge>{t("appAdd.catalogOfficialBadge")}</Badge>
                       {app.source.ref ? <Badge variant="outline" className="max-w-full whitespace-normal [overflow-wrap:anywhere]">{app.source.ref}</Badge> : null}
                     </div>
                     {(app.tags?.length ?? 0) > 0 ? <div className="flex flex-wrap gap-1">
@@ -475,13 +459,9 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
       </Button> : null}
       <AlertDialog open={selected !== null && !error} onOpenChange={(open) => { if (!open && !install.isPending) setSelected(null); }}>
         <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle>{selected ? catalogAppTitle(selected) : t("appAdd.confirmInstallTitle")}</AlertDialogTitle></AlertDialogHeader>
+          <AlertDialogHeader><AlertDialogTitle>{selected?.name ?? t("appAdd.confirmInstallTitle")}</AlertDialogTitle></AlertDialogHeader>
           {selected ? <>
             <CatalogAppDetails app={selected} />
-            {!selected.public.official ? <Alert><AlertDescription className="flex flex-col gap-2">
-              <p>{t("appAdd.publicWarning", { namespace: selected.public.namespace })}</p>
-              {isHttpUrl(selected.source.url) ? <a href={selected.source.url} target="_blank" rel="noreferrer" className="underline [overflow-wrap:anywhere]">{t("appAdd.publicSourceLink")}</a> : null}
-            </AlertDescription></Alert> : null}
             <InstallStorageNotice />
           </> : null}
           <AlertDialogFooter>

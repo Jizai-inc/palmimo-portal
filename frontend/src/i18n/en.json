@@ -28,7 +28,8 @@
     "togglePasswordVisibility": "Show or hide password",
     "learnMore": "Learn more",
     "edit": "Edit",
-    "elapsed": "Elapsed {{time}}"
+    "elapsed": "Elapsed {{time}}",
+    "notifications": "Notifications"
   },
   "nav": {
     "primaryNavigation": "Primary navigation",
@@ -597,7 +598,12 @@
       "stepAssets": "Transferring face assets",
       "stepLaunch": "Starting app"
     },
-    "jobLargeAppHint": "Large apps can take about 10 minutes."
+    "jobLargeAppHint": "Large apps can take about 10 minutes.",
+    "installToastDone": "{{name}} is installed",
+    "installToastFailed": "{{name}} could not be installed",
+    "installToastWarning": "{{name}} is installed, but needs follow-up",
+    "installToastOpen": "View app",
+    "installToastDetails": "Show details"
   },
   "appAdd": {
     "findMoreApps": "Find more apps",
@@ -607,7 +613,7 @@
     "tabCatalog": "App catalog",
     "tabGithub": "GitHub URL",
     "tabZip": "Zip",
-    "catalogEmptyState": "No apps are available in this category.",
+    "catalogEmptyState": "No apps are available.",
     "catalogStaleBanner": "Showing the last known catalog — could not refresh it just now.",
     "catalogStaleReasonOffline": "Showing the last known catalog — this device appears to be offline.",
     "catalogStaleReasonClockUnsynced": "Showing the last known catalog — this device's clock is not synchronized yet.",
@@ -620,13 +626,8 @@
     "catalogShowMore": "Show more ({{count}} remaining)",
     "catalogTagsLabel": "Filter by tag",
     "catalogThumbnail": "Thumbnail for {{name}}",
-    "catalogFilterLabel": "App catalog",
-    "catalogPublicOption": "Community",
-    "communityNotice": "These are community apps. Jizai has not reviewed their contents.",
     "catalogLastFetched": "Last fetched:",
     "catalogNeverFetched": "The app catalog has not been fetched yet.",
-    "publicWarning": "This app is published by {{namespace}}. Jizai has not reviewed its contents. Only install it if you trust the publisher and source.",
-    "publicSourceLink": "View source repository",
     "publicPageLink": "View on Palmimo Apps",
     "openInstalledButton": "Open installed app",
     "installedBadge": "Installed",

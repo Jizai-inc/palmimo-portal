@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useEffect, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { PortalApiError } from "@/api/client";
 import {
@@ -336,15 +337,13 @@ function BindingsSection({ app, onSaved }: { app: AppDetailResponse; onSaved: ()
   const { t, i18n } = useTranslation();
   const { data: secretsData } = useListSecretsApiV1SecretsGet();
   const [bindings, setBindings] = useState<Record<string, string>>(app.bindings);
-  const [justSaved, setJustSaved] = useState(false);
   useEffect(() => setBindings(app.bindings), [app.bindings]);
 
   const putBindings = usePutBindingsApiV1AppsNameBindingsPut({
     mutation: {
       onSuccess: () => {
         onSaved();
-        setJustSaved(true);
-        setTimeout(() => setJustSaved(false), 2000);
+        toast.success(t("appDetail.bindingsSaved"));
       },
     },
   });
@@ -400,10 +399,7 @@ function BindingsSection({ app, onSaved }: { app: AppDetailResponse; onSaved: ()
         })}
       </div>
       <ApiErrorAlert error={putBindings.error} />
-      <div className="flex items-center gap-2">
-        <Button className="w-fit" onClick={handleSave} disabled={putBindings.isPending}>{t("appDetail.bindingsSaveButton")}</Button>
-        {justSaved ? <p className="text-sm text-muted-foreground">{t("appDetail.bindingsSaved")}</p> : null}
-      </div>
+      <Button className="w-fit" onClick={handleSave} disabled={putBindings.isPending}>{t("appDetail.bindingsSaveButton")}</Button>
     </Section>
   );
 }
@@ -417,14 +413,12 @@ function BindingsSection({ app, onSaved }: { app: AppDetailResponse; onSaved: ()
 function ParamsSection({ app, onSaved }: { app: AppDetailResponse; onSaved: () => void }) {
   const { t, i18n } = useTranslation();
   const [values, setValues] = useState<Record<string, unknown>>(app.params);
-  const [justSaved, setJustSaved] = useState(false);
   useEffect(() => setValues(app.params), [app.params]);
   const putParams = usePutParamsApiV1AppsNameParamsPut({
     mutation: {
       onSuccess: () => {
         onSaved();
-        setJustSaved(true);
-        setTimeout(() => setJustSaved(false), 2000);
+        toast.success(t("appDetail.paramsSaved"));
       },
     },
   });
@@ -497,16 +491,13 @@ function ParamsSection({ app, onSaved }: { app: AppDetailResponse; onSaved: () =
       )}
       <ApiErrorAlert error={putParams.error} />
       {specs.length > 0 ? (
-        <div className="flex items-center gap-2">
-          <Button
-            className="w-fit"
-            onClick={() => putParams.mutate({ name: app.id, data: { params: values } })}
-            disabled={putParams.isPending}
-          >
-            {t("appDetail.paramsSaveButton")}
-          </Button>
-          {justSaved ? <p className="text-sm text-muted-foreground">{t("appDetail.paramsSaved")}</p> : null}
-        </div>
+        <Button
+          className="w-fit"
+          onClick={() => putParams.mutate({ name: app.id, data: { params: values } })}
+          disabled={putParams.isPending}
+        >
+          {t("appDetail.paramsSaveButton")}
+        </Button>
       ) : null}
     </Section>
   );

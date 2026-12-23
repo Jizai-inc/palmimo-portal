@@ -1,6 +1,12 @@
+const UNITS = [
+  ["GB", 1_000_000_000],
+  ["MB", 1_000_000],
+  ["KB", 1_000],
+] as const;
+
 export function formatBytes(bytes: number, locale: string): string {
-  const unit = bytes >= 1_000_000 ? "MB" : bytes >= 1_000 ? "KB" : "B";
-  const value = bytes / (unit === "MB" ? 1_000_000 : unit === "KB" ? 1_000 : 1);
+  const [unit, divisor] = UNITS.find(([, size]) => bytes >= size) ?? (["B", 1] as const);
+  const value = bytes / divisor;
   const formatted = value.toLocaleString(locale, {
     maximumFractionDigits: value < 10 && unit !== "B" ? 1 : 0,
   });

@@ -6,10 +6,11 @@ import { focusManager } from "@tanstack/react-query";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getGetAppDataUsageApiV1AppsIdDataUsageGetQueryKey } from "@/api/generated/apps/apps";
+import { getGetAppApiV1AppsNameGetQueryKey, getGetAppDataUsageApiV1AppsIdDataUsageGetQueryKey } from "@/api/generated/apps/apps";
 import {
   getGetAppApiV1AppsNameGetMockHandler,
   getGetAppDataUsageApiV1AppsIdDataUsageGetMockHandler,
+  getGetAppStorageApiV1AppsNameStorageGetMockHandler,
   getGetLogsApiV1AppsNameLogsGetMockHandler,
   getListAppsApiV1AppsGetMockHandler,
 } from "@/api/generated/apps/apps.msw";
@@ -98,7 +99,68 @@ describe("AppDetailPanel", () => {
       getGetLogsApiV1AppsNameLogsGetMockHandler({ entries: [], invocations: [], next_cursor: null }),
       http.get("*/api/v1/apps/jobs/start-1", () => HttpResponse.json(startJob)),
       platformAt(13),
+      getGetAppStorageApiV1AppsNameStorageGetMockHandler({ bytes: 3_300_000_000, incomplete: false }),
     );
+  });
+
+  describe("app size", () => {
+    beforeEach(() => {
+      server.use(
+        getGetAppApiV1AppsNameGetMockHandler(detail({ env: [] })),
+        getListAppsApiV1AppsGetMockHandler({ apps: [] }),
+        getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+      );
+    });
+
+    async function appSize() {
+      return (await screen.findByText("App size (excluding saved data)")).nextElementSibling;
+    }
+
+    it.each([
+      { incomplete: false, expected: "3.3 GB" },
+      { incomplete: true, expected: "At least 3.3 GB" },
+    ])("shows $expected when incomplete is $incomplete", async ({ incomplete, expected }) => {
+      server.use(getGetAppStorageApiV1AppsNameStorageGetMockHandler({ bytes: 3_300_000_000, incomplete }));
+      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+      const size = await appSize();
+      await waitFor(() => expect(size).toHaveTextContent(expected, { normalizeWhitespace: true }));
+      expect(size?.textContent).toBe(expected);
+    });
+
+    it("says it is calculating until the measurement arrives", async () => {
+      server.use(http.get("*/api/v1/apps/palmimo.teleop/storage", () => delay("infinite")));
+      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+      expect(await appSize()).toHaveTextContent("Calculating…");
+    });
+
+    it("keeps the page usable when the measurement fails", async () => {
+      server.use(http.get("*/api/v1/apps/palmimo.teleop/storage", () => HttpResponse.json({}, { status: 500 })));
+      renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+
+      const size = await appSize();
+      await waitFor(() => expect(size).toHaveTextContent("—"));
+      expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
+    });
+
+    it("waits for an update to finish, then measures the new files", async () => {
+      const measure = vi.fn(() => HttpResponse.json({ bytes: 1_000_000_000, incomplete: false }));
+      server.use(
+        getGetAppApiV1AppsNameGetMockHandler(detail({ env: [], status: "updating" })),
+        http.get("*/api/v1/apps/palmimo.teleop/storage", measure),
+      );
+      const { queryClient } = renderWithRouter(<AppDetailPanel id="palmimo.teleop" />);
+      const size = await appSize();
+      expect(measure).not.toHaveBeenCalled();
+
+      for (const [installed_at, calls] of [[1_700_000_000, 1], [1_700_000_500, 2]]) {
+        server.use(getGetAppApiV1AppsNameGetMockHandler(detail({ env: [], installed_at })));
+        await act(() => queryClient.invalidateQueries({ queryKey: getGetAppApiV1AppsNameGetQueryKey("palmimo.teleop") }));
+        await waitFor(() => expect(measure).toHaveBeenCalledTimes(calls));
+      }
+      await waitFor(() => expect(size).toHaveTextContent("1 GB"));
+    });
   });
 
   it.each(["pending", "error"] as const)("warns about possible app data loss when the platform query is %s", async (status) => {

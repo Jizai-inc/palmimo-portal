@@ -7,10 +7,8 @@ import { useGetPlatformApiV1PlatformGet } from "@/api/generated/platform/platfor
 import { useGetStatusApiV1SystemStatusGet } from "@/api/generated/system/system";
 import { useGetStatusApiV1WifiStatusGet } from "@/api/generated/wifi/wifi";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { formatFreeStorage, LOW_DISK_BYTES } from "@/lib/storage";
 import { cn } from "@/lib/utils";
-
-/** Below this, `dashboard.diskLowWarning` is shown (design doc 3.4's own 1 GB free-space gate). */
-const LOW_DISK_BYTES = 1_000_000_000;
 
 /**
  * Home's four status tiles plus the clock and disk warnings. Fetches its own data so it can be
@@ -105,7 +103,7 @@ function TileNote({ mono = false, children }: { mono?: boolean; children: React.
 
 /** Home's right-hand device facts. */
 export function DeviceInfoCard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data: systemStatus } = useGetStatusApiV1SystemStatusGet();
   return (
     <section aria-labelledby="home-device" className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 text-[13px]">
@@ -122,6 +120,10 @@ export function DeviceInfoCard() {
           <dd className={cn("truncate", !systemStatus?.device_id && "text-muted-foreground")}>
             {systemStatus ? (systemStatus.device_id ?? t("home.deviceIdUnassigned")) : "—"}
           </dd>
+        </div>
+        <div className="flex justify-between gap-3">
+          <dt className="text-muted-foreground">{t("storage.title")}</dt>
+          <dd className="truncate">{systemStatus ? formatFreeStorage(t, i18n.language, systemStatus) : "—"}</dd>
         </div>
       </dl>
     </section>

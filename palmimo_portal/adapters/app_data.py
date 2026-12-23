@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import errno
 import os
 import shutil
 import stat
@@ -10,6 +9,7 @@ from os import getuid
 from pathlib import Path
 from typing import BinaryIO, Literal
 
+from palmimo_portal.adapters.directory_usage import directory_usage, scan_directory
 from palmimo_portal.adapters.relative_files import descend_directory, directory_at, open_regular_file
 from palmimo_portal.core.os_group import apps_gid
 from palmimo_portal.core.relative_paths import display_filename
@@ -19,7 +19,6 @@ from palmimo_portal.settings import DEFAULT_APP_DATA_TRASH_DIR
 
 _MAX_ENTRIES = 1000
 _MAX_USAGE_ENTRIES = 10_000
-_MAX_USAGE_DEPTH = 64
 
 
 class DirectoryAppDataPort:
@@ -115,7 +114,7 @@ class DirectoryAppDataPort:
             with (
                 _app_directory(root, app_id) as app_dir,
                 descend_directory(app_dir, components) as directory,
-                _scan(directory) as entries,
+                scan_directory(directory) as entries,
             ):
                 for index, entry in enumerate(entries):
                     if index == _MAX_ENTRIES:
@@ -130,13 +129,7 @@ class DirectoryAppDataPort:
         return result, False
 
     def usage(self, root: Path, app_id: str) -> AppDataUsage:
-        try:
-            with _app_directory(root, app_id) as directory, _scan(directory) as entries:
-                return _usage(directory, entries)
-        except FileNotFoundError:
-            return AppDataUsage()
-        except PermissionError:
-            return AppDataUsage(unreadable_dirs=1)
+        return directory_usage([_app_directory(root, app_id)], max_entries=_MAX_USAGE_ENTRIES)
 
     def open_file(self, root: Path, app_id: str, path: str) -> tuple[BinaryIO, int]:
         components = path.split("/")
@@ -172,14 +165,6 @@ def _app_directory(root: Path, app_id: str) -> Iterator[int]:
         yield directory
 
 
-@contextmanager
-def _scan(directory: int) -> Iterator[Iterator[os.DirEntry[str]]]:
-    if not os.access(".", os.X_OK, dir_fd=directory):
-        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
-    with os.scandir(directory) as entries:
-        yield entries
-
-
 def _entry_info(directory: int, name: str) -> AppDataEntry:
     info = os.stat(name, dir_fd=directory, follow_symlinks=False)
     shown_name = display_filename(name)
@@ -196,50 +181,3 @@ def _entry_info(directory: int, name: str) -> AppDataEntry:
     access_mode = os.R_OK | os.X_OK if kind == "dir" else os.R_OK
     readable = browsable and os.access(name, access_mode, dir_fd=directory, follow_symlinks=False)
     return AppDataEntry(shown_name, kind, info.st_size, info.st_mtime, readable, browsable and name == shown_name)
-
-
-def _usage(root: int, entries: Iterator[os.DirEntry[str]]) -> AppDataUsage:
-    seen: set[tuple[int, int]] = set()
-    total = unreadable = count = files = 0
-    truncated = False
-    stack = [(root, entries, ExitStack())]
-    try:
-        while stack and count < _MAX_USAGE_ENTRIES:
-            directory, entries, resources = stack[-1]
-            entry = next(entries, None)
-            if entry is None:
-                resources.close()
-                stack.pop()
-                continue
-            count += 1
-            try:
-                info = os.stat(entry.name, dir_fd=directory, follow_symlinks=False)
-                inode = (info.st_dev, info.st_ino)
-                if inode not in seen:
-                    if stat.S_ISDIR(info.st_mode):
-                        if len(stack) > _MAX_USAGE_DEPTH:
-                            truncated = True
-                            continue
-                        with ExitStack() as child_resources:
-                            child = child_resources.enter_context(directory_at(entry.name, dir_fd=directory))
-                            info = os.fstat(child)
-                            inode = (info.st_dev, info.st_ino)
-                            if inode in seen:
-                                continue
-                            children = child_resources.enter_context(_scan(child))
-                            stack.append((child, children, child_resources.pop_all()))
-                    seen.add(inode)
-                    total += info.st_blocks * 512
-                    if stat.S_ISREG(info.st_mode):
-                        files += 1
-            except PermissionError:
-                unreadable += 1
-            except OSError as error:
-                if error.errno in {errno.EMFILE, errno.ENFILE}:
-                    return AppDataUsage(total, True, unreadable, files)
-                if error.errno not in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
-                    raise
-    finally:
-        for _, _, resources in reversed(stack):
-            resources.close()
-    return AppDataUsage(total, truncated or count == _MAX_USAGE_ENTRIES, unreadable, files)

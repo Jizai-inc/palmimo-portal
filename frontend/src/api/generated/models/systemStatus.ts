@@ -16,6 +16,7 @@ export interface SystemStatus {
   auth_state: string;
   device_id: string | null;
   disk_free_bytes: number;
+  disk_total_bytes: number;
   display_reconcile?: DisplayReconcileInfo;
   display_sync?: DisplaySyncInfo;
   hostname: string;

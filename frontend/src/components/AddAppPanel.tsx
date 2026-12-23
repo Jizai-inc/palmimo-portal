@@ -11,6 +11,7 @@ import { useListSecretsApiV1SecretsGet } from "@/api/generated/secrets/secrets";
 import type { AppJobInfo, AppSummary, PublicCatalogAppInfo, ManifestPreviewResponse } from "@/api/generated/models";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
 import { AppJobDialog } from "@/components/AppJobDialog";
+import { InstallStorageNotice } from "@/components/InstallStorageNotice";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -261,6 +262,7 @@ function InstallFlow({
       {preview ? (
         <PreviewCard preview={preview} namePart={namePart} namePartValid={namePartValid} onNamePartChange={setNamePart} />
       ) : null}
+      <InstallStorageNotice />
       <ApiErrorAlert error={install.error} />
     </>
   );
@@ -480,6 +482,7 @@ function CatalogTab({ onInstalled, appRunning, installedApps, onOpenInstalled }:
               <p>{t("appAdd.publicWarning", { namespace: selected.public.namespace })}</p>
               {isHttpUrl(selected.source.url) ? <a href={selected.source.url} target="_blank" rel="noreferrer" className="underline [overflow-wrap:anywhere]">{t("appAdd.publicSourceLink")}</a> : null}
             </AlertDescription></Alert> : null}
+            <InstallStorageNotice />
           </> : null}
           <AlertDialogFooter>
             <Button variant="outline" disabled={install.isPending} onClick={() => setSelected(null)}>{t("common.cancel")}</Button>

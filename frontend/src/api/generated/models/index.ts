@@ -26,6 +26,7 @@ export * from './appManifestInfo';
 export * from './appsListResponse';
 export * from './appSourceInfo';
 export * from './appSourceInfoLegacyOfficial';
+export * from './appStorageResponse';
 export * from './appSummary';
 export * from './appSummaryDisplayFirmware';
 export * from './appSummaryStatus';

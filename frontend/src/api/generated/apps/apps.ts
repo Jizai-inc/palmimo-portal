@@ -30,6 +30,7 @@ import type {
   AppDetailResponse,
   AppJobAcceptedResponse,
   AppJobInfo,
+  AppStorageResponse,
   AppsListResponse,
   AutostartRequest,
   BindingsRequest,
@@ -2688,7 +2689,130 @@ export const useStopAppEndpointApiV1AppsNameStopPost = <TError = HTTPValidationE
       > => {
       return useMutation(getStopAppEndpointApiV1AppsNameStopPostMutationOptions(options), queryClient);
     }
-    export const getUpdateAppApiV1AppsNameUpdatePostUrl = (name: string,) => {
+    export const getGetAppStorageApiV1AppsNameStorageGetUrl = (name: string,) => {
+
+
+
+
+  return `/api/v1/apps/${name}/storage`
+}
+
+/**
+ * Measure one app's installed files and dependency cache, excluding its saved data.
+ *
+ * Walks the disk on every call, so a large app can take seconds.
+ * @summary Get App Storage
+ */
+export const getAppStorageApiV1AppsNameStorageGet = async (name: string, options?: Parameters<typeof customFetch>[1]): Promise<AppStorageResponse> => {
+
+  return customFetch<AppStorageResponse>(getGetAppStorageApiV1AppsNameStorageGetUrl(name),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAppStorageApiV1AppsNameStorageGetQueryKey = (name: string,) => {
+    return [
+    `/api/v1/apps/${name}/storage`
+    ] as const;
+    }
+
+
+export const getGetAppStorageApiV1AppsNameStorageGetQueryOptions = <TData = Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError = HTTPValidationError>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAppStorageApiV1AppsNameStorageGetQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>> = ({ signal }) => getAppStorageApiV1AppsNameStorageGet(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAppStorageApiV1AppsNameStorageGetQueryResult = NonNullable<Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>>
+export type GetAppStorageApiV1AppsNameStorageGetQueryError = HTTPValidationError
+
+
+/**
+ * Measure one app's installed files and dependency cache, excluding its saved data.
+ *
+ * Walks the disk on every call, so a large app can take seconds.
+ * @summary Get App Storage
+ */
+export function useGetAppStorageApiV1AppsNameStorageGet<TData = Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError = HTTPValidationError>(
+ name: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Measure one app's installed files and dependency cache, excluding its saved data.
+ *
+ * Walks the disk on every call, so a large app can take seconds.
+ * @summary Get App Storage
+ */
+export function useGetAppStorageApiV1AppsNameStorageGet<TData = Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError = HTTPValidationError>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Measure one app's installed files and dependency cache, excluding its saved data.
+ *
+ * Walks the disk on every call, so a large app can take seconds.
+ * @summary Get App Storage
+ */
+export function useGetAppStorageApiV1AppsNameStorageGet<TData = Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError = HTTPValidationError>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Measure one app's installed files and dependency cache, excluding its saved data.
+ *
+ * Walks the disk on every call, so a large app can take seconds.
+ * @summary Get App Storage
+ */
+export function useGetAppStorageApiV1AppsNameStorageGet<TData = Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError = HTTPValidationError>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAppStorageApiV1AppsNameStorageGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAppStorageApiV1AppsNameStorageGetQueryOptions(name,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getUpdateAppApiV1AppsNameUpdatePostUrl = (name: string,) => {
 
 
 

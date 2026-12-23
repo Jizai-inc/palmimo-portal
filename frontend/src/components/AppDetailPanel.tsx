@@ -9,9 +9,11 @@ import { useTranslation } from "react-i18next";
 import { PortalApiError } from "@/api/client";
 import {
   getGetAppApiV1AppsNameGetQueryKey,
+  getGetAppStorageApiV1AppsNameStorageGetQueryKey,
   getListAppsApiV1AppsGetQueryKey,
   useDeleteAppApiV1AppsNameDelete,
   useGetAppApiV1AppsNameGet,
+  useGetAppStorageApiV1AppsNameStorageGet,
   useListAppsApiV1AppsGet,
   usePutDefaultAppApiV1AppsDefaultPut,
   usePutBindingsApiV1AppsNameBindingsPut,
@@ -52,9 +54,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supportsAppData } from "@/lib/appData";
-import { appStatusLabel, appStatusTone, isAppStatusBusy, shouldPollAppStatus } from "@/lib/appStatus";
+import { appStatusLabel, appStatusTone, isAppJobStatus, isAppStatusBusy, shouldPollAppStatus } from "@/lib/appStatus";
 import { appText } from "@/lib/appText";
 import { deviceLabel } from "@/lib/deviceLabel";
+import { formatBytes } from "@/lib/formatBytes";
 import { formatUtcTimestamp } from "@/lib/formatTimestamp";
 import { useAppLogs } from "@/lib/useAppLogs";
 
@@ -602,6 +605,7 @@ function SourceSection({
     resetUpdateCheck();
   }, [resetUpdateCheck, updateCompleted]);
 
+  const storage = useAppStorage(app);
   const isGit = app.source.type === "git";
   const isPublic = Boolean(app.source.public_app_id || app.source.legacy_official);
   const unavailable = app.public_app_available === false;
@@ -628,6 +632,7 @@ function SourceSection({
         {app.source.ref ? <KvRow label={t("appDetail.sourceRefLabel")} value={app.source.ref} /> : null}
         {app.source.commit ? <KvRow label={t("appDetail.sourceCommitLabel")} value={app.source.commit} /> : null}
         {app.installed_at ? <KvRow label={t("appDetail.sourceInstalledAtLabel")} value={formatUtcTimestamp(app.installed_at)} /> : null}
+        <KvRow label={t("appDetail.storageLabel")} value={storage} />
       </dl>
       {isGit ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -713,6 +718,25 @@ function SourceSection({
       </AlertDialog>
     </Section>
   );
+}
+
+function useAppStorage(app: AppDetailResponse): string {
+  const { t, i18n } = useTranslation();
+  const { data, isError } = useGetAppStorageApiV1AppsNameStorageGet(app.id, {
+    query: {
+      // An update replaces the files, so its new install time asks for a new measurement.
+      queryKey: [...getGetAppStorageApiV1AppsNameStorageGetQueryKey(app.id), app.installed_at],
+      // A job moves the dependency cache while it runs.
+      enabled: !isAppJobStatus(app.status),
+      // Each measurement walks every installed file on the SD card.
+      staleTime: Infinity,
+      retry: false,
+    },
+  });
+  if (isError) return "—";
+  if (!data) return t("appDetail.storageCalculating");
+  const size = formatBytes(data.bytes, i18n.language);
+  return data.incomplete ? t("appDetail.storageAtLeast", { size }) : size;
 }
 
 function KvRow({ label, value }: { label: string; value: string }) {

@@ -213,6 +213,14 @@
     "ntpBanner": "Waiting for time sync…",
     "diskLowWarning": "This device is low on disk space ({{freeGb}} GB free)."
   },
+  "storage": {
+    "title": "Storage",
+    "freeOfTotal": "{{free}} free of {{total}}",
+    "usedLabel": "Storage used",
+    "lowHint": "Storage is almost full. Delete apps you don't use to free up space.",
+    "installFree": "{{free}} of storage is free.",
+    "installLow": "Only {{free}} of storage is free. Large apps can need several GB, so this one may not fit."
+  },
   "home": {
     "attentionTitle": "Needs attention",
     "attentionAppBroken": "{{name}} needs repair",
@@ -314,7 +322,6 @@
     "shuttingDownBody": "Wait a moment before unplugging the power. To start Palmimo again, unplug the Raspberry Pi's power (USB Type-C) and plug it back in, then reopen this page.",
     "updateInProgress": "An update is in progress. Restart and shut down are disabled until it finishes.",
     "pageDescription": "Power the Raspberry Pi inside Palmimo. Servo power uses the switch on its back.",
-    "howPowerWorks": "How power works",
     "unplugWarning": "Don't unplug USB-C while running. It can corrupt the SD card.",
     "shutdownChecklistIntro": "Before shutting down:",
     "checkOnStand": "Palmimo is on its stand",
@@ -728,6 +735,9 @@
     "sourceRefLabel": "Ref",
     "sourceCommitLabel": "Commit",
     "sourceInstalledAtLabel": "Installed",
+    "storageLabel": "App size (excluding saved data)",
+    "storageCalculating": "Calculating…",
+    "storageAtLeast": "At least {{size}}",
     "sourceEditRefButton": "Edit",
     "publicRefOptOut": "Saving will stop updates from the public catalog for this app.",
     "updateAndRepair": "Update to latest and repair",

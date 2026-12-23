@@ -213,6 +213,14 @@
     "ntpBanner": "時刻同期を待っています…",
     "diskLowWarning": "この端末のディスク空き容量が少なくなっています（空き {{freeGb}} GB）。"
   },
+  "storage": {
+    "title": "ストレージ",
+    "freeOfTotal": "空き {{free}} / {{total}}",
+    "usedLabel": "ストレージ使用率",
+    "lowHint": "空き容量が残りわずかです。使っていないアプリを削除すると空きが増えます。",
+    "installFree": "ストレージの空きは {{free}} です。",
+    "installLow": "ストレージの空きは {{free}} しかありません。大きなアプリは数 GB 必要なため、入りきらない可能性があります。"
+  },
   "home": {
     "attentionTitle": "対応が必要な項目",
     "attentionAppBroken": "{{name}} の修復が必要です",
@@ -314,7 +322,6 @@
     "shuttingDownBody": "電源を抜く前に少しお待ちください。もう一度起動するには、Raspberry Pi の電源（USB Type-C）を抜いて挿し直してから、このページを開き直してください。",
     "updateInProgress": "更新が進行中です。完了するまで再起動とシャットダウンは無効になっています。",
     "pageDescription": "Palmimo 内部の Raspberry Pi の電源を操作します。サーボ電源は本体裏のスイッチで操作します。",
-    "howPowerWorks": "電源のしくみ",
     "unplugWarning": "動作中に USB-C を抜かないでください。SD カードが壊れることがあります。",
     "shutdownChecklistIntro": "シャットダウンする前に:",
     "checkOnStand": "Palmimo を台の上に載せた",
@@ -728,6 +735,9 @@
     "sourceRefLabel": "参照",
     "sourceCommitLabel": "コミット",
     "sourceInstalledAtLabel": "インストール日時",
+    "storageLabel": "アプリの容量（データを除く）",
+    "storageCalculating": "計算中…",
+    "storageAtLeast": "{{size}} 以上",
     "sourceEditRefButton": "編集",
     "publicRefOptOut": "保存すると、このアプリは公開一覧からの更新の対象から外れます。",
     "updateAndRepair": "最新に更新して修復",

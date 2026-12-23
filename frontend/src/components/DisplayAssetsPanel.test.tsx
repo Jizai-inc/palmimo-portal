@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DisplayAssetPreviewResponse, StandardAssetInfo } from "@/api/generated/models";
 import { DisplayAssetsPanel } from "@/components/DisplayAssetsPanel";
@@ -28,13 +28,24 @@ function stubList(rows = [asset], orphans: string[] = []) {
   server.use(http.get("*/api/v1/display-assets/standard", () => HttpResponse.json({ standard: rows, orphan_overrides: orphans })));
 }
 
+const happy = text("settings.display.names.happy");
+const faceButton = (key: "replaceFace" | "changeFace") => ({ name: i18n.t(`settings.display.${key}`, { name: happy }) });
+
+async function chooseFile(user: ReturnType<typeof userEvent.setup>, source = file()) {
+  await user.click(await screen.findByRole("button", faceButton("replaceFace")));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.upload(within(dialog).getByLabelText(new RegExp(text("settings.display.chooseFile"))), source);
+  return dialog;
+}
+
 async function upload(user: ReturnType<typeof userEvent.setup>) {
-  await user.upload(await screen.findByLabelText(i18n.t("settings.display.chooseFile", { name: text("settings.display.names.happy") })), file());
-  return screen.findByRole("alertdialog");
+  const dialog = await chooseFile(user);
+  await within(dialog).findByRole("button", { name: text("settings.display.save") });
+  return dialog;
 }
 
 describe("DisplayAssetsPanel", () => {
-  it("shows preview warnings, lost slots, size increase and capacity blockers before saving", async () => {
+  it("shows preview warnings, lost slots and capacity blockers before saving", async () => {
     stubList();
     let saves = 0;
     server.use(
@@ -49,7 +60,7 @@ describe("DisplayAssetsPanel", () => {
     expect(within(dialog).getByText(preview.warnings[0].message)).toBeVisible();
     expect(within(dialog).getByText("eye_color")).toBeVisible();
     expect(within(dialog).getByText("zip.large")).toBeVisible();
-    expect(within(dialog).getByLabelText(text("settings.display.sizeChange"))).toHaveTextContent("4");
+    expect(within(dialog).getByText(i18n.t("settings.display.capacityExceeded", { size: "4.1 KB" }))).toBeVisible();
     expect(within(dialog).getByRole("button", { name: text("settings.display.save") })).toBeDisabled();
     expect(saves).toBe(0);
   });
@@ -99,13 +110,15 @@ describe("DisplayAssetsPanel", () => {
     expect(within(orphan).getAllByRole("button")).toHaveLength(1);
     expect(orphan.querySelector('input[type="file"]')).toBeNull();
     const user = userEvent.setup();
-    const button = name === "retired"
-      ? within(orphan).getByRole("button", { name: text("settings.display.deleteOrphan") })
-      : screen.getByRole("button", { name: text("settings.display.reset") });
-    await user.click(button);
+    const confirm = text(name === "retired" ? "settings.display.deleteOrphan" : "settings.display.reset");
+    await user.click(name === "retired" ? within(orphan).getByRole("button") : screen.getByRole("button", faceButton("changeFace")));
     const dialog = await screen.findByRole("alertdialog");
+    if (name === "happy") {
+      await user.click(within(dialog).getByRole("button", { name: confirm }));
+      expect(within(dialog).getByText(text("settings.display.resetDescription"))).toBeVisible();
+    }
     expect(deleted).toBe(false);
-    await user.click(within(dialog).getByRole("button", { name: text("settings.display.confirmReset") }));
+    await user.click(within(dialog).getByRole("button", { name: confirm }));
     await waitFor(() => expect(deleted).toBe(true));
     await waitFor(() => expect(lists).toBeGreaterThan(1));
   });
@@ -126,7 +139,7 @@ describe("DisplayAssetsPanel", () => {
     expect(saves).toBe(0);
   });
 
-  it("discards expired previews and allows selecting the same file again", async () => {
+  it("returns to choosing a file when the preview expired and accepts the same file again", async () => {
     stubList();
     let previews = 0;
     server.use(
@@ -137,9 +150,10 @@ describe("DisplayAssetsPanel", () => {
     const user = userEvent.setup();
     const dialog = await upload(user);
     await user.click(within(dialog).getByRole("button", { name: text("settings.display.save") }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-    expect(screen.getByRole("alert")).toBeVisible();
-    await upload(user);
+    expect(await within(dialog).findByRole("alert")).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: text("settings.display.save") })).not.toBeInTheDocument();
+    await user.upload(within(dialog).getByLabelText(new RegExp(text("settings.display.chooseFile"))), file());
+    expect(await within(dialog).findByRole("button", { name: text("settings.display.save") })).toBeVisible();
     expect(previews).toBe(2);
   });
 
@@ -176,16 +190,17 @@ it("warns for image replacements even when the standard asset has no slots", asy
   expect(within(dialog).getByText(text("settings.display.rasterWarning"))).toBeVisible();
 });
 
-it("shows conversion diagnostics and permits retrying without a stale confirmation", async () => {
+it("keeps the file picker open with diagnostics when conversion fails", async () => {
   stubList();
   server.use(http.post("*/api/v1/display-assets/standard/happy/preview", () => HttpResponse.json({
     error: { code: "display_asset_invalid", params: { errors: [{ code: "invalid", message: "Fixture layer error", path: "$.layers[0]" }] } },
   }, { status: 422 })));
   renderWithProviders(<DisplayAssetsPanel />);
   const user = userEvent.setup();
-  await user.upload(await screen.findByLabelText(i18n.t("settings.display.chooseFile", { name: text("settings.display.names.happy") })), file());
-  expect(await screen.findByText(/Fixture layer error/)).toBeVisible();
-  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  const dialog = await chooseFile(user);
+  expect(await within(dialog).findByText(/Fixture layer error/)).toBeVisible();
+  expect(within(dialog).getByLabelText(new RegExp(text("settings.display.chooseFile")))).toBeEnabled();
+  expect(within(dialog).queryByRole("button", { name: text("settings.display.save") })).not.toBeInTheDocument();
 });
 
 it("uses catalog translations and preserves unknown asset names", async () => {
@@ -222,7 +237,7 @@ it("retains the loaded list with an error when the post-save refetch is busy", a
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(lists).toBe(2);
   expect(screen.getByRole("heading", { name: text("settings.display.names.happy") })).toBeVisible();
-  expect(screen.getByLabelText(i18n.t("settings.display.chooseFile", { name: text("settings.display.names.happy") }))).toBeVisible();
+  expect(screen.getByRole("button", faceButton("replaceFace"))).toBeVisible();
   expect(screen.getByText("retired")).toBeVisible();
 });
 
@@ -248,7 +263,7 @@ it("reloads the visual source after a replacement is saved", async () => {
   await waitFor(() => expect(sources).toEqual(["0"]));
   const dialog = await upload(user);
   await user.click(within(dialog).getByRole("button", { name: text("settings.display.save") }));
-  await waitFor(() => expect(sources).toEqual(["0", "1"]));
+  await waitFor(() => expect(sources).toEqual(["0", "0", "1"]));
 });
 
 function previewWriteError(request: Request) {
@@ -269,4 +284,46 @@ it("requests the variant selected by each standard asset row", async () => {
   }));
   renderWithProviders(<DisplayAssetsPanel />);
   await waitFor(() => expect(requested).toEqual({ happy: "default", sad: "override" }));
+});
+
+it("groups faces by when they are shown", async () => {
+  stubList([asset, { ...asset, name: "maru" }, { ...asset, name: "system.idle" }, { ...asset, name: "new-expression" }]);
+  renderWithProviders(<DisplayAssetsPanel />);
+  await screen.findByRole("heading", { name: happy });
+  const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
+  expect(headings.slice(1)).toEqual([
+    text("settings.display.groups.feelings.title"), happy, "new-expression",
+    text("settings.display.groups.answers.title"), text("settings.display.names.maru"),
+    text("settings.display.groups.system.title"), text("settings.display.names.systemIdle"),
+  ]);
+});
+
+it("shows the chosen file next to the current face before saving", async () => {
+  const createObjectURL = vi.fn(() => "blob:chosen");
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = vi.fn();
+  });
+  try {
+    stubList();
+    server.use(
+      http.get("*/api/v1/display-assets/standard/happy/source", () => new HttpResponse("current", { headers: { "Content-Type": "image/png" } })),
+      http.post("*/api/v1/display-assets/standard/happy/preview", () => HttpResponse.json(preview)),
+    );
+    renderWithProviders(<DisplayAssetsPanel />);
+    const dialog = await upload(userEvent.setup());
+    expect(await within(dialog).findByRole("img", { name: text("settings.display.current") })).toBeInTheDocument();
+    expect(await within(dialog).findByRole("img", { name: text("settings.display.new") })).toHaveAttribute("src", "blob:chosen");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("rejects an oversized file without uploading it", async () => {
+  stubList();
+  renderWithProviders(<DisplayAssetsPanel />);
+  const source = file();
+  Object.defineProperty(source, "size", { value: 16 * 1024 * 1024 + 1 });
+  const dialog = await chooseFile(userEvent.setup(), source);
+  expect(await within(dialog).findByText(text("settings.display.fileTooLarge"))).toBeVisible();
 });

@@ -25,6 +25,7 @@ import type {
   AppDetailResponse,
   AppJobAcceptedResponse,
   AppJobInfo,
+  AppStorageResponse,
   AppsListResponse,
   AutostartRequest,
   BindingsRequest,
@@ -131,6 +132,8 @@ export const getPutSourceApiV1AppsNameSourcePutResponseMock = (overrideResponse:
 export const getStartAppEndpointApiV1AppsNameStartPostResponseMock = (overrideResponse: Partial<Extract<AppJobAcceptedResponse, object>> = {}): AppJobAcceptedResponse => ({job: {app_id: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), dropped_bindings: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), dropped_params: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), error: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), error_code: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), finished_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), id: faker.string.alpha({length: {min: 10, max: 20}}), kind: faker.string.alpha({length: {min: 10, max: 20}}), lock_generated: faker.datatype.boolean(), started_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), state: faker.string.alpha({length: {min: 10, max: 20}}), step: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), warning: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])}, ...overrideResponse})
 
 export const getStopAppEndpointApiV1AppsNameStopPostResponseMock = (overrideResponse: Partial<Extract<StopResponse, object>> = {}): StopResponse => ({status: "stopping", ...overrideResponse})
+
+export const getGetAppStorageApiV1AppsNameStorageGetResponseMock = (overrideResponse: Partial<Extract<AppStorageResponse, object>> = {}): AppStorageResponse => ({bytes: faker.number.int(), incomplete: faker.datatype.boolean(), ...overrideResponse})
 
 export const getUpdateAppApiV1AppsNameUpdatePostResponseMock = (overrideResponse: Partial<Extract<AppJobAcceptedResponse, object>> = {}): AppJobAcceptedResponse => ({job: {app_id: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), dropped_bindings: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), dropped_params: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.alpha({length: {min: 10, max: 20}}))), error: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), error_code: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), finished_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), id: faker.string.alpha({length: {min: 10, max: 20}}), kind: faker.string.alpha({length: {min: 10, max: 20}}), lock_generated: faker.datatype.boolean(), started_at: faker.helpers.arrayElement([faker.number.float({fractionDigits: 2}),null,]), state: faker.string.alpha({length: {min: 10, max: 20}}), step: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,]), warning: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}),null,])}, ...overrideResponse})
 
@@ -429,6 +432,18 @@ export const getStopAppEndpointApiV1AppsNameStopPostMockHandler = (overrideRespo
   }, options)
 }
 
+export const getGetAppStorageApiV1AppsNameStorageGetMockHandler = (overrideResponse?: AppStorageResponse | ((info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => Promise<AppStorageResponse> | AppStorageResponse), options?: RequestHandlerOptions) => {
+  return http.get<{ name: string }>('*/api/v1/apps/:name/storage', async (info: Parameters<HttpResponseResolver<{ name: string }>>[0]) => {
+
+
+    return HttpResponse.json(overrideResponse !== undefined
+    ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
+    : getGetAppStorageApiV1AppsNameStorageGetResponseMock(),
+      { status: 200
+      })
+  }, options)
+}
+
 export const getUpdateAppApiV1AppsNameUpdatePostMockHandler = (overrideResponse?: AppJobAcceptedResponse | ((info: Parameters<HttpResponseResolver<{ name: string }, PublicUpdateRequest | null>>[0]) => Promise<AppJobAcceptedResponse> | AppJobAcceptedResponse), options?: RequestHandlerOptions) => {
   return http.post<{ name: string }, PublicUpdateRequest | null>('*/api/v1/apps/:name/update', async (info: Parameters<HttpResponseResolver<{ name: string }, PublicUpdateRequest | null>>[0]) => {
 
@@ -477,6 +492,7 @@ export const getAppsMock = () => [
   getPutSourceApiV1AppsNameSourcePutMockHandler(),
   getStartAppEndpointApiV1AppsNameStartPostMockHandler(),
   getStopAppEndpointApiV1AppsNameStopPostMockHandler(),
+  getGetAppStorageApiV1AppsNameStorageGetMockHandler(),
   getUpdateAppApiV1AppsNameUpdatePostMockHandler(),
   getUpdateCheckApiV1AppsNameUpdateCheckPostMockHandler()
 ]

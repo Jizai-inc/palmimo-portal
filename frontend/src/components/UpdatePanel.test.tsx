@@ -47,23 +47,6 @@ function useStatus(status: UpdateStatusResponse) {
 const RESTART_TIMED_OUT_TEXT =
   "Palmimo has not come back yet. Power-cycle the device; if the Portal still does not start, roll back over SSH.";
 
-/** A `system/status` response that always succeeds, so the fail-then-succeed restart-poll path (covered elsewhere) never fires -- only the restart-wait deadline under test can resolve the screen. */
-function systemStatusAlwaysOkHandler() {
-  return http.get("*/api/v1/system/status", () =>
-    HttpResponse.json({
-      state: "connected",
-      hostname: "palmimo-1234",
-      auth_state: "set",
-      device_id: "1234",
-      versions: { portal: "0.2.0", sdk: null },
-      last_wifi_attempt: null,
-      adapters: "fake",
-      state_dir: "/tmp",
-      disk_free_bytes: 5_000_000_000,
-      ntp_synchronized: true,
-    }),
-  );
-}
 
 /** Default `GET /platform` used by every test below (PlatformUpdateCard, rendered inside UpdatePanel, always fetches it) -- ready, no update, nothing to warn about. Individual tests override via `server.use(...)` when the platform row itself is under test. */
 function platformReadyHandler() {
@@ -79,6 +62,13 @@ function platformReadyHandler() {
       verify_diffs: [],
     }),
   );
+}
+
+/** Steps fake time so the panel's one-second ticks render in between, as they do in real time. */
+async function advance(ms: number) {
+  for (let left = ms; left > 0; left -= 20_000) {
+    await act(() => vi.advanceTimersByTimeAsync(Math.min(left, 20_000)));
+  }
 }
 
 describe("UpdatePanel", () => {
@@ -139,88 +129,89 @@ describe("UpdatePanel", () => {
     expect(await screen.findByText("Updating… (Switching versions)")).toBeInTheDocument();
   });
 
-  it("polls system/status while restarting and calls onRestarted once a poll fails then succeeds", async () => {
-    useStatus({
-      ...UPDATE_AVAILABLE_STATUS,
-      job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null },
+  describe("following an update to its end", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      __resetRestartObservationForTests();
     });
-    const onRestarted = vi.fn();
-    let statusCallCount = 0;
-    server.use(
-      http.get("*/api/v1/system/status", () => {
-        statusCallCount += 1;
-        if (statusCallCount === 1) {
-          return HttpResponse.error();
-        }
-        return HttpResponse.json({
-          state: "connected",
-          hostname: "palmimo-1234",
-          auth_state: "set",
-          device_id: "1234",
-          versions: { portal: "0.2.0", sdk: null },
-          last_wifi_attempt: null,
-          adapters: "fake",
-          state_dir: "/tmp",
-          disk_free_bytes: 5_000_000_000,
-          ntp_synchronized: true,
-        });
-      }),
-    );
-    renderWithProviders(<UpdatePanel onRestarted={onRestarted} restartPollIntervalMs={20} />);
 
-    expect(await screen.findByText("Restarting…")).toBeInTheDocument();
-    await waitFor(() => expect(statusCallCount).toBeGreaterThanOrEqual(2));
-    await waitFor(() => expect(onRestarted).toHaveBeenCalledTimes(1));
-  });
+    afterEach(() => {
+      vi.useRealTimers();
+      __resetRestartObservationForTests();
+    });
 
-  it(
-    "calls onRestarted once update/status itself observes job done after restarting, even when system/status never failed",
-    async () => {
-      // A restart faster than one JOB_POLL_INTERVAL_MS tick: the very next
-      // update/status poll already shows "done" on the new tag, with
-      // system/status having stayed reachable throughout -- the
-      // fail-then-succeed system/status path (previous test) would never
-      // fire here, so onRestarted must come from this poll instead.
-      const onRestarted = vi.fn();
-      let updateStatusCallCount = 0;
+    const jobStatus = (state: string): UpdateStatusResponse => ({
+      ...UPDATE_AVAILABLE_STATUS,
+      installed: { tag: "v2.0.0", commit: "def5678" },
+      update_available: false,
+      job: { ...IDLE_JOB, state, target: "v2.0.0", step: state === "running" ? "sync" : null, started_at: 1 },
+    });
+
+    /** Serves `first` once, then whatever `later` returns. */
+    function useStatusThen(first: UpdateStatusResponse, later: () => Response) {
+      let calls = 0;
       server.use(
         http.get("*/api/v1/update/status", () => {
-          updateStatusCallCount += 1;
-          if (updateStatusCallCount === 1) {
-            return HttpResponse.json({
-              ...UPDATE_AVAILABLE_STATUS,
-              job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null },
-            });
-          }
-          return HttpResponse.json({
-            ...UPDATE_AVAILABLE_STATUS,
-            installed: { tag: "v2.0.0", commit: "def5678" },
-            job: { ...IDLE_JOB, state: "done", target: "v2.0.0", step: null },
-          });
+          calls += 1;
+          return calls === 1 ? HttpResponse.json(first) : later();
         }),
-        http.get("*/api/v1/system/status", () =>
-          HttpResponse.json({
-            state: "connected",
-            hostname: "palmimo-1234",
-            auth_state: "set",
-            device_id: "1234",
-            versions: { portal: "0.2.0", sdk: null },
-            last_wifi_attempt: null,
-            adapters: "fake",
-            state_dir: "/tmp",
-            disk_free_bytes: 5_000_000_000,
-            ntp_synchronized: true,
-          }),
-        ),
       );
+    }
 
-      renderWithProviders(<UpdatePanel onRestarted={onRestarted} restartPollIntervalMs={20} />);
+    it.each(["running", "restarting"])("offers a reload once a %s job is done, without reloading by itself", async (state) => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const onReload = vi.fn();
+      useStatusThen(jobStatus(state), () => HttpResponse.json(jobStatus("done")));
+      renderWithProviders(<UpdatePanel onReload={onReload} />);
+      expect(await screen.findByText("Installing v2.0.0")).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(2_500));
 
-      expect(await screen.findByText("Restarting…")).toBeInTheDocument();
-      await waitFor(() => expect(onRestarted).toHaveBeenCalledTimes(1), { timeout: 8000 });
-    },
-    10_000,
-  );
+      expect(await screen.findByText("Updated to v2.0.0")).toBeInTheDocument();
+      expect(onReload).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Reload Portal" }));
+      expect(onReload).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not offer a reload for a job that was already done when the page loaded", async () => {
+      useStatus(jobStatus("done"));
+      renderWithProviders(<UpdatePanel />);
+
+      expect(await screen.findByText("Updated to v2.0.0")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reload Portal" })).not.toBeInTheDocument();
+    });
+
+    it.each(["running", "restarting"])("offers a login, without reloading by itself, when the session ends while %s", async (state) => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const onReload = vi.fn();
+      useStatusThen(jobStatus(state), () => jsonError(401, "not_authenticated"));
+      renderWithProviders(<UpdatePanel onReload={onReload} />);
+      await screen.findByText("Installing v2.0.0");
+      await act(() => vi.advanceTimersByTimeAsync(2_500));
+
+      expect(await screen.findByText("Your session ended")).toBeInTheDocument();
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(onReload).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Log in" }));
+      expect(onReload).toHaveBeenCalledTimes(1);
+    });
+
+    it("goes from reconnecting to not answering while polls fail, then recovers", async () => {
+      let reachable = false;
+      useStatusThen(jobStatus("running"), () => (reachable ? HttpResponse.json(jobStatus("done")) : HttpResponse.error()));
+      renderWithProviders(<UpdatePanel />);
+      expect(await screen.findByText("Updating… (Syncing dependencies)")).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.getByText("Reconnecting to Palmimo…")).toBeInTheDocument();
+      await advance(2 * 60 * 1000);
+      expect(screen.getByText("Palmimo isn't answering")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+
+      reachable = true;
+      await act(() => vi.advanceTimersByTimeAsync(2_500));
+      expect(await screen.findByText("Updated to v2.0.0")).toBeInTheDocument();
+    });
+  });
 
   it("shows a destructive error and offers rollback when the job failed", async () => {
     useStatus({
@@ -517,12 +508,7 @@ describe("UpdatePanel", () => {
       ...UPDATE_AVAILABLE_STATUS,
       job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null },
     });
-    // system/status never succeeds -- the restart never actually lands, so
-    // the fail-then-succeed poll path never fires either; only the
-    // dedicated restart-wait timeout can resolve this screen.
-    server.use(http.get("*/api/v1/system/status", () => HttpResponse.error()));
-
-    renderWithProviders(<UpdatePanel restartPollIntervalMs={10_000} restartMaxWaitMs={30} />);
+    renderWithProviders(<UpdatePanel restartMaxWaitMs={30} />);
 
     expect(await screen.findByText("Restarting…")).toBeInTheDocument();
     expect(await screen.findByText(RESTART_TIMED_OUT_TEXT)).toBeInTheDocument();
@@ -564,9 +550,8 @@ describe("UpdatePanel", () => {
         ...UPDATE_AVAILABLE_STATUS,
         job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null, restarting_at: twoHoursAgoSeconds },
       });
-      server.use(systemStatusAlwaysOkHandler());
 
-      renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+      renderWithProviders(<UpdatePanel />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(screen.getByText("Restarting…")).toBeInTheDocument();
 
@@ -579,7 +564,7 @@ describe("UpdatePanel", () => {
       // Advancing the client's own clock past the 10-minute budget (plus a
       // comfortable margin against timer-scheduling jitter) is what
       // triggers the guidance.
-      await act(() => vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 5_000));
+      await advance(10 * 60 * 1000 + 5_000);
       expect(screen.getByText(RESTART_TIMED_OUT_TEXT)).toBeInTheDocument();
     });
 
@@ -589,19 +574,18 @@ describe("UpdatePanel", () => {
         ...UPDATE_AVAILABLE_STATUS,
         job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null, restarting_at: twoHoursFromNowSeconds },
       });
-      server.use(systemStatusAlwaysOkHandler());
 
-      renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+      renderWithProviders(<UpdatePanel />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(screen.getByText("Restarting…")).toBeInTheDocument();
 
       // Comfortably short of the 10-minute client budget: still waiting.
-      await act(() => vi.advanceTimersByTimeAsync(9 * 60 * 1000 + 30_000));
+      await advance(9 * 60 * 1000 + 30_000);
       expect(screen.queryByText(RESTART_TIMED_OUT_TEXT)).not.toBeInTheDocument();
 
       // Comfortably past the 10-minute client budget -- but nowhere near the
       // ~2h10m a stale server-epoch deadline would instead require.
-      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await advance(60_000);
       expect(screen.getByText(RESTART_TIMED_OUT_TEXT)).toBeInTheDocument();
     });
 
@@ -630,17 +614,16 @@ describe("UpdatePanel", () => {
             },
           });
         }),
-        systemStatusAlwaysOkHandler(),
       );
 
-      renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+      renderWithProviders(<UpdatePanel />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(screen.getByText("Restarting…")).toBeInTheDocument();
 
       // The next `update/status` poll (JOB_POLL_INTERVAL_MS, well inside the
       // 10-minute deadline) reports `failed` -- the failure UI must win
       // immediately, without waiting out the client-side timeout.
-      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      await advance(2_000);
       expect(await screen.findByText(/The update failed/)).toBeInTheDocument();
       expect(screen.queryByText(RESTART_TIMED_OUT_TEXT)).not.toBeInTheDocument();
     });
@@ -659,10 +642,9 @@ describe("UpdatePanel", () => {
             job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null, restarting_at: restartingAt },
           });
         }),
-        systemStatusAlwaysOkHandler(),
       );
 
-      renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+      renderWithProviders(<UpdatePanel />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(screen.getByText("Restarting…")).toBeInTheDocument();
       const firstObservation = __getRestartObservationForTests();
@@ -672,7 +654,7 @@ describe("UpdatePanel", () => {
       // JOB_POLL_INTERVAL_MS) now reports the second restart's
       // `restarting_at`, which must rekey the module-level observation and
       // reset the 10-minute budget to count fresh from this moment.
-      await act(() => vi.advanceTimersByTimeAsync(65_000));
+      await advance(65_000);
       expect(screen.getByText("Restarting…")).toBeInTheDocument();
       const secondObservation = __getRestartObservationForTests();
       expect(secondObservation?.key).toBe(secondRestartingAt);
@@ -682,7 +664,7 @@ describe("UpdatePanel", () => {
       // Comfortably short of the reset deadline (~10 minutes after the
       // rekey, i.e. ~11 minutes from mount): under a reset budget, still
       // waiting.
-      await act(() => vi.advanceTimersByTimeAsync(500_000 - 65_000));
+      await advance(500_000 - 65_000);
       expect(screen.queryByText(RESTART_TIMED_OUT_TEXT)).not.toBeInTheDocument();
 
       // Comfortably past the reset deadline (~700s from mount): only a
@@ -690,7 +672,7 @@ describe("UpdatePanel", () => {
       // an unreset first-restart budget wouldn't have fired until ~600s
       // *unless* the rekey never happened, which the assertions above
       // already ruled out directly.
-      await act(() => vi.advanceTimersByTimeAsync(700_000 - 500_000));
+      await advance(700_000 - 500_000);
       expect(screen.getByText(RESTART_TIMED_OUT_TEXT)).toBeInTheDocument();
     });
 
@@ -714,16 +696,15 @@ describe("UpdatePanel", () => {
             job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null, restarting_at: restartingAt },
           });
         }),
-        systemStatusAlwaysOkHandler(),
       );
 
-      renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+      renderWithProviders(<UpdatePanel />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(screen.getByText("Restarting…")).toBeInTheDocument();
 
       // Run the first restart's own budget all the way out: the power-cycle
       // guidance is now visible.
-      await act(() => vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 5_000));
+      await advance(10 * 60 * 1000 + 5_000);
       expect(screen.getByText(RESTART_TIMED_OUT_TEXT)).toBeInTheDocument();
       expect(updateStatusCallCount).toBeGreaterThan(0);
 
@@ -734,16 +715,16 @@ describe("UpdatePanel", () => {
       // the way. Without the fix, the stale `restartTimedOut` flag would
       // keep the guidance on screen through this transition.
       secondRestartingAt = firstRestartingAt + 20 * 60;
-      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      await advance(2_000);
       expect(screen.getByText("Restarting…")).toBeInTheDocument();
       expect(screen.queryByText(RESTART_TIMED_OUT_TEXT)).not.toBeInTheDocument();
 
       // The fresh 10-minute budget applies to the new restart, counted from
       // when it was first observed, not the old restart's already-spent one.
-      await act(() => vi.advanceTimersByTimeAsync(9 * 60 * 1000 + 30_000));
+      await advance(9 * 60 * 1000 + 30_000);
       expect(screen.queryByText(RESTART_TIMED_OUT_TEXT)).not.toBeInTheDocument();
 
-      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await advance(60_000);
       expect(screen.getByText(RESTART_TIMED_OUT_TEXT)).toBeInTheDocument();
     });
     // The client-side timeout is anchored to a module-level record
@@ -755,8 +736,7 @@ describe("UpdatePanel", () => {
     // `failed` only ever runs inside `GET /update/status` handling and at
     // boot -- it cannot fire on its own while nothing is polling it. In the
     // one scenario this guidance exists for (a crash-loop after
-    // `restart_portal()` succeeds, so the fail-then-succeed poll elsewhere
-    // in this component never observes a transition), the client-side
+    // `restart_portal()` succeeds, so no poll ever reports the job done), the client-side
     // timeout is the *only* path to the power-cycle guidance. Arming a
     // fresh budget on every mount -- the regression this describe block
     // guards against -- would let a user who bounces between screens
@@ -776,14 +756,13 @@ describe("UpdatePanel", () => {
           ...UPDATE_AVAILABLE_STATUS,
           job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null, restarting_at: restartingAtSeconds },
         });
-        server.use(systemStatusAlwaysOkHandler());
 
-        const first = renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+        const first = renderWithProviders(<UpdatePanel />);
         await act(() => vi.advanceTimersByTimeAsync(0));
         expect(screen.getByText("Restarting…")).toBeInTheDocument();
 
         // 4 minutes elapse while mounted, then the operator navigates away.
-        await act(() => vi.advanceTimersByTimeAsync(4 * 60 * 1000));
+        await advance(4 * 60 * 1000);
         first.unmount();
 
         // Remount: a fresh component instance and a fresh QueryClient (as a
@@ -793,7 +772,7 @@ describe("UpdatePanel", () => {
           ...UPDATE_AVAILABLE_STATUS,
           job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null, restarting_at: restartingAtSeconds },
         });
-        renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+        renderWithProviders(<UpdatePanel />);
         await act(() => vi.advanceTimersByTimeAsync(0));
         expect(screen.getByText("Restarting…")).toBeInTheDocument();
         expect(screen.queryByText(RESTART_TIMED_OUT_TEXT)).not.toBeInTheDocument();
@@ -802,13 +781,13 @@ describe("UpdatePanel", () => {
         // waiting. A fresh-10-minutes-on-remount bug would also still be
         // waiting here, so this alone would not discriminate the fix -- the
         // next assertion does.
-        await act(() => vi.advanceTimersByTimeAsync(4 * 60 * 1000));
+        await advance(4 * 60 * 1000);
         expect(screen.queryByText(RESTART_TIMED_OUT_TEXT)).not.toBeInTheDocument();
 
         // Comfortably past the ~6 remaining minutes (10 total from the
         // *original* observation): a fresh-10-minutes-on-remount bug would
         // still be ~3 minutes short of its own deadline here.
-        await act(() => vi.advanceTimersByTimeAsync(150_000));
+        await advance(150_000);
         expect(screen.getByText(RESTART_TIMED_OUT_TEXT)).toBeInTheDocument();
       });
 
@@ -818,21 +797,19 @@ describe("UpdatePanel", () => {
           ...UPDATE_AVAILABLE_STATUS,
           job: { ...IDLE_JOB, state: "restarting", target: "v2.0.0", step: null, restarting_at: restartingAtSeconds },
         });
-        server.use(systemStatusAlwaysOkHandler());
 
-        const first = renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+        const first = renderWithProviders(<UpdatePanel />);
         await act(() => vi.advanceTimersByTimeAsync(0));
         expect(screen.getByText("Restarting…")).toBeInTheDocument();
         first.unmount();
 
         // The entire 11-minute budget overrun happens while unmounted --
         // the essence of the crash-loop scenario this guidance exists for:
-        // the backend never actually comes back, nothing here ever calls
-        // onRestarted, and the operator happens to be looking at a
+        // the backend never actually comes back, and the operator happens to be looking at a
         // different screen while the budget quietly runs out.
-        await act(() => vi.advanceTimersByTimeAsync(11 * 60 * 1000));
+        await advance(11 * 60 * 1000);
 
-        renderWithProviders(<UpdatePanel restartPollIntervalMs={20 * 60 * 1000} />);
+        renderWithProviders(<UpdatePanel />);
         await act(() => vi.advanceTimersByTimeAsync(0));
         expect(screen.getByText(RESTART_TIMED_OUT_TEXT)).toBeInTheDocument();
       });

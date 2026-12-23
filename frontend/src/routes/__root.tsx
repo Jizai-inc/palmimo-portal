@@ -1,5 +1,7 @@
-import { Outlet, createRootRoute } from "@tanstack/react-router";
+import { Outlet, createRootRoute, useNavigate } from "@tanstack/react-router";
 
+import { BackgroundInstalls } from "@/components/BackgroundInstalls";
+import { Toaster } from "@/components/ui/toaster";
 import { runAuthGate } from "@/lib/authGate";
 
 /**
@@ -12,9 +14,16 @@ import { runAuthGate } from "@/lib/authGate";
  */
 export const Route = createRootRoute({
   beforeLoad: ({ location }) => runAuthGate(location.pathname, location.searchStr),
-  component: () => (
+  component: RootScreen,
+});
+
+function RootScreen() {
+  const navigate = useNavigate();
+  return (
     <div className="min-h-screen bg-background text-foreground">
       <Outlet />
+      <BackgroundInstalls onOpenApp={(id) => void navigate({ to: "/apps/$id", params: { id } })} />
+      <Toaster />
     </div>
-  ),
-});
+  );
+}

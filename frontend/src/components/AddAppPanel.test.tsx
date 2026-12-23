@@ -6,11 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getGetPublicCatalogApiV1CatalogPublicGetMockHandler } from "@/api/generated/catalog/catalog.msw";
 import { getListAppsApiV1AppsGetMockHandler } from "@/api/generated/apps/apps.msw";
+import { getGetStatusApiV1SystemStatusGetMockHandler } from "@/api/generated/system/system.msw";
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
 import type { PublicCatalogResponse } from "@/api/generated/models";
 import { AddAppPanel } from "@/components/AddAppPanel";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
+import { systemStatus } from "@/test/systemStatusFixture";
 
 const CATALOG: PublicCatalogResponse = {
   site_url: null,
@@ -56,7 +58,10 @@ function installDialog() {
   return within(screen.getByRole("alertdialog"));
 }
 
-beforeEach(() => server.use(getListAppsApiV1AppsGetMockHandler({ apps: [], default_app: null, autostart_conflict: [] })));
+beforeEach(() => server.use(
+  getListAppsApiV1AppsGetMockHandler({ apps: [], default_app: null, autostart_conflict: [] }),
+  getGetStatusApiV1SystemStatusGetMockHandler(systemStatus()),
+));
 
 describe("AddAppPanel", () => {
   it("disables install while an app is running", async () => {
@@ -118,6 +123,41 @@ describe("AddAppPanel", () => {
     await user.click(installDialog().getByRole("button", { name: i18n.t("appAdd.installButton") }));
     await waitFor(() => expect(installedBody).toEqual({ public_app_id: CATALOG.apps[0].public.app_id, commit: CATALOG.apps[0].source.commit }));
     await waitFor(() => expect(onInstalled).toHaveBeenCalledWith("palmimo.teleop"));
+  });
+
+  describe.each([
+    { free: 4_000_000_000, message: "4 GB of storage is free." },
+    { free: 2_200_000_000, message: "Only 2.2 GB of storage is free. Large apps can need several GB, so this one may not fit." },
+  ])("with $free bytes free", ({ free, message }) => {
+    beforeEach(() => server.use(getGetStatusApiV1SystemStatusGetMockHandler(systemStatus({ disk_free_bytes: free }))));
+
+    it("reports storage and still allows installing from the catalog", async () => {
+      const user = userEvent.setup();
+      server.use(getGetPublicCatalogApiV1CatalogPublicGetMockHandler(CATALOG));
+      renderWithProviders(<AddAppPanel />);
+      await screen.findByRole("heading", { name: CATALOG.apps[0].name });
+      await openInstallDialog(user);
+
+      expect(await installDialog().findByText(message)).toBeInTheDocument();
+      expect(installDialog().getByRole("button", { name: "Install" })).toBeEnabled();
+    });
+
+    it("reports storage and still allows installing from GitHub", async () => {
+      const user = userEvent.setup();
+      server.use(
+        getListSecretsApiV1SecretsGetMockHandler({ secrets: [] }),
+        http.post("*/api/v1/apps/preview", () =>
+          HttpResponse.json({ name: "my-app", namespace: "alice", suggested_name: "app", suggested_id: "alice.app", description: "d", devices: [], env: [] }),
+        ),
+      );
+      renderWithProviders(<AddAppPanel tabs={["github"]} />);
+      await user.type(screen.getByLabelText("Repository URL"), "https://github.com/alice/app");
+      await user.type(screen.getByLabelText("Branch or tag"), "main");
+      await openInstallDialog(user);
+
+      expect(await installDialog().findByText(message)).toBeInTheDocument();
+      await waitFor(() => expect(installDialog().getByRole("button", { name: "Install" })).toBeEnabled());
+    });
   });
 
   it("does not install when the public catalog confirmation is cancelled", async () => {

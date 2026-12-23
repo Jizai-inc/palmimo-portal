@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PowerPanel } from "@/components/PowerPanel";
-import { LearnMoreLink } from "@/components/LearnMoreLink";
 import { PageHeader } from "@/components/PageHeader";
+import { StorageCard } from "@/components/StorageCard";
 
 interface DeviceSearch {
   /** Set by the header's device menu to open that confirm dialog on arrival. */
@@ -35,12 +35,9 @@ function DeviceSettings() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav.device")}
-        description={
-          <>
-            {t("power.pageDescription")} <LearnMoreLink label={t("power.howPowerWorks")} />
-          </>
-        }
+        description={t("power.pageDescription")}
       />
+      <StorageCard />
       {/*
         "/" re-runs the root guard (routes/__root.tsx), which lands back on
         `/home` once the device is reachable again -- sessions survive a

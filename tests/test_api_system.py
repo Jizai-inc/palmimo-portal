@@ -59,6 +59,14 @@ def test_status_reports_disk_free_bytes_from_the_disk_port(client: TestClient, a
     assert response.json()["disk_free_bytes"] == 123
 
 
+def test_status_reports_disk_total_bytes_from_the_disk_port(client: TestClient, adapters: FakeAdapterBundle) -> None:
+    adapters.disk.total_bytes_value = 456
+
+    response = client.get("/api/v1/system/status")
+
+    assert response.json()["disk_total_bytes"] == 456
+
+
 def test_status_reports_auth_state_open_setup_before_setup(client: TestClient) -> None:
     response = client.get("/api/v1/system/status")
 

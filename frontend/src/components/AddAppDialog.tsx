@@ -1,3 +1,4 @@
+import { watchInstall } from "@/lib/backgroundInstalls";
 import { refreshAppQueries } from "@/lib/refreshAppQueries";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -70,6 +71,7 @@ export function AddAppDialog({
         jobId={installJob?.jobId ?? null}
         title={t("appAdd.installingTitle", { name: installJob?.name ?? "" })}
         onClose={finishInstall}
+        onCloseRunning={() => installJob && watchInstall(installJob)}
         onDone={handleJobDone}
       />
     </>

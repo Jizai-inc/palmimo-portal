@@ -6,8 +6,11 @@ import { describe, expect, it, vi } from "vitest";
 import { getListAppsApiV1AppsGetMockHandler } from "@/api/generated/apps/apps.msw";
 import { getListSecretsApiV1SecretsGetMockHandler } from "@/api/generated/secrets/secrets.msw";
 import { AddAppDialog } from "@/components/AddAppDialog";
+import { BackgroundInstalls } from "@/components/BackgroundInstalls";
+import { Toaster } from "@/components/ui/toaster";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
+import { startJob } from "@/test/startJob";
 
 const PREVIEW = {
   name: "my-app",
@@ -105,4 +108,33 @@ it("keeps a completed install warning visible before opening the installed app",
   expect(onInstalled).not.toHaveBeenCalled();
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Close" }));
   expect(onInstalled).toHaveBeenCalledWith("alice.my-app");
+});
+
+it("reports an install that finishes after its progress dialog is closed", async () => {
+  stubPreviewAndInstall();
+  let state = "running";
+  server.use(
+    http.get("*/api/v1/apps/jobs/:id", ({ params }) =>
+      HttpResponse.json({ ...startJob, id: params.id, app_id: "alice.my-app", kind: "install", state }),
+    ),
+  );
+  const user = userEvent.setup();
+  const host = (open: boolean) => (
+    <>
+      <AddAppDialog open={open} onOpenChange={() => undefined} onInstalled={() => undefined} />
+      <BackgroundInstalls onOpenApp={() => undefined} />
+      <Toaster />
+    </>
+  );
+  const { rerender } = renderWithProviders(host(true));
+
+  await fillGithubForm(user);
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByText("my-app");
+  await user.click(screen.getByRole("button", { name: "Install" }));
+  rerender(host(false));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Close" }));
+  state = "done";
+
+  expect(await screen.findByText("my-app is installed", undefined, { timeout: 3_000 })).toBeInTheDocument();
 });

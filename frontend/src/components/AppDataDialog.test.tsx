@@ -164,7 +164,7 @@ describe("app data dialog", () => {
       getGetStatusApiV1SystemStatusGetMockHandler({
         state: "connected", hostname: "palmimo-1234", auth_state: "set",
         versions: { portal: "0.1.0", sdk: null }, last_wifi_attempt: null,
-        adapters: "fake", state_dir: "/tmp", disk_free_bytes: 5_000_000_000,
+        adapters: "fake", state_dir: "/tmp", disk_free_bytes: 5_000_000_000, disk_total_bytes: 32_000_000_000,
         ntp_synchronized: true, device_id: "1234",
       }),
       getGetStatusApiV1WifiStatusGetMockHandler({ ssid: "Home", ip_address: null, state: "connected" }),

@@ -17,7 +17,7 @@ import shutil
 import threading
 import time
 import uuid as uuid_module
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1337,6 +1337,9 @@ class FakeDiskPort(DiskPort):
     """Scriptable :class:`DiskPort`. Reports abundant free space by default."""
 
     free_bytes_value: int = 10 * 1024 * 1024 * 1024
+    total_bytes_value: int = 32 * 1024 * 1024 * 1024
+    usage_value: AppDataUsage = field(default_factory=AppDataUsage)
+    usage_calls: list[list[Path]] = field(default_factory=list)
     #: Set to simulate `apps_dir` not existing yet (`os.statvfs` raising `OSError`).
     raise_on_free_bytes: OSError | None = None
 
@@ -1344,6 +1347,13 @@ class FakeDiskPort(DiskPort):
         if self.raise_on_free_bytes is not None:
             raise self.raise_on_free_bytes
         return self.free_bytes_value
+
+    def total_bytes(self, path: Path) -> int:
+        return self.total_bytes_value
+
+    def usage(self, paths: Sequence[Path]) -> AppDataUsage:
+        self.usage_calls.append(list(paths))
+        return self.usage_value
 
     @contextlib.contextmanager
     def temporary_directory(self, parent: Path) -> Iterator[Path]:

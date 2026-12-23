@@ -27,7 +27,7 @@ import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
-from palmimo_portal.adapters import app_data
+from palmimo_portal.adapters import app_data, directory_usage
 from palmimo_portal.adapters.app_data import DirectoryAppDataPort
 from palmimo_portal.adapters.state import JsonFileStateStore
 from palmimo_portal.api.apps import _read_upload_bounded
@@ -36,6 +36,7 @@ from palmimo_portal.core.app_data import APP_DATA_PLATFORM_VERSION, sweep_app_da
 from palmimo_portal.core.manifest import manifest_snapshot, parse_manifest
 from palmimo_portal.core.periodic import run_git_check_sweep
 from palmimo_portal.ports import (
+    AppDataUsage,
     AppJob,
     AppRecord,
     AppSource,
@@ -2929,6 +2930,47 @@ def test_app_data_reports_missing_paths_and_wrong_types(
     assert response.json()["error"]["code"] == code
 
 
+def test_app_storage_measures_the_install_and_its_dependency_cache(
+    client: TestClient, adapters: FakeAdapterBundle, settings: Settings
+) -> None:
+    _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    adapters.disk.usage_value = AppDataUsage(bytes=3_300_000_000, files=5)
+
+    response = client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}/storage")
+
+    assert response.status_code == 200
+    assert response.json() == {"bytes": 3_300_000_000, "incomplete": False}
+    assert adapters.disk.usage_calls == [[settings.apps_dir / ZIP_TELEOP_ID, settings.uv_cache_dir / ZIP_TELEOP_ID]]
+
+
+@pytest.mark.parametrize("usage", [AppDataUsage(1, truncated=True), AppDataUsage(1, unreadable_dirs=1)])
+def test_app_storage_is_incomplete_when_part_of_the_app_was_not_measured(
+    client: TestClient, adapters: FakeAdapterBundle, usage: AppDataUsage
+) -> None:
+    _authenticated_client(client, adapters)
+    assert _install_zip(client).json()["job"]["state"] == "done"
+    adapters.disk.usage_value = usage
+
+    assert client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}/storage").json() == {"bytes": 1, "incomplete": True}
+
+
+def test_app_storage_returns_not_found_for_an_unknown_app(client: TestClient, adapters: FakeAdapterBundle) -> None:
+    _authenticated_client(client, adapters)
+
+    response = client.get("/api/v1/apps/zip.unknown/storage")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "app_not_found"
+    assert adapters.disk.usage_calls == []
+
+
+def test_app_storage_requires_auth(client: TestClient, adapters: FakeAdapterBundle) -> None:
+    adapters.saved_networks.save("home", "", first=False)
+
+    assert client.get(f"/api/v1/apps/{ZIP_TELEOP_ID}/storage").status_code == 401
+
+
 def test_app_data_requires_an_app_ledger_entry(client: TestClient, app_data_path: Path) -> None:
     orphan = app_data_path.with_name("zip.orphan")
     orphan.mkdir(parents=True)
@@ -3024,7 +3066,7 @@ def test_app_data_usage_truncates_deep_subtrees(
     deep.mkdir(parents=True)
     before = client.get(f"{APP_DATA_URL}/usage")
     (deep / "omitted").write_bytes(b"x" * 65536)
-    scan = app_data._scan
+    scan = directory_usage.scan_directory
     active_scans = peak_scans = 0
 
     @contextmanager
@@ -3038,7 +3080,7 @@ def test_app_data_usage_truncates_deep_subtrees(
             finally:
                 active_scans -= 1
 
-    monkeypatch.setattr(app_data, "_scan", measure_scans)
+    monkeypatch.setattr(directory_usage, "scan_directory", measure_scans)
 
     response = client.get(f"{APP_DATA_URL}/usage")
 

@@ -96,6 +96,7 @@ class SystemStatus(BaseModel):
     state_dir: str
     ntp_synchronized: bool
     disk_free_bytes: int
+    disk_total_bytes: int
     running_app: RunningAppInfo | None = None
     wifi_setup: WifiSetupInfo | None = None
     display_sync: DisplaySyncInfo = Field(
@@ -230,6 +231,7 @@ def get_status(
         state_dir=str(settings.state_dir),
         ntp_synchronized=clock.ntp_synchronized(),
         disk_free_bytes=disk.free_bytes(settings.state_dir),
+        disk_total_bytes=disk.total_bytes(settings.state_dir),
         running_app=_running_app_for(request, app_unit, state),
         wifi_setup=WifiSetupInfo(mode=wifi_setup.mode, screen=wifi_setup.screen, reason=wifi_setup.reason),
         display_reconcile=_display_reconcile_for(request, state),

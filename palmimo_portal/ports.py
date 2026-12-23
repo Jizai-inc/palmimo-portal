@@ -10,7 +10,7 @@ know which concrete class backs a port.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -1380,10 +1380,18 @@ class SyncUnitPort(Protocol):
 
 
 class DiskPort(Protocol):
-    """Filesystem capacity and temporary directories."""
+    """Filesystem capacity, directory sizes, and temporary directories."""
 
     def free_bytes(self, path: Path) -> int:
         """Return the free space, in bytes, on the filesystem containing ``path``."""
+        ...
+
+    def total_bytes(self, path: Path) -> int:
+        """Return the capacity, in bytes, of the filesystem containing ``path``."""
+        ...
+
+    def usage(self, paths: Sequence[Path]) -> AppDataUsage:
+        """Measure ``paths`` together; a missing path is empty and files hardlinked between them count once."""
         ...
 
     def temporary_directory(self, parent: Path) -> AbstractContextManager[Path]: ...

@@ -774,6 +774,24 @@
         "title": "AppSourceInfo",
         "type": "object"
       },
+      "AppStorageResponse": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bytes",
+          "incomplete"
+        ],
+        "title": "AppStorageResponse",
+        "type": "object"
+      },
       "AppSummary": {
         "description": "One app's ledger entry plus a coarse status.\n\n``status`` is one of ``stopped``/``broken`` (ledger-derived) or\n``installing``/``updating``/``deleting`` (this app is the target of the\none in-flight ``apps.lock`` job). The systemd-derived states\n(``running``, ``failed(exit_code)``) land with start/stop (design doc 3.5).",
         "properties": {
@@ -3270,6 +3288,10 @@
             "title": "Disk Free Bytes",
             "type": "integer"
           },
+          "disk_total_bytes": {
+            "title": "Disk Total Bytes",
+            "type": "integer"
+          },
           "display_reconcile": {
             "$ref": "#/components/schemas/DisplayReconcileInfo"
           },
@@ -3336,7 +3358,8 @@
           "adapters",
           "state_dir",
           "ntp_synchronized",
-          "disk_free_bytes"
+          "disk_free_bytes",
+          "disk_total_bytes"
         ],
         "title": "SystemStatus",
         "type": "object"
@@ -5352,6 +5375,49 @@
           }
         },
         "summary": "Stop App Endpoint",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{name}/storage": {
+      "get": {
+        "description": "Measure one app's installed files and dependency cache, excluding its saved data.\n\nWalks the disk on every call, so a large app can take seconds.",
+        "operationId": "get_app_storage_api_v1_apps__name__storage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStorageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get App Storage",
         "tags": [
           "apps"
         ]

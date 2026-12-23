@@ -26,6 +26,7 @@ function stubStatus(overrides: Partial<{ auth_state: string; device_id: string |
         adapters: "fake",
         state_dir: "/tmp",
         disk_free_bytes: 5_000_000_000,
+        disk_total_bytes: 32_000_000_000,
         ntp_synchronized: true,
         ...overrides,
       }),

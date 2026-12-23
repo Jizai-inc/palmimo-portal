@@ -41,6 +41,13 @@ export function shouldPollAppStatus(status: string): boolean {
   return isAppStatusBusy(status) || status === AppSummaryStatus.running;
 }
 
+/** Whether the app's process occupies the device's single app slot. */
+export function isAppProcessActive(status: string): boolean {
+  return (
+    status === AppSummaryStatus.running || status === AppSummaryStatus.starting || status === AppSummaryStatus.stopping
+  );
+}
+
 /** Starting, installing, updating, and deleting all hold apps.lock. */
 export function isAppJobStatus(status: string): boolean {
   return (

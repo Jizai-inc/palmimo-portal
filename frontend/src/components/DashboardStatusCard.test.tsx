@@ -18,6 +18,7 @@ const BASE_SYSTEM_STATUS: SystemStatus = {
   adapters: "fake",
   state_dir: "/tmp",
   disk_free_bytes: 5_000_000_000,
+  disk_total_bytes: 32_000_000_000,
   ntp_synchronized: true,
 };
 
@@ -115,6 +116,14 @@ describe("DeviceInfoCard", () => {
 
     expect(await screen.findByText("palmimo-405")).toBeInTheDocument();
     expect(screen.getByText("405")).toBeInTheDocument();
+  });
+
+  it("always shows free storage", async () => {
+    server.use(getGetStatusApiV1SystemStatusGetMockHandler(BASE_SYSTEM_STATUS));
+
+    renderWithProviders(<DeviceInfoCard />);
+
+    expect(await screen.findByText("5 GB free of 32 GB")).toBeInTheDocument();
   });
 
   it("says Not assigned when there is no device ID", async () => {

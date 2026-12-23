@@ -1288,6 +1288,28 @@ def get_app(
     return _detail(record, state, ctx, secrets, app_unit, deps, _request_host(request))
 
 
+class AppStorageResponse(BaseModel):
+    bytes: int
+    #: ``bytes`` is a lower bound: the scan hit its entry limit or an unreadable directory.
+    incomplete: bool
+
+
+@router.get("/{name}/storage")
+def get_app_storage(
+    name: str,
+    state_store: StateStore = Depends(get_state_store),
+    ctx: AppsJobContext = Depends(get_apps_job_context),
+) -> AppStorageResponse:
+    """Measure one app's installed files and dependency cache, excluding its saved data.
+
+    Walks the disk on every call, so a large app can take seconds.
+    """
+    if name not in _ensure_not_corrupt(state_store).apps:
+        raise PortalError(404, "app_not_found")
+    usage = ctx.disk.usage([ctx.app_dir(name), ctx.uv_cache_dir / name])
+    return AppStorageResponse(bytes=usage.bytes, incomplete=usage.truncated or usage.unreadable_dirs > 0)
+
+
 @router.delete("/{name}", status_code=202)
 def delete_app(
     name: str,

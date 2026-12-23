@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { AnimationItem } from "lottie-web";
 
 import { fetchPortalResponse } from "@/api/client";
+import { cn } from "@/lib/utils";
 
 const sourcePools = {
   parallel: { active: 0, waiters: [] as Array<() => void> },
@@ -27,7 +28,7 @@ async function fetchSource(src: string, signal: AbortSignal, retryBusy: boolean)
   }
 }
 
-type PreviewProps = { src: string; label: string; retryBusy?: boolean };
+type PreviewProps = { src: string | File; label: string; retryBusy?: boolean; className?: string };
 
 type LottieAsset = Record<string, unknown> & { sid?: string };
 
@@ -59,11 +60,11 @@ function playbackMarker({ markers, ip, op }: { markers?: unknown; ip: number; op
   return selected;
 }
 
-export function DisplayAssetPreview({ src, label, retryBusy = true }: PreviewProps) {
-  return <Preview key={src} src={src} label={label} retryBusy={retryBusy} />;
+export function DisplayAssetPreview({ src, label, retryBusy = true, className }: PreviewProps) {
+  return <Preview key={typeof src === "string" ? src : undefined} src={src} label={label} retryBusy={retryBusy} className={className} />;
 }
 
-function Preview({ src, label, retryBusy = true }: PreviewProps) {
+function Preview({ src, label, retryBusy = true, className }: PreviewProps) {
   const { t } = useTranslation();
   const container = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"loading" | "image" | "lottie" | "failed">("loading");
@@ -80,11 +81,11 @@ function Preview({ src, label, retryBusy = true }: PreviewProps) {
       setState("failed");
     };
     const load = async () => {
-      const response = await fetchSource(src, controller.signal, retryBusy);
-      if (!response.ok) throw new Error("source unavailable");
-      const mediaType = response.headers.get("content-type")?.split(";")[0];
+      const source = typeof src === "string" ? await fetchSource(src, controller.signal, retryBusy) : src;
+      if (source instanceof Response && !source.ok) throw new Error("source unavailable");
+      const mediaType = source instanceof File ? source.type : source.headers.get("content-type")?.split(";")[0];
       if (mediaType === "application/json") {
-        const data = await response.json();
+        const data = JSON.parse(await source.text());
         if (!data || !Array.isArray(data.layers)) throw new Error("invalid animation");
         // Uploaded animations must not make the browser fetch external assets.
         if (data.assets?.some((asset: unknown) => {
@@ -137,7 +138,7 @@ function Preview({ src, label, retryBusy = true }: PreviewProps) {
         }
         setState("lottie");
       } else if (["image/png", "image/jpeg", "image/gif"].includes(mediaType ?? "")) {
-        const blob = await response.blob();
+        const blob = source instanceof File ? source : await source.blob();
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
         setImageUrl(objectUrl);
@@ -153,7 +154,7 @@ function Preview({ src, label, retryBusy = true }: PreviewProps) {
   }, [src, retryBusy]);
 
   return <div className="flex shrink-0 flex-col items-center gap-1">
-    <div className="flex size-20 items-center justify-center overflow-hidden rounded-lg bg-black">
+    <div className={cn("flex size-20 items-center justify-center overflow-hidden rounded-lg bg-black", className)}>
       {state === "image" && <img src={imageUrl} alt={label} className="size-full object-contain" onError={() => setState("failed")} />}
       <div ref={container} role={state === "lottie" ? "img" : undefined} aria-label={state === "lottie" ? label : undefined} className={state === "lottie" ? "size-full" : "hidden"} />
       {state === "failed" && <span role="status" className="px-1 text-center text-[10px] text-white">{t("displayPreview.unavailable")}</span>}

@@ -81,16 +81,13 @@ export function AppTitleEditor({ app }: { app: { id: string; label?: string | nu
   }
 
   return (
-    <div className="flex min-w-0 flex-col">
-      <div className="flex min-w-0 items-center gap-1">
-        <h2 className="text-xl [overflow-wrap:anywhere]">
-          <AppTitle app={app} />
-        </h2>
-        <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0" aria-label={t("appDetail.labelEditButton")} onClick={startEditing}>
-          <Pencil className="size-4" aria-hidden />
-        </Button>
-      </div>
-      {app.label ? <AppIdLabel id={app.id} className="font-mono text-xs [overflow-wrap:anywhere]" /> : null}
+    <div className="flex min-w-0 items-center gap-1">
+      <h2 className="text-xl [overflow-wrap:anywhere]">
+        <AppTitle app={app} />
+      </h2>
+      <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0" aria-label={t("appDetail.labelEditButton")} onClick={startEditing}>
+        <Pencil className="size-4" aria-hidden />
+      </Button>
     </div>
   );
 }

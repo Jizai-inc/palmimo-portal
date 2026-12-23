@@ -4,9 +4,9 @@ import { Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { getStatusApiV1SystemStatusGet } from "@/api/generated/system/system";
 import {
   getGetStatusApiV1UpdateStatusGetQueryKey,
+  getStatusApiV1UpdateStatusGet,
   useApplyApiV1UpdateApplyPost,
   useCheckApiV1UpdateCheckPost,
   useGetStatusApiV1UpdateStatusGet,
@@ -15,6 +15,7 @@ import {
 import type { UpdateJobInfo, UpdateStatusResponse } from "@/api/generated/models";
 import { PortalApiError } from "@/api/client";
 import { ApiErrorAlert } from "@/components/ApiErrorAlert";
+import { JobLinkNotice } from "@/components/JobLinkNotice";
 import { PlatformUpdateCard } from "@/components/PlatformUpdateCard";
 import { UpdateCardFrame, UpdateFact } from "@/components/UpdateCardFrame";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -32,10 +33,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatCheckedAt, formatReleaseDate } from "@/lib/updateFormat";
+import { JOB_REQUEST_TIMEOUT_MS, type JobLink, useElapsed, useJobLink } from "@/lib/useJobWatch";
 import { cn } from "@/lib/utils";
-
-/** How often to re-poll `system/status` while waiting for a post-update restart to finish (mirrors PowerPanel). */
-const DEFAULT_RESTART_POLL_INTERVAL_MS = 4_000;
 
 /** How often to re-poll `update/status` while a job is running or restarting, per the spec. */
 const JOB_POLL_INTERVAL_MS = 2_000;
@@ -59,9 +58,16 @@ const DEFAULT_RESTART_MAX_WAIT_MS = 10 * 60 * 1000;
  */
 let restartObservation: { key: number | null; observedAtMs: number } | null = null;
 
+/**
+ * The release tag of the last job this page load saw in progress. Module-scoped, so it lasts
+ * exactly as long as the bundle does: once that job is done, this page is running the old UI.
+ */
+let watchedTarget: string | null = null;
+
 /** Module state above is process-lifetime; tests must reset it between cases. */
 export function __resetRestartObservationForTests() {
   restartObservation = null;
+  watchedTarget = null;
 }
 
 /** Test-only: lets a test assert the observation was rekeyed on a new restart, not just inferred from timing. */
@@ -104,17 +110,14 @@ function isRateLimit(error: unknown): boolean {
 
 /**
  * The update screen's logic (see routes/settings.update.tsx). Free of
- * router hooks -- `onRestarted` is the only reach-out to routing/reloading.
+ * router hooks -- `onReload` is the only reach-out to routing/reloading.
  */
 export function UpdatePanel({
-  onRestarted = () => window.location.reload(),
-  restartPollIntervalMs = DEFAULT_RESTART_POLL_INTERVAL_MS,
+  onReload = () => window.location.reload(),
   restartMaxWaitMs = DEFAULT_RESTART_MAX_WAIT_MS,
 }: {
-  /** Called once a post-update restart is detected complete. The route's default reloads the page so the new bundle loads. */
-  onRestarted?: () => void;
-  /** Injectable so tests do not have to wait out the real interval. */
-  restartPollIntervalMs?: number;
+  /** Loads the new bundle and re-runs the auth gate, which sends a signed-out browser to login and back here. */
+  onReload?: () => void;
   /** Injectable so tests do not have to wait out the real 10-minute default. */
   restartMaxWaitMs?: number;
 }) {
@@ -134,12 +137,15 @@ export function UpdatePanel({
     void queryClient.invalidateQueries({ queryKey: statusQueryKey, refetchType: "none" });
   }
 
-  const { data: status, error: statusError } = useGetStatusApiV1UpdateStatusGet({
+  const { data: status, error: statusError, dataUpdatedAt, isFetching, refetch } = useGetStatusApiV1UpdateStatusGet({
     query: {
+      queryFn: () => getStatusApiV1UpdateStatusGet({ signal: AbortSignal.timeout(JOB_REQUEST_TIMEOUT_MS) }),
       refetchInterval: (query) => {
         const jobState = query.state.data?.job.state;
         return jobState === "running" || jobState === "restarting" ? JOB_POLL_INTERVAL_MS : false;
       },
+      refetchIntervalInBackground: true,
+      networkMode: "always",
     },
   });
 
@@ -184,65 +190,17 @@ export function UpdatePanel({
 
   const job = status?.job;
 
-  // Poll system/status once the job is restarting, like PowerPanel's reboot detection
-  // (fail-then-succeed); see PowerPanel.tsx for the rationale.
-  const onRestartedRef = useRef(onRestarted);
-  onRestartedRef.current = onRestarted;
-  const hasFailedRef = useRef(false);
+  const jobActive = job?.state === "running" || job?.state === "restarting";
+  const link = useJobLink({ running: jobActive, dataUpdatedAt, error: statusError });
+  const elapsed = useElapsed(jobActive ? `update:${job.started_at}` : null);
 
-  // Tracks whether the *previous* `status` was still `"restarting"`, so a restart faster than
-  // one poll tick still fires once, right at the transition, not on every later "done" render.
-  const wasRestartingRef = useRef(false);
+  const activeTarget = jobActive ? job.target : null;
   useEffect(() => {
-    if (job?.state === "restarting") {
-      wasRestartingRef.current = true;
-      return;
-    }
-    if (wasRestartingRef.current && job?.state === "done" && status?.installed.tag === job.target) {
-      wasRestartingRef.current = false;
-      onRestartedRef.current();
-    } else {
-      wasRestartingRef.current = false;
-    }
-  }, [job?.state, job?.target, status?.installed.tag]);
+    if (activeTarget !== null) watchedTarget = activeTarget;
+  }, [activeTarget]);
 
-  useEffect(() => {
-    if (job?.state !== "restarting") {
-      return;
-    }
-    let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    hasFailedRef.current = false;
-
-    async function poll() {
-      if (cancelled) return;
-      try {
-        await getStatusApiV1SystemStatusGet({ signal: AbortSignal.timeout(restartPollIntervalMs) });
-        if (cancelled) return;
-        if (hasFailedRef.current) {
-          cancelled = true;
-          onRestartedRef.current();
-          return;
-        }
-      } catch {
-        if (!cancelled) {
-          hasFailedRef.current = true;
-        }
-      }
-      if (!cancelled) {
-        timeoutId = setTimeout(() => void poll(), restartPollIntervalMs);
-      }
-    }
-
-    void poll();
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-    };
-  }, [job?.state, restartPollIntervalMs]);
-
-  // Restart-wait timeout, covering a crash-loop where the poll above never observes a
-  // fail-then-succeed transition. Anchored to *this browser's* clock (`restartObservation`),
+  // Restart-wait timeout, covering a crash-loop where the Portal never comes back to
+  // report the job done. Anchored to *this browser's* clock (`restartObservation`),
   // not `job.restarting_at` (a device epoch timestamp): the Pi has no RTC, so right after boot,
   // before NTP settles, its clock can be minutes off from the browser's -- a device clock
   // behind the browser would fire this guidance immediately on a healthy restart, one ahead
@@ -286,7 +244,7 @@ export function UpdatePanel({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-stretch">
         <PlatformUpdateCard
           installedPortalVersion={status.installed.tag ?? undefined}
-          portalUpdateRunning={job?.state === "running" || job?.state === "restarting"}
+          portalUpdateRunning={jobActive}
         />
         <UpdateCard
           status={status}
@@ -304,6 +262,11 @@ export function UpdatePanel({
           applyPending={apply.isPending}
           applyError={apply.error}
           restartTimedOut={restartTimedOut}
+          link={link}
+          elapsed={elapsed}
+          checkingLink={isFetching}
+          onCheckLink={() => void refetch()}
+          onReload={onReload}
         />
       </div>
       {/* previous_tag can coincide with installed.tag after a retry; hide rather than show a no-op rollback. */}
@@ -334,6 +297,11 @@ function UpdateCard({
   applyPending,
   applyError,
   restartTimedOut,
+  link,
+  elapsed,
+  checkingLink,
+  onCheckLink,
+  onReload,
 }: {
   status: UpdateStatusResponse;
   job: UpdateJobInfo;
@@ -347,17 +315,29 @@ function UpdateCard({
   applyPending: boolean;
   applyError: unknown;
   restartTimedOut: boolean;
+  link: JobLink;
+  elapsed: string;
+  checkingLink: boolean;
+  onCheckLink: () => void;
+  onReload: () => void;
 }) {
   const checkErrorShown = useRetryCountdown(checkError);
   const { t } = useTranslation();
 
-  const title = status.update_available
-    ? t("update.newVersionAvailable")
-    : status.latest !== null
-      ? t("update.upToDate")
-      : checkPending
-        ? t("update.checkingTitle")
-        : t("update.checkFailedTitle");
+  const jobActive = job.state === "running" || job.state === "restarting";
+  // The checkout step already moves `installed` to the new tag, so `update_available` turns false mid-update.
+  const title =
+    jobActive && job.target
+      ? t("update.installingTitle", { tag: job.target })
+      : status.update_available
+        ? t("update.newVersionAvailable")
+        : status.latest !== null
+          ? t("update.upToDate")
+          : checkPending
+            ? t("update.checkingTitle")
+            : t("update.checkFailedTitle");
+  // While restarting, silence is expected; the restart timeout below covers it.
+  const showLinkNotice = link === "session-ended" || (job.state === "running" && link !== "ok");
 
   return (
     <>
@@ -384,17 +364,20 @@ function UpdateCard({
       }
       status={
         <>
-          {job.state === "running" ? (
+          {showLinkNotice ? (
+            <JobLinkNotice link={link} checking={checkingLink} onCheckAgain={onCheckLink} onLogIn={onReload} />
+          ) : job.state === "running" ? (
             <div className="flex flex-col gap-2 rounded-lg bg-muted p-3">
               <p className="text-sm">{t("update.progressLabel", { step: stepLabel(t, job.step) })}</p>
               <ProgressBar label={t("common.inProgress")} />
+              <p className="text-xs text-muted-foreground">{t("common.elapsed", { time: elapsed })}</p>
             </div>
           ) : job.state === "restarting" && restartTimedOut ? (
             <div className="flex flex-col gap-2">
               <Alert variant="destructive">
                 <AlertDescription>{t("update.restartTimedOut")}</AlertDescription>
               </Alert>
-              <Button variant="outline" className="w-fit" onClick={() => window.location.reload()}>
+              <Button variant="outline" className="w-fit" onClick={onReload}>
                 {t("update.reopenPortalButton")}
               </Button>
             </div>
@@ -403,6 +386,7 @@ function UpdateCard({
               <p className="text-sm font-medium">{t("update.restartingTitle")}</p>
               <p className="text-sm text-muted-foreground">{t("update.restartingBody")}</p>
               <ProgressBar label={t("common.inProgress")} />
+              <p className="text-xs text-muted-foreground">{t("common.elapsed", { time: elapsed })}</p>
             </div>
           ) : job.state === "failed" ? (
             <div className="flex flex-col gap-2">
@@ -420,9 +404,19 @@ function UpdateCard({
               ) : null}
             </div>
           ) : job.state === "done" ? (
-            <Alert>
-              <AlertDescription>{t("update.doneMessage", { target: job.target ?? "" })}</AlertDescription>
-            </Alert>
+            <div className="flex flex-col gap-3">
+              <Alert>
+                <AlertDescription>
+                  <p>{t("update.doneMessage", { target: job.target ?? "" })}</p>
+                  {job.target !== null && job.target === watchedTarget ? <p>{t("update.reloadHint")}</p> : null}
+                </AlertDescription>
+              </Alert>
+              {job.target !== null && job.target === watchedTarget ? (
+                <Button className="w-fit" onClick={onReload}>
+                  {t("update.reloadButton")}
+                </Button>
+              ) : null}
+            </div>
           ) : null}
 
           {/* A manual "Check now" failure must be visible; 429 stays silent, matching auto-check. */}
@@ -436,7 +430,7 @@ function UpdateCard({
             <Button
               className={cn("flex-1 md:flex-initial")}
               disabled={
-                (!status.update_available && !status.retry_available) || applyPending || job.state === "running" || job.state === "restarting"
+                (!status.update_available && !status.retry_available) || applyPending || jobActive
               }
               onClick={() => setDialogKind("update")}
             >

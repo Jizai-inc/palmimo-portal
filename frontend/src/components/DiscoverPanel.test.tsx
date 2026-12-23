@@ -26,29 +26,8 @@ function handlers(catalog = CATALOG) {
     http.get("*/api/v1/apps/jobs/public-job", () => HttpResponse.json(JOB)),
   );
 }
-async function choosePublic(user: ReturnType<typeof userEvent.setup>) {
-  await screen.findByRole("heading", { name: OFFICIAL.name });
-  await user.click(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }));
-  await user.click(await screen.findByRole("option", { name: i18n.t("appAdd.catalogPublicOption") }));
-}
 
 describe("DiscoverPanel", () => {
-  it("shows the community notice only while browsing community apps", async () => {
-    handlers();
-    const user = userEvent.setup();
-    renderWithProviders(<DiscoverPanel />);
-    const notice = i18n.t("appAdd.communityNotice");
-    await screen.findByRole("heading", { name: OFFICIAL.name });
-    expect(screen.queryByText(notice)).not.toBeInTheDocument();
-
-    await choosePublic(user);
-    expect(screen.getByText(notice)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }));
-    await user.click(await screen.findByRole("option", { name: i18n.t("appAdd.catalogOfficialBadge") }));
-    expect(screen.queryByText(notice)).not.toBeInTheDocument();
-  });
-
   it.each(["https://catalog.example/", null])("links to the public site in a new tab only when available: %s", async (site_url) => {
     handlers({ ...CATALOG, site_url });
     const { queryClient } = renderWithProviders(<DiscoverPanel />);
@@ -106,21 +85,15 @@ describe("DiscoverPanel", () => {
     expect(screen.getByRole("heading", { name: "music" })).toBeInTheDocument();
   });
 
-  it("ranks at most twelve tag filters by app count within the selected catalog", async () => {
+  it("ranks at most twelve tag filters by official app count", async () => {
     const tags = Array.from({ length: 13 }, (_, i) => `Tag${i}`);
-    handlers({ ...CATALOG, apps: [{ ...OFFICIAL, tags: [...tags, "TAG12"] }, { ...OFFICIAL, name: "second", public: { ...OFFICIAL.public, app_id: "second" }, tags: ["tag12"] }, { ...COMMUNITY, tags: ["Community"] }] });
-    const user = userEvent.setup();
+    handlers({ ...CATALOG, apps: [{ ...OFFICIAL, tags: [...tags, "TAG12"] }, { ...OFFICIAL, name: "second", public: { ...OFFICIAL.public, app_id: "second" }, tags: ["tag12"] }, { ...COMMUNITY, tags: ["Tag11"] }, { ...COMMUNITY, public: { ...COMMUNITY.public, app_id: "third" }, tags: ["Tag11"] }] });
     renderWithProviders(<DiscoverPanel />);
     await screen.findByRole("heading", { name: OFFICIAL.name });
     const filters = within(screen.getByRole("group", { name: i18n.t("appAdd.catalogTagsLabel") }));
     expect(filters.getAllByRole("button", { pressed: false })).toHaveLength(12);
     expect(filters.getAllByRole("button", { pressed: false })[0]).toHaveAccessibleName(/^Tag12 /);
     expect(filters.queryByRole("button", { name: /^Tag11 / })).not.toBeInTheDocument();
-    await user.click(filters.getByRole("button", { name: /^Tag12 / }));
-    await choosePublic(user);
-    expect(screen.getByRole("heading", { name: "alice/dance" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Tag12 / })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Community / })).toBeInTheDocument();
   });
 
   it("reveals catalog cards in batches of twenty until exhausted", async () => {
@@ -137,20 +110,16 @@ describe("DiscoverPanel", () => {
     expect(screen.queryByRole("button", { name: /Show more|もっと見る/ })).not.toBeInTheDocument();
   });
 
-  it.each(["kind", "tag", "all tags"])("resets expanded cards when changing %s", async (change) => {
+  it.each(["tag", "all tags"])("resets expanded cards when changing %s", async (change) => {
     const apps = Array.from({ length: 45 }, (_, index) => ({ ...OFFICIAL, name: `app-${index}`, tags: ["Dance", "Music"], public: { ...OFFICIAL.public, app_id: `app-${index}` } }));
-    handlers({ ...CATALOG, apps: [...apps, ...apps.map((app) => ({ ...app, public: { ...app.public, app_id: `public-${app.public.app_id}`, official: false } }))] });
+    handlers({ ...CATALOG, apps });
     const user = userEvent.setup();
     renderWithProviders(<DiscoverPanel />);
     await screen.findByRole("heading", { name: "app-0" });
     if (change === "all tags") await user.click(screen.getByRole("button", { name: /^Dance / }));
     await user.click(screen.getByRole("button", { name: /Show more|もっと見る/ }));
     expect(screen.getAllByRole("article")).toHaveLength(40);
-    if (change === "kind") {
-      await user.click(screen.getByRole("combobox", { name: i18n.t("appAdd.catalogFilterLabel") }));
-      await user.click(await screen.findByRole("option", { name: i18n.t("appAdd.catalogPublicOption") }));
-    }
-    else await user.click(screen.getByRole("button", { name: change === "tag" ? /^Music / : i18n.t("appAdd.catalogAllTags") }));
+    await user.click(screen.getByRole("button", { name: change === "tag" ? /^Music / : i18n.t("appAdd.catalogAllTags") }));
     expect(screen.getAllByRole("article")).toHaveLength(20);
   });
 
@@ -172,32 +141,26 @@ describe("DiscoverPanel", () => {
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 
-  it("filters official and public apps using catalog identity", async () => {
+  it("lists only official apps", async () => {
     handlers();
-    const user = userEvent.setup();
     renderWithProviders(<DiscoverPanel />);
     await screen.findByRole("heading", { name: OFFICIAL.name });
-    expect(screen.queryByRole("heading", { name: "alice/dance" })).not.toBeInTheDocument();
-    await choosePublic(user);
-    expect(screen.getByRole("heading", { name: "alice/dance" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: OFFICIAL.name })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.queryByText(COMMUNITY.description)).not.toBeInTheDocument();
   });
 
-  it("requires a community warning before installing the displayed commit", async () => {
+  it("installs the displayed commit only after confirmation", async () => {
     handlers();
     const user = userEvent.setup();
     const onInstalled = vi.fn();
     const posted = vi.fn();
     server.use(http.post("*/api/v1/apps/install-public", async ({ request }) => { posted(await request.json()); return HttpResponse.json({ job: JOB }, { status: 202 }); }));
     renderWithProviders(<DiscoverPanel onInstalled={onInstalled} />);
-    await choosePublic(user);
-    await user.click(screen.getByRole("button", { name: i18n.t("appAdd.installButton") }));
+    await user.click(await screen.findByRole("button", { name: i18n.t("appAdd.installButton") }));
     const dialog = within(screen.getByRole("alertdialog"));
-    expect(dialog.getByRole("alert")).toHaveTextContent(i18n.t("appAdd.publicWarning", { namespace: "alice" }));
-    expect(dialog.getByRole("link", { name: i18n.t("appAdd.publicSourceLink") })).toHaveAttribute("href", COMMUNITY.source.url);
     expect(posted).not.toHaveBeenCalled();
     await user.click(dialog.getByRole("button", { name: i18n.t("appAdd.installButton") }));
-    await waitFor(() => expect(posted).toHaveBeenCalledWith({ public_app_id: COMMUNITY.public.app_id, commit: COMMUNITY.source.commit }));
+    await waitFor(() => expect(posted).toHaveBeenCalledWith({ public_app_id: OFFICIAL.public.app_id, commit: OFFICIAL.source.commit }));
     await waitFor(() => expect(onInstalled).toHaveBeenCalledWith(JOB.app_id));
   });
 
@@ -207,8 +170,7 @@ describe("DiscoverPanel", () => {
     server.use(http.get("*/api/v1/catalog/public", () => { catalogGets++; return HttpResponse.json(CATALOG); }), http.post("*/api/v1/apps/install-public", () => HttpResponse.json({ error: { code, params: {} } }, { status })));
     const user = userEvent.setup();
     renderWithProviders(<DiscoverPanel />);
-    await choosePublic(user);
-    await user.click(screen.getByRole("button", { name: i18n.t("appAdd.installButton") }));
+    await user.click(await screen.findByRole("button", { name: i18n.t("appAdd.installButton") }));
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("appAdd.installButton") }));
     expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t(`errors.${code}`));
     if (code === "public_app_changed") await waitFor(() => expect(catalogGets).toBeGreaterThan(1));

@@ -75,6 +75,70 @@ describe("AppJobDialog", () => {
     expect(callCount).toBe(callsAfterFirstError);
   });
 
+  describe("losing contact with a running job", () => {
+    const running = { ...startJob, id: "job-1", kind: "install", state: "running", step: "sync" };
+
+    /** Serves a running job once, then whatever `later` returns. */
+    function renderJob(later: () => Response) {
+      let calls = 0;
+      server.use(
+        http.get("*/api/v1/apps/jobs/job-1", () => {
+          calls += 1;
+          return calls === 1 ? HttpResponse.json(running) : later();
+        }),
+      );
+      const onDone = vi.fn();
+      renderWithProviders(<AppJobDialog jobId="job-1" title="Face" onClose={vi.fn()} onDone={onDone} />);
+      return onDone;
+    }
+
+    it.each([
+      ["a dropped connection", () => HttpResponse.error()],
+      ["a server error", () => jsonError(500, "http_error")],
+    ])("keeps polling after %s and reports the job done", async (_name, failure) => {
+      let failed = false;
+      const onDone = renderJob(() => {
+        if (failed) return HttpResponse.json({ ...running, state: "done" });
+        failed = true;
+        return failure();
+      });
+      expect(await screen.findByText("Syncing dependencies")).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+
+      await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    });
+
+    it("goes from reconnecting to not answering while polls keep failing", async () => {
+      renderJob(() => HttpResponse.error());
+      await screen.findByText("Syncing dependencies");
+
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.getByText("Reconnecting to Palmimo…")).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(2 * 60 * 1000));
+      expect(screen.getByText("Palmimo isn't answering")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+    });
+
+    it("offers a login instead of a progress bar when the session ends", async () => {
+      renderJob(() => jsonError(401, "not_authenticated"));
+      await screen.findByText("Syncing dependencies");
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+      expect(await screen.findByText("Your session ended")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    });
+
+    it("shows the elapsed time and the duration hint while an install runs", async () => {
+      renderJob(() => HttpResponse.json(running));
+      await screen.findByText("Syncing dependencies");
+      await act(() => vi.advanceTimersByTimeAsync(65_000));
+
+      expect(screen.getByText(/^Elapsed 1:\d\d$/)).toBeInTheDocument();
+      expect(screen.getByText("Large apps can take about 10 minutes.")).toBeInTheDocument();
+    });
+  });
+
   // git stderr tail instead of the same "check your PAT's scope" guidance a synchronous
   // preview/install 403 already gets from ApiErrorAlert.
   it("shows the PAT-scope guidance for a failed job with a git_credential_rejected error_code", async () => {

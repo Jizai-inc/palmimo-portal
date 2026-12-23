@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useGetJobApiV1AppsJobsJobIdGet } from "@/api/generated/apps/apps";
+import { getJobApiV1AppsJobsJobIdGet, useGetJobApiV1AppsJobsJobIdGet } from "@/api/generated/apps/apps";
 import { PortalApiError } from "@/api/client";
 import type { AppJobInfo } from "@/api/generated/models";
 import {
@@ -13,11 +13,17 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { JobLinkNotice } from "@/components/JobLinkNotice";
 import { ProgressBar } from "@/components/ProgressBar";
 import { appJobStepLabel } from "@/lib/appStatus";
+import { JOB_REQUEST_TIMEOUT_MS, useElapsed, useJobLink } from "@/lib/useJobWatch";
 
 /** How often to re-poll a running app job (design doc 3.7's log-poll cadence applies to jobs too). */
 const JOB_POLL_INTERVAL_MS = 1_000;
+
+function isJobUnknown(error: unknown): boolean {
+  return error instanceof PortalApiError && error.code === "job_not_found";
+}
 
 /**
  * The app job-progress modal (design doc 3.7): polls `GET /apps/jobs/{id}`
@@ -47,17 +53,25 @@ export function AppJobDialog({
   onFailed?: (job: AppJobInfo) => void;
 }) {
   const { t } = useTranslation();
-  const { data: job, error } = useGetJobApiV1AppsJobsJobIdGet(jobId ?? "", {
+  const { data: job, error, dataUpdatedAt, isFetching, refetch } = useGetJobApiV1AppsJobsJobIdGet(jobId ?? "", {
     query: {
       enabled: jobId !== null,
-      // A job unknown to the Portal (404) is terminal, the same as "failed" -- without also
-      // checking query status here, react-query keeps the last-seen "running" data around on a
-      // fetch error, and this callback (which only ever sees `query.state.data`) would poll it forever.
-      refetchInterval: (query) =>
-        query.state.status !== "error" && query.state.data?.state === "running" ? JOB_POLL_INTERVAL_MS : false,
+      queryFn: () => getJobApiV1AppsJobsJobIdGet(jobId ?? "", { signal: AbortSignal.timeout(JOB_REQUEST_TIMEOUT_MS) }),
+      // A 404 is terminal, but any other failed poll must not stop the next one: the job runs on
+      // regardless, and react-query keeps its last "running" data around.
+      refetchInterval: (query) => {
+        if (isJobUnknown(query.state.error)) return false;
+        const state = query.state.data?.state;
+        return state === undefined || state === "running" ? JOB_POLL_INTERVAL_MS : false;
+      },
+      refetchIntervalInBackground: true,
+      networkMode: "always",
     },
   });
-  const jobUnknown = error instanceof PortalApiError && error.code === "job_not_found";
+  const jobUnknown = isJobUnknown(error);
+  const running = jobId !== null && !jobUnknown && (job === undefined || job.state === "running");
+  const link = useJobLink({ running, dataUpdatedAt, error });
+  const elapsed = useElapsed(running ? jobId : null);
 
   // Fires once per job reaching "done"/"failed" (keyed on the job's own id, not just `state`, so
   // a second job reusing this same dialog instance fires again).
@@ -101,10 +115,21 @@ export function AppJobDialog({
               </Alert>
             ) : null}
           </div>
+        ) : link !== "ok" ? (
+          <JobLinkNotice
+            link={link}
+            checking={isFetching}
+            onCheckAgain={() => void refetch()}
+            onLogIn={() => window.location.reload()}
+          />
         ) : (
           <div className="flex flex-col gap-2">
             <p role="status" className="text-sm">{appJobStepLabel(t, job?.step ?? null)}</p>
             <ProgressBar label={t("common.inProgress")} />
+            <p className="text-xs text-muted-foreground">{t("common.elapsed", { time: elapsed })}</p>
+            {job?.kind === "install" || job?.kind === "update" ? (
+              <p className="text-xs text-muted-foreground">{t("apps.jobLargeAppHint")}</p>
+            ) : null}
           </div>
         )}
         {/* Nothing left to cancel once the job has settled (or was never found) -- the note only

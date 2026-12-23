@@ -27,7 +27,8 @@
     "inProgress": "進行中",
     "togglePasswordVisibility": "パスワードの表示・非表示を切り替え",
     "learnMore": "詳しく見る",
-    "edit": "編集"
+    "edit": "編集",
+    "elapsed": "経過時間 {{time}}"
   },
   "nav": {
     "primaryNavigation": "メインナビゲーション",
@@ -360,7 +361,7 @@
     "failedTitle": "更新に失敗しました",
     "retryButton": "再試行",
     "restartingTitle": "再起動しています…",
-    "restartingBody": "Palmimo が復帰すると、このページは自動的に再読み込みされます。",
+    "restartingBody": "Palmimo が復帰すると、このページでお知らせします。",
     "restartTimedOut": "Palmimo がまだ復帰していません。デバイスの電源を入れ直してください。それでも Portal が起動しない場合は、SSH 経由でロールバックしてください。",
     "reopenPortalButton": "Portal を開き直す",
     "platformTitle": "実機の基盤",
@@ -392,7 +393,10 @@
     "displayFirmwareUndeclared": "このプラットフォームには顔のファームが含まれていません。",
     "displayFirmwareRepair": "顔のファームを書き直す",
     "platformUpdating": "プラットフォームの更新中です。完了してからもう一度お試しください。",
-    "displayFirmwarePaused": "顔のファームの自動修復は停止しています。「顔のファームを書き直す」から再試行してください。"
+    "displayFirmwarePaused": "顔のファームの自動修復は停止しています。「顔のファームを書き直す」から再試行してください。",
+    "installingTitle": "{{tag}} をインストールしています",
+    "reloadButton": "Portal を再読み込み",
+    "reloadHint": "新しいバージョンを使うには再読み込みしてください。"
   },
   "errors": {
     "app_broken": "このアプリのファイルが見つからないか壊れています。再インストールしてください。",
@@ -592,7 +596,8 @@
       "stepFirmware": "顔ディスプレイの FW を確認しています。切り替えには約 3 分かかります。",
       "stepAssets": "顔アセットを転送中",
       "stepLaunch": "起動中"
-    }
+    },
+    "jobLargeAppHint": "大きなアプリは 10 分ほどかかることがあります。"
   },
   "appAdd": {
     "findMoreApps": "もっとアプリを見つける",
@@ -1049,5 +1054,15 @@
     "headersHint": "認証が要る送り先なら、Authorization などを追加します。",
     "rotationSummary": "{{size}} MB ごとに新しいファイルに切り替え、古いファイルを {{backups}} 個・{{days}} 日まで残します（この送り先で最大 {{budget}} MB）。",
     "rotationSummaryNoAge": "{{size}} MB ごとに新しいファイルに切り替え、古いファイルを {{backups}} 個まで、日数では消さずに残します（この送り先で最大 {{budget}} MB）。"
+  },
+  "jobLink": {
+    "reconnectingTitle": "Palmimo に再接続しています…",
+    "reconnectingBody": "Palmimo 側では処理が続いている可能性があります。",
+    "lostTitle": "Palmimo から応答がありません",
+    "lostBody": "Palmimo の電源が入っていて、この端末が同じネットワークにつながっているか確認してください。処理が続いている可能性があるため、まだ電源は抜かないでください。",
+    "checkAgainButton": "もう一度確認",
+    "sessionEndedTitle": "ログインの有効期限が切れました",
+    "sessionEndedBody": "Palmimo 側では処理が続いている可能性があります。もう一度ログインして結果を確認してください。",
+    "logInButton": "ログイン"
   }
 }

@@ -51,7 +51,7 @@ interface FlowProps {
 /**
  * The add-app form and confirmation, hosted by `AddAppDialog` and `DiscoverPanel`. Free of
  * router hooks -- `onInstalled` is the only reach-out to routing, mirroring
- * `UpdatePanel`'s `onRestarted` -- so it's unit-testable directly. `onInstalled` receives the
+ * `UpdatePanel`'s `onReload` -- so it's unit-testable directly. `onInstalled` receives the
  * finished job's `app_id` (the namespaced app id, known only once install completes) so the
  * caller can route straight to the new app's detail page.
  */

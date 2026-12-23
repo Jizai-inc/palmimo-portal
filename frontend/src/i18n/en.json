@@ -27,7 +27,8 @@
     "inProgress": "In progress",
     "togglePasswordVisibility": "Show or hide password",
     "learnMore": "Learn more",
-    "edit": "Edit"
+    "edit": "Edit",
+    "elapsed": "Elapsed {{time}}"
   },
   "nav": {
     "primaryNavigation": "Primary navigation",
@@ -360,7 +361,7 @@
     "failedTitle": "The update failed",
     "retryButton": "Retry",
     "restartingTitle": "Restarting…",
-    "restartingBody": "This page will reload once Palmimo is back.",
+    "restartingBody": "This page will tell you when Palmimo is back.",
     "restartTimedOut": "Palmimo has not come back yet. Power-cycle the device; if the Portal still does not start, roll back over SSH.",
     "reopenPortalButton": "Reopen the Portal",
     "platformTitle": "Device platform",
@@ -392,7 +393,10 @@
     "displayFirmwareUndeclared": "This platform does not provide face firmware.",
     "displayFirmwareRepair": "Repair face firmware",
     "platformUpdating": "The device platform is updating. Try again when it finishes.",
-    "displayFirmwarePaused": "Automatic face firmware repair is paused. Use Repair face firmware to try again."
+    "displayFirmwarePaused": "Automatic face firmware repair is paused. Use Repair face firmware to try again.",
+    "installingTitle": "Installing {{tag}}",
+    "reloadButton": "Reload Portal",
+    "reloadHint": "Reload to use the new version."
   },
   "errors": {
     "app_broken": "This app's files are missing or damaged. Reinstall it to continue.",
@@ -592,7 +596,8 @@
       "stepFirmware": "Checking face display firmware. A firmware switch takes about 3 minutes.",
       "stepAssets": "Transferring face assets",
       "stepLaunch": "Starting app"
-    }
+    },
+    "jobLargeAppHint": "Large apps can take about 10 minutes."
   },
   "appAdd": {
     "findMoreApps": "Find more apps",
@@ -1049,5 +1054,15 @@
     "headersHint": "If the destination requires authentication, add a header such as Authorization.",
     "rotationSummary": "Start a new file every {{size}} MB. Keep up to {{backups}} old files for {{days}} days (up to {{budget}} MB for this destination).",
     "rotationSummaryNoAge": "Start a new file every {{size}} MB. Keep up to {{backups}} old files without an age limit (up to {{budget}} MB for this destination)."
+  },
+  "jobLink": {
+    "reconnectingTitle": "Reconnecting to Palmimo…",
+    "reconnectingBody": "Palmimo may still be working on this.",
+    "lostTitle": "Palmimo isn't answering",
+    "lostBody": "Check that Palmimo has power and that this device is on the same network. The work may still be running, so don't unplug it yet.",
+    "checkAgainButton": "Check again",
+    "sessionEndedTitle": "Your session ended",
+    "sessionEndedBody": "Palmimo may still be working on this. Log in again to see the result.",
+    "logInButton": "Log in"
   }
 }

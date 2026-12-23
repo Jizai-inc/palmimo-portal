@@ -36,7 +36,7 @@ import { useAppStart } from "@/lib/useAppStart";
 import { AppDataBrowser } from "@/components/AppDataBrowser";
 import { AppJobDialog } from "@/components/AppJobDialog";
 import { AppMetaLine } from "@/components/AppMetaLine";
-import { AppFailedNotice, AppUpdateNotice } from "@/components/AppNotice";
+import { AppFailedNotice } from "@/components/AppNotice";
 import { AppStatus } from "@/components/AppStatus";
 import { AppTitleEditor } from "@/components/AppTitle";
 import { LogViewer } from "@/components/LogViewer";
@@ -188,7 +188,6 @@ export function AppDetailPanel({ id, onDeleted = () => undefined, openDataLinkRe
           </p>
         ) : null}
         <AppFailedNotice app={app} />
-        <AppUpdateNotice app={app} />
       </div>
       {app.source.public_app_id && app.public_app_available === true && app.source.official === false ? (
         <p className="text-sm text-destructive">{t("appDetail.communityNotice")}</p>
